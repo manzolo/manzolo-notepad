@@ -223,6 +223,11 @@ fileio_convert_line_endings (const gchar *text, const gchar *line_ending)
 /* ---- hexadecimal view --------------------------------------------------- */
 
 #define HEX_BYTES_PER_LINE 16
+/* Columns of a line of the dump: the offset and two spaces, then the bytes
+ * three columns each with one more space in the middle, then two spaces
+ * and the bar; the characters start after it. */
+#define HEX_FIRST_DIGIT    10
+#define HEX_FIRST_CHAR     61
 
 gchar *
 fileio_hexdump (const guchar *data, gsize length)
@@ -261,4 +266,36 @@ fileio_hexdump (const guchar *data, gsize length)
       g_string_append (out, "|\n");
     }
   return g_string_free (out, FALSE);
+}
+
+void
+fileio_hexdump_locate (gsize index, gint *line, gint *hex_column,
+                       gint *text_column)
+{
+  gint i = index % HEX_BYTES_PER_LINE;
+
+  *line = index / HEX_BYTES_PER_LINE;
+  *hex_column = HEX_FIRST_DIGIT + 3 * i + (i >= HEX_BYTES_PER_LINE / 2);
+  *text_column = HEX_FIRST_CHAR + i;
+}
+
+gsize
+fileio_hexdump_byte_at (gint line, gint column)
+{
+  gint i;
+
+  if (column >= HEX_FIRST_CHAR)
+    i = column - HEX_FIRST_CHAR;
+  else if (column >= HEX_FIRST_DIGIT)
+    {
+      gint x = column - HEX_FIRST_DIGIT;
+
+      /* Past the gap in the middle, everything is one column further. */
+      i = x >= 3 * (HEX_BYTES_PER_LINE / 2) + 1 ? (x - 1) / 3 : x / 3;
+    }
+  else
+    i = 0;
+
+  i = CLAMP (i, 0, HEX_BYTES_PER_LINE - 1);
+  return (gsize) MAX (line, 0) * HEX_BYTES_PER_LINE + i;
 }

@@ -313,6 +313,60 @@ test_convert_line_endings (void)
   g_free (out);
 }
 
+/* The positions of a byte in the dump, and back: checked on the line of
+ * test_hexdump(), "00000000  43 69 61 6f 2c 20 6d 6f  6e 64 6f 21 ...". */
+static void
+test_hexdump_positions (void)
+{
+  gint line, hex, text;
+
+  fileio_hexdump_locate (0, &line, &hex, &text);
+  g_assert_cmpint (line, ==, 0);
+  g_assert_cmpint (hex, ==, 10);
+  g_assert_cmpint (text, ==, 61);
+
+  /* The last byte before the gap, the first after it. */
+  fileio_hexdump_locate (7, &line, &hex, &text);
+  g_assert_cmpint (hex, ==, 31);
+  g_assert_cmpint (text, ==, 68);
+  fileio_hexdump_locate (8, &line, &hex, &text);
+  g_assert_cmpint (hex, ==, 35);
+  g_assert_cmpint (text, ==, 69);
+
+  fileio_hexdump_locate (16 * 3 + 15, &line, &hex, &text);
+  g_assert_cmpint (line, ==, 3);
+  g_assert_cmpint (hex, ==, 56);
+  g_assert_cmpint (text, ==, 76);
+
+  /* Back: both digits of a byte, and its character, are that byte. */
+  g_assert_cmpuint (fileio_hexdump_byte_at (0, 10), ==, 0);
+  g_assert_cmpuint (fileio_hexdump_byte_at (0, 11), ==, 0);
+  g_assert_cmpuint (fileio_hexdump_byte_at (0, 31), ==, 7);
+  g_assert_cmpuint (fileio_hexdump_byte_at (0, 32), ==, 7);
+  g_assert_cmpuint (fileio_hexdump_byte_at (0, 35), ==, 8);
+  g_assert_cmpuint (fileio_hexdump_byte_at (0, 36), ==, 8);
+  g_assert_cmpuint (fileio_hexdump_byte_at (2, 56), ==, 47);
+  g_assert_cmpuint (fileio_hexdump_byte_at (2, 61), ==, 32);
+  g_assert_cmpuint (fileio_hexdump_byte_at (2, 76), ==, 47);
+
+  /* The offset is the first byte of its line, past the end the last. */
+  g_assert_cmpuint (fileio_hexdump_byte_at (1, 3), ==, 16);
+  g_assert_cmpuint (fileio_hexdump_byte_at (1, 78), ==, 31);
+
+  /* Every byte of a line found where locate says it is. */
+  {
+    gsize i;
+
+    for (i = 0; i < 64; i++)
+      {
+        fileio_hexdump_locate (i, &line, &hex, &text);
+        g_assert_cmpuint (fileio_hexdump_byte_at (line, hex), ==, i);
+        g_assert_cmpuint (fileio_hexdump_byte_at (line, hex + 1), ==, i);
+        g_assert_cmpuint (fileio_hexdump_byte_at (line, text), ==, i);
+      }
+  }
+}
+
 static void
 test_hexdump (void)
 {
@@ -364,6 +418,7 @@ main (int argc, char **argv)
   g_test_add_func ("/fileio/detect-line-ending", test_detect_line_ending);
   g_test_add_func ("/fileio/convert-line-endings", test_convert_line_endings);
   g_test_add_func ("/fileio/hexdump", test_hexdump);
+  g_test_add_func ("/fileio/hexdump-positions", test_hexdump_positions);
 
   return g_test_run ();
 }

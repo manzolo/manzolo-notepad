@@ -20,6 +20,8 @@ struct _Document {
   GtkWidget      *info_bar;
   GtkWidget      *stack;
   GtkTextView    *hex_view;
+  GtkTextTag     *twin_tag;   /* the other side of the selected bytes */
+  gsize           hex_shown;  /* how many bytes the dump shows */
   GtkCssProvider *hex_css;
   Editor         *editor;
 
@@ -82,7 +84,8 @@ fill_hex_view (Document *d)
       data = (const guchar *) encoded;
     }
 
-  dump = fileio_hexdump (data, MIN (length, HEX_VIEW_MAX_BYTES));
+  d->hex_shown = MIN (length, HEX_VIEW_MAX_BYTES);
+  dump = fileio_hexdump (data, d->hex_shown);
   gtk_text_buffer_set_text (buffer, dump, -1);
   g_free (dump);
 
@@ -104,6 +107,72 @@ fill_hex_view (Document *d)
   gtk_text_buffer_get_start_iter (buffer, &start);
   gtk_text_buffer_place_cursor (buffer, &start);
   g_free (encoded);
+}
+
+/* Beyond this many lines of selection the other side is not marked: it
+ * would take long, and nobody reads a megabyte of it. */
+#define TWIN_MAX_LINES 4096
+
+static void
+mark_twin_span (Document *d, GtkTextBuffer *buffer, gint line,
+                gint start_column, gint end_column)
+{
+  GtkTextIter start, end;
+
+  gtk_text_buffer_get_iter_at_line_offset (buffer, &start, line,
+                                           start_column);
+  gtk_text_buffer_get_iter_at_line_offset (buffer, &end, line, end_column);
+  gtk_text_buffer_apply_tag (buffer, d->twin_tag, &start, &end);
+}
+
+/* Selecting bytes on one side of the dump marks them on the other: the
+ * characters of the hexadecimal digits selected, the digits of the
+ * characters selected. Both sides are marked, so it reads the same from
+ * either one. */
+static void
+update_twin (Document *d)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (d->hex_view);
+  GtkTextIter    start, end, all_start, all_end;
+  gsize          first, last, index;
+  gint           line, last_line, hex, text, hex_end, text_end;
+
+  gtk_text_buffer_get_bounds (buffer, &all_start, &all_end);
+  gtk_text_buffer_remove_tag (buffer, d->twin_tag, &all_start, &all_end);
+
+  if (d->hex_shown == 0 ||
+      !gtk_text_buffer_get_selection_bounds (buffer, &start, &end))
+    return;
+
+  /* The last character selected, not the one after it. */
+  gtk_text_iter_backward_char (&end);
+  first = fileio_hexdump_byte_at (gtk_text_iter_get_line (&start),
+                                  gtk_text_iter_get_line_offset (&start));
+  last = fileio_hexdump_byte_at (gtk_text_iter_get_line (&end),
+                                 gtk_text_iter_get_line_offset (&end));
+  last = MIN (last, d->hex_shown - 1);
+  if (first > last || (last - first) / 16 > TWIN_MAX_LINES)
+    return;
+
+  /* A span on each side for every line, not one for every byte. */
+  for (index = first; index <= last; index = (index / 16 + 1) * 16)
+    {
+      gsize line_last = MIN (last, (index / 16) * 16 + 15);
+
+      fileio_hexdump_locate (index, &line, &hex, &text);
+      fileio_hexdump_locate (line_last, &last_line, &hex_end, &text_end);
+      mark_twin_span (d, buffer, line, hex, hex_end + 2);
+      mark_twin_span (d, buffer, line, text, text_end + 1);
+    }
+}
+
+static void
+on_hex_mark_set (GtkTextBuffer *buffer, GtkTextIter *location,
+                 GtkTextMark *mark, gpointer user_data)
+{
+  if (mark == gtk_text_buffer_get_insert (buffer) ||
+      mark == gtk_text_buffer_get_selection_bound (buffer))
+    update_twin (user_data);
 }
 
 void
@@ -379,9 +448,7 @@ void
 document_apply_settings (Document *d)
 {
   Settings *settings = settings_get ();
-  gchar    *css = g_strdup_printf (
-      "textview { font-family: monospace; font-size: %dpt; }",
-      settings->font_size);
+  gchar    *css = editor_view_css (settings->font_size);
 
   editor_set_wrap (d->editor, settings->wrap);
   editor_set_line_numbers (d->editor, settings->line_numbers);
@@ -473,6 +540,11 @@ document_new (const DocumentCallbacks *callbacks)
   d->hex_view = GTK_TEXT_VIEW (gtk_text_view_new ());
   g_object_ref_sink (d->hex_view);
   gtk_text_view_set_editable (d->hex_view, FALSE);
+  d->twin_tag = gtk_text_buffer_create_tag (
+      gtk_text_view_get_buffer (d->hex_view), "twin",
+      "background", "#f8e45c", "foreground", "#1e1e1e", NULL);
+  g_signal_connect (gtk_text_view_get_buffer (d->hex_view), "mark-set",
+                    G_CALLBACK (on_hex_mark_set), d);
   gtk_text_view_set_left_margin (d->hex_view, 6);
   gtk_text_view_set_top_margin (d->hex_view, 2);
   d->hex_css = gtk_css_provider_new ();
@@ -516,6 +588,8 @@ document_free (Document *d)
   g_signal_handlers_disconnect_by_data (editor_get_buffer (d->editor), d);
   g_signal_handlers_disconnect_by_data (d->info_bar, d);
   g_object_unref (d->info_bar);
+  g_signal_handlers_disconnect_by_data (
+      gtk_text_view_get_buffer (d->hex_view), d);
   g_object_unref (d->hex_view);
   g_object_unref (d->hex_css);
   g_object_unref (d->box);

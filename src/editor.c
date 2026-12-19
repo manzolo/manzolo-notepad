@@ -474,11 +474,26 @@ editor_set_show_line_endings (Editor *e, gboolean show)
   gtk_widget_queue_draw (GTK_WIDGET (e->view));
 }
 
+gchar *
+editor_view_css (gint points)
+{
+  /* The theme decides the menus and the bars; the page stays white. The
+   * line numbers, the current line and the marks at the end of the lines
+   * take their shade from the text colour, so they follow. */
+  return g_strdup_printf (
+      "textview { font-family: monospace; font-size: %dpt;"
+      "           color: #1e1e1e; caret-color: #1e1e1e; }"
+      "textview text, textview border {"
+      "  background-color: #ffffff; color: #1e1e1e; }"
+      "textview text selection, textview text selection:focus {"
+      "  background-color: #3584e4; color: #ffffff; }",
+      points);
+}
+
 void
 editor_set_font_size (Editor *e, gint points)
 {
-  gchar *css = g_strdup_printf (
-      "textview { font-family: monospace; font-size: %dpt; }", points);
+  gchar *css = editor_view_css (points);
 
   /* The view answers with "style-updated", which resizes the gutter. */
   gtk_css_provider_load_from_data (e->font_css, css, -1, NULL);

@@ -26,7 +26,11 @@ GTK itself. The interface is in Italian.
   or mixed), and *Modifica* converts them all to one kind, as an edit that
   can be undone
 - A hexadecimal view (Ctrl+H), read-only: the bytes the document would be
-  saved as, sixteen a line with the text beside them
+  saved as, sixteen a line with the text beside them. Selecting bytes on
+  one side marks them on the other: the digits of the characters selected,
+  the characters of the digits
+- The page is white with dark text whatever the theme: the dark theme
+  darkens the menus and the bars, not the page
 - A file changed by another program is noticed when the window comes back
   to the front: a bar offers to read it again. And saving never writes over
   such a change without asking: overwrite, reload from disk, or cancel.

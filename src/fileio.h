@@ -75,4 +75,16 @@ gchar *fileio_convert_line_endings (const gchar *text,
  * Free with g_free(). */
 gchar *fileio_hexdump (const guchar *data, gsize length);
 
+/* Where byte `index` of such a dump is: its line, the column of its first
+ * hexadecimal digit and the column of its character on the right. */
+void fileio_hexdump_locate (gsize index, gint *line, gint *hex_column,
+                            gint *text_column);
+
+/* The byte shown at (line, column) of such a dump, in its hexadecimal
+ * digits or in its character: what a selection there stands for. The
+ * offset at the start of a line counts as the first byte of the line, what
+ * is past the last byte as the last. The caller clamps the result to the
+ * length of the data. */
+gsize fileio_hexdump_byte_at (gint line, gint column);
+
 #endif

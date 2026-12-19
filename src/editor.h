@@ -40,6 +40,11 @@ void editor_set_highlight_line (Editor *editor, gboolean highlight);
 void editor_set_show_line_endings (Editor *editor, gboolean show);
 void editor_set_font_size      (Editor *editor, gint points);
 
+/* The style of a text view of the program at that size: monospace, dark
+ * text on white paper whatever the theme, the dark one included. Free with
+ * g_free(). */
+gchar *editor_view_css (gint points);
+
 /* Line and column of the cursor, counted from 1. */
 void editor_get_cursor (Editor *editor, gint *line, gint *column);
 

@@ -181,6 +181,86 @@ shown_text_starts_with (const gchar *prefix)
   return yes;
 }
 
+static GtkTextBuffer *
+shown_buffer (void)
+{
+  GtkWidget *stack = find_descendant (page (), GTK_TYPE_STACK);
+  GtkWidget *view = find_descendant (
+      gtk_stack_get_visible_child (GTK_STACK (stack)), GTK_TYPE_TEXT_VIEW);
+
+  return gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+}
+
+/* Selects, in what the tab shows, from (line, column) to (line, column). */
+static void
+select_in_shown (gint line, gint column, gint end_line, gint end_column)
+{
+  GtkTextBuffer *b = shown_buffer ();
+  GtkTextIter    start, end;
+
+  gtk_text_buffer_get_iter_at_line_offset (b, &start, line, column);
+  gtk_text_buffer_get_iter_at_line_offset (b, &end, end_line, end_column);
+  gtk_text_buffer_select_range (b, &start, &end);
+}
+
+/* Is the character at (line, column) marked as the other side of the
+ * selection? */
+static gboolean
+shown_has_twin (gint line, gint column)
+{
+  GtkTextBuffer *b = shown_buffer ();
+  GtkTextTag    *twin = gtk_text_tag_table_lookup (
+      gtk_text_buffer_get_tag_table (b), "twin");
+  GtkTextIter    iter;
+
+  gtk_text_buffer_get_iter_at_line_offset (b, &iter, line, column);
+  return twin != NULL && gtk_text_iter_has_tag (&iter, twin);
+}
+
+/* The colour, as 0xRRGGBB, of the pixel (x, y) of `widget` as drawn; a
+ * negative x or y counts from the right or the bottom. */
+static guint32
+pixel_of (GtkWidget *widget, gint x, gint y)
+{
+  gint             width = gtk_widget_get_allocated_width (widget);
+  gint             height = gtk_widget_get_allocated_height (widget);
+  cairo_surface_t *surface =
+      cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+  cairo_t         *cr = cairo_create (surface);
+  guint32          pixel;
+
+  gtk_widget_draw (widget, cr);
+  cairo_surface_flush (surface);
+  if (x < 0)
+    x += width;
+  if (y < 0)
+    y += height;
+  pixel = *(guint32 *) (cairo_image_surface_get_data (surface) +
+                        y * cairo_image_surface_get_stride (surface) +
+                        x * 4) & 0xffffff;
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  return pixel;
+}
+
+/* An empty spot of the page, near its bottom right corner. */
+static gboolean
+page_is_white (void)
+{
+  return pixel_of (find_descendant (page (), GTK_TYPE_TEXT_VIEW), -10, -10) ==
+         0xffffff;
+}
+
+/* The menu bar, which follows the theme. */
+static gboolean
+window_is_white_at_top (void)
+{
+  guint32 pixel = pixel_of (find_descendant (window (), GTK_TYPE_MENU_BAR),
+                            -10, 5);
+
+  return (pixel & 0xff) > 0x80;
+}
+
 /* The bar that says the file changed on disk. */
 static GtkWidget *
 info_bar (void)
@@ -452,6 +532,19 @@ next_step (gpointer user_data)
       CHECK (!win_action_enabled ("find"));
       CHECK (win_action_enabled ("copy"));
       CHECK (window_says ("Esadecimale, sola lettura"));
+      /* "riga" selected among the characters: bytes 6 to 9. Their digits
+       * are marked, and only theirs. */
+      select_in_shown (0, 67, 0, 71);
+      CHECK (!shown_has_twin (0, 25));        /* byte 5 */
+      CHECK (shown_has_twin (0, 28));         /* byte 6 */
+      CHECK (shown_has_twin (0, 39));         /* byte 9, after the gap */
+      CHECK (!shown_has_twin (0, 41));        /* byte 10 */
+      /* And the other way round: the digits of "0d 0a", their characters. */
+      select_in_shown (0, 41, 0, 46);
+      CHECK (!shown_has_twin (0, 70));
+      CHECK (shown_has_twin (0, 71));
+      CHECK (shown_has_twin (0, 72));
+      CHECK (!shown_has_twin (0, 73));
       snapshot ("04-hex-view.png");
       break;
 
@@ -575,7 +668,9 @@ next_step (gpointer user_data)
       snapshot ("07-dark-wrap.png");
       break;
 
-    case 20:
+    case 20:    /* dark menus and bars, and still a white page */
+      CHECK (page_is_white ());
+      CHECK (!window_is_white_at_top ());
       app_toggle ("line-numbers", FALSE);
       app_toggle ("highlight-line", FALSE);
       app_toggle ("line-endings", FALSE);
