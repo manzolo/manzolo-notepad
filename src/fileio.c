@@ -40,7 +40,7 @@ fileio_decode (const gchar  *data,
         {
           g_free (text);
           g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                               "Il file contiene dati binari, non testo");
+                               "The file holds binary data, not text");
           return NULL;
         }
       if (text != NULL && encoding != NULL)
@@ -52,7 +52,7 @@ fileio_decode (const gchar  *data,
   if (memchr (data, '\0', length) != NULL)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                           "Il file contiene dati binari, non testo");
+                           "The file holds binary data, not text");
       return NULL;
     }
 
@@ -78,7 +78,7 @@ fileio_decode (const gchar  *data,
     }
 
   g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-                       "Codifica del testo non riconosciuta");
+                       "Unknown text encoding");
   return NULL;
 }
 

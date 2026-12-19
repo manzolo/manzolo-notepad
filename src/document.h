@@ -63,11 +63,11 @@ GFile       *document_get_file        (Document *document);
 const gchar *document_get_encoding    (Document *document);
 void         document_set_encoding    (Document *document,
                                        const gchar *encoding);
-/* "LF", "CRLF", "CR", "Misti"; "" for a binary file. */
+/* "LF", "CRLF", "CR", "Mixed"; "" for a binary file. */
 const gchar *document_get_line_ending (Document *document);
 
-/* The file's name, or "Senza titolo"; and its full path, or "Nuovo
- * documento". Free with g_free(). */
+/* The file's name, or "Untitled"; and its full path, or "New
+ * document". Free with g_free(). */
 gchar *document_get_name (Document *document);
 gchar *document_get_path (Document *document);
 

@@ -6,7 +6,7 @@ way.
 
 It depends on GTK3 alone: no GtkSourceView, no other libraries. The binary is
 about 110 KB and an empty window takes about 45 MB of memory, nearly all of it
-GTK itself. The interface is in Italian.
+GTK itself. The interface is in English.
 
 ## What it does
 
@@ -16,16 +16,16 @@ GTK itself. The interface is in Italian.
 - Cut, copy, paste, select all
 - Find (case is ignored), next and previous, going round at the end of the text
 - Line numbers, highlight of the current line, word wrap, dark theme, text
-  size: all in the *Visualizza* menu, and remembered between runs
+  size: all in the *View* menu, and remembered between runs
 - Several files in one window, each in a tab. With a single document there
   is no tab bar at all. A file that is already open is brought to the front,
   not opened twice
-- The end of every line can be shown (*Visualizza › Fine riga visibili*): an
+- The end of every line can be shown (*View › Show Line Endings*): an
   arrow for a Unix line feed, `CR` before it for the carriage return of
   Windows files. The status bar says which kind the file has (LF, CRLF, CR
-  or mixed), and *Modifica* converts them all to one kind, as an edit that
+  or mixed), and *Edit* converts them all to one kind, as an edit that
   can be undone
-- A hexadecimal view (Ctrl+H), read-only: the bytes the document would be
+- A hexadecimal view (Ctrl+Shift+X), read-only: the bytes the document would be
   saved as, sixteen a line with the text beside them. Selecting bytes on
   one side marks them on the other: the digits of the characters selected,
   the characters of the digits
@@ -54,7 +54,7 @@ GTK itself. The interface is in Italian.
 | F5 | Read the file again from disk |
 | Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
-| Ctrl+H | Hexadecimal view |
+| Ctrl+Shift+X | Hexadecimal view |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
 | Ctrl+F | Find |
@@ -135,7 +135,7 @@ from GtkSourceView. Here they are a few hundred lines in `undo.c` and
 - The hexadecimal view shows the first 8 MB of a file, and only shows:
   there is no editing of bytes.
 - Typing Enter always adds a Unix line feed, even in a Windows file: the
-  status bar will say "Misti" at the next save, and *Modifica* converts.
+  status bar will say "Mixed" at the next save, and *Edit* converts.
 - An empty last line is not highlighted as the current line.
 - No replace, no syntax highlighting: it is a notepad.
 

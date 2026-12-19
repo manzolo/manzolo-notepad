@@ -81,13 +81,13 @@ run_search (SearchBar *sb, gboolean forward, gboolean from_selection_start)
         {
           editor_scroll_to_cursor (sb->editor);
           if (wrapped)
-            message = forward ? "Ricominciato dall'inizio"
-                              : "Ricominciato dalla fine";
+            message = forward ? "Wrapped around to the top"
+                              : "Wrapped around to the bottom";
         }
       else
         {
           gtk_style_context_add_class (context, GTK_STYLE_CLASS_ERROR);
-          message = "Non trovato";
+          message = "Not found";
         }
     }
   gtk_label_set_text (GTK_LABEL (sb->status), message);
@@ -142,8 +142,8 @@ search_bar_new (Editor *editor)
   sb->bar = gtk_search_bar_new ();
   sb->entry = gtk_search_entry_new ();
   sb->status = gtk_label_new ("");
-  previous = icon_button ("go-up-symbolic", "Trova precedente (Maiusc+Invio)");
-  next = icon_button ("go-down-symbolic", "Trova successivo (Invio)");
+  previous = icon_button ("go-up-symbolic", "Find previous (Shift+Enter)");
+  next = icon_button ("go-down-symbolic", "Find next (Enter)");
 
   gtk_entry_set_width_chars (GTK_ENTRY (sb->entry), 30);
 

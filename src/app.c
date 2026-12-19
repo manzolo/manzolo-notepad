@@ -30,7 +30,7 @@ apply_settings_to_windows (GtkApplication *app)
     notepad_window_apply_settings (l->data);
 }
 
-/* The setting behind each check item of the "Visualizza" menu. */
+/* The setting behind each check item of the "View" menu. */
 static gboolean *
 toggle_setting (const gchar *action_name)
 {
@@ -117,7 +117,7 @@ on_about (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   gtk_show_about_dialog (gtk_application_get_active_window (user_data),
                          "program-name", "Manzolo Notepad",
                          "version", APP_VERSION,
-                         "comments", "Un editor di testo minimale e leggero",
+                         "comments", "A minimal, lightweight text editor",
                          "copyright", "© 2026 Andrea Manzi",
                          "license-type", GTK_LICENSE_MIT_X11,
                          "logo-icon-name", APP_ID,
@@ -182,62 +182,62 @@ static void
 setup_menubar (GtkApplication *app)
 {
   static const MenuItem file_items[] = {
-    { "_Nuovo", "win.new" },
-    { "Nuova _finestra", "app.new-window" },
-    { "_Apri…", "win.open" },
-    { "_Ricarica dal disco", "win.reload" },
+    { "_New Tab", "win.new" },
+    { "New _Window", "app.new-window" },
+    { "_Open…", "win.open" },
+    { "_Reload from Disk", "win.reload" },
     { NULL },
-    { "_Salva", "win.save" },
-    { "Salva _come…", "win.save-as" },
+    { "_Save", "win.save" },
+    { "Save _As…", "win.save-as" },
     { NULL },
-    { "C_hiudi scheda", "win.close-tab" },
-    { "Chiudi fi_nestra", "win.close" },
-    { "_Esci", "app.quit" },
+    { "_Close Tab", "win.close-tab" },
+    { "Close Win_dow", "win.close" },
+    { "_Quit", "app.quit" },
   };
   static const MenuItem edit_items[] = {
-    { "_Annulla", "win.undo" },
-    { "_Ripeti", "win.redo" },
+    { "_Undo", "win.undo" },
+    { "_Redo", "win.redo" },
     { NULL },
-    { "_Taglia", "win.cut" },
-    { "_Copia", "win.copy" },
-    { "_Incolla", "win.paste" },
+    { "Cu_t", "win.cut" },
+    { "_Copy", "win.copy" },
+    { "_Paste", "win.paste" },
     { NULL },
-    { "_Seleziona tutto", "win.select-all" },
+    { "Select _All", "win.select-all" },
     { NULL },
-    { "Converti i fine riga in _LF (Unix)", "win.convert-lf" },
-    { "Converti i fine riga in C_RLF (Windows)", "win.convert-crlf" },
+    { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
+    { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
   };
   static const MenuItem search_items[] = {
-    { "_Trova…", "win.find" },
-    { "Trova _successivo", "win.find-next" },
-    { "Trova _precedente", "win.find-previous" },
+    { "_Find…", "win.find" },
+    { "Find _Next", "win.find-next" },
+    { "Find _Previous", "win.find-previous" },
   };
   static const MenuItem view_items[] = {
-    { "_A capo automatico", "app.wrap" },
-    { "_Numeri di riga", "app.line-numbers" },
-    { "_Evidenzia la riga corrente", "app.highlight-line" },
-    { "_Fine riga visibili", "app.line-endings" },
-    { "_Tema scuro", "app.dark-theme" },
+    { "_Word Wrap", "app.wrap" },
+    { "Line _Numbers", "app.line-numbers" },
+    { "_Highlight Current Line", "app.highlight-line" },
+    { "Show Line _Endings", "app.line-endings" },
+    { "_Dark Theme", "app.dark-theme" },
     { NULL },
-    { "Vista e_sadecimale (sola lettura)", "win.hex-view" },
+    { "He_xadecimal View (Read-Only)", "win.hex-view" },
     { NULL },
-    { "Scheda s_uccessiva", "win.next-tab" },
-    { "Scheda _precedente", "win.previous-tab" },
+    { "Ne_xt Tab", "win.next-tab" },
+    { "Pre_vious Tab", "win.previous-tab" },
     { NULL },
-    { "_Ingrandisci il testo", "app.zoom-in" },
-    { "_Riduci il testo", "app.zoom-out" },
-    { "_Dimensione normale", "app.zoom-reset" },
+    { "Zoom _In", "app.zoom-in" },
+    { "Zoom _Out", "app.zoom-out" },
+    { "_Reset Zoom", "app.zoom-reset" },
   };
   static const MenuItem help_items[] = {
-    { "_Informazioni", "app.about" },
+    { "_About", "app.about" },
   };
   GMenu *bar = g_menu_new ();
 
   append_submenu (bar, "_File", file_items, G_N_ELEMENTS (file_items));
-  append_submenu (bar, "_Modifica", edit_items, G_N_ELEMENTS (edit_items));
-  append_submenu (bar, "_Cerca", search_items, G_N_ELEMENTS (search_items));
-  append_submenu (bar, "_Visualizza", view_items, G_N_ELEMENTS (view_items));
-  append_submenu (bar, "A_iuto", help_items, G_N_ELEMENTS (help_items));
+  append_submenu (bar, "_Edit", edit_items, G_N_ELEMENTS (edit_items));
+  append_submenu (bar, "_Search", search_items, G_N_ELEMENTS (search_items));
+  append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
+  append_submenu (bar, "_Help", help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
   g_object_unref (bar);
@@ -258,7 +258,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.reload", { "F5" } },
     { "win.close-tab", { "<Primary>w" } },
     { "win.close", { "<Primary><Shift>w" } },
-    { "win.hex-view", { "<Primary>h" } },
+    { "win.hex-view", { "<Primary><Shift>x" } },
     { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
     { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
                             "<Primary>ISO_Left_Tab" } },

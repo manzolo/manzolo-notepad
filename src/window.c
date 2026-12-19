@@ -83,11 +83,11 @@ update_position (NotepadWindow *w)
   if (d == NULL)
     return;
   if (document_get_hex_view (d))
-    g_strlcpy (text, "Esadecimale, sola lettura", sizeof text);
+    g_strlcpy (text, "Hexadecimal, read-only", sizeof text);
   else
     {
       editor_get_cursor (document_get_editor (d), &line, &column);
-      g_snprintf (text, sizeof text, "Riga %d, Col %d", line, column);
+      g_snprintf (text, sizeof text, "Ln %d, Col %d", line, column);
     }
   gtk_label_set_text (GTK_LABEL (w->position_label), text);
 }
@@ -237,9 +237,9 @@ static GFile *
 choose_file (NotepadWindow *w, Document *d, gboolean save)
 {
   GtkFileChooserNative *chooser = gtk_file_chooser_native_new (
-      save ? "Salva con nome" : "Apri file", GTK_WINDOW (w->window),
+      save ? "Save As" : "Open File", GTK_WINDOW (w->window),
       save ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
-      save ? "_Salva" : "_Apri", "A_nnulla");
+      save ? "_Save" : "_Open", "_Cancel");
   GFile *file = NULL;
 
   if (save)
@@ -251,7 +251,7 @@ choose_file (NotepadWindow *w, Document *d, gboolean save)
                                    document_get_file (d), NULL);
       else
         gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (chooser),
-                                           "Senza titolo.txt");
+                                           "Untitled.txt");
     }
 
   if (gtk_native_dialog_run (GTK_NATIVE_DIALOG (chooser)) ==
@@ -280,7 +280,7 @@ load_into (NotepadWindow *w, Document *d, GFile *file)
       document_start_new_file (d, file);
       return TRUE;
     }
-  show_error (w, "Non è stato possibile aprire il file", error);
+  show_error (w, "Could not open the file", error);
   g_error_free (error);
   return FALSE;
 }
@@ -301,15 +301,15 @@ save_to (NotepadWindow *w, Document *d, GFile *file, gboolean check_disk)
         {
           gchar *name = document_get_name (d);
           gchar *question = g_strdup_printf (
-              "«%s» è stato modificato da un altro programma", name);
+              "“%s” was changed by another program", name);
           gint   response = ask (
               w, question,
-              "Il file su disco non è più quello che avevi aperto. "
-              "Sovrascrivendolo si perdono le modifiche dell'altro "
-              "programma; ricaricandolo si perdono le tue.",
-              "_Sovrascrivi", RESPONSE_OVERWRITE,
-              "_Ricarica dal disco", RESPONSE_RELOAD,
-              "A_nnulla", GTK_RESPONSE_CANCEL, NULL);
+              "The file on disk is no longer the one you opened. "
+              "Overwriting it discards the other program's changes; "
+              "reloading it discards yours.",
+              "_Overwrite", RESPONSE_OVERWRITE,
+              "_Reload from Disk", RESPONSE_RELOAD,
+              "_Cancel", GTK_RESPONSE_CANCEL, NULL);
 
           g_free (question);
           g_free (name);
@@ -330,13 +330,13 @@ save_to (NotepadWindow *w, Document *d, GFile *file, gboolean check_disk)
                            G_CONVERT_ERROR_ILLEGAL_SEQUENCE))
         {
           gchar *question = g_strdup_printf (
-              "Il testo contiene caratteri che la codifica %s non ha",
+              "The text has characters that the %s encoding lacks",
               document_get_encoding (d));
           gint   response = ask (
               w, question,
-              "Si può salvare il file in UTF-8, che li conserva tutti.",
-              "A_nnulla", GTK_RESPONSE_CANCEL,
-              "Salva in _UTF-8", GTK_RESPONSE_ACCEPT, NULL);
+              "The file can be saved as UTF-8, which keeps them all.",
+              "_Cancel", GTK_RESPONSE_CANCEL,
+              "Save as _UTF-8", GTK_RESPONSE_ACCEPT, NULL);
 
           g_free (question);
           g_clear_error (&error);
@@ -346,7 +346,7 @@ save_to (NotepadWindow *w, Document *d, GFile *file, gboolean check_disk)
           continue;
         }
 
-      show_error (w, "Non è stato possibile salvare il file", error);
+      show_error (w, "Could not save the file", error);
       g_error_free (error);
       return FALSE;
     }
@@ -400,12 +400,12 @@ confirm_discard (NotepadWindow *w, Document *d)
                              document_get_widget (d)));
 
   name = document_get_name (d);
-  question = g_strdup_printf ("Salvare le modifiche a «%s»?", name);
+  question = g_strdup_printf ("Save the changes to “%s”?", name);
   response = ask (w, question,
-                  "Se non le salvi, le modifiche andranno perse.",
-                  "_Non salvare", RESPONSE_DISCARD,
-                  "A_nnulla", GTK_RESPONSE_CANCEL,
-                  "_Salva", RESPONSE_SAVE, NULL);
+                  "If you don't save, the changes will be lost.",
+                  "_Don't Save", RESPONSE_DISCARD,
+                  "_Cancel", GTK_RESPONSE_CANCEL,
+                  "_Save", RESPONSE_SAVE, NULL);
   g_free (question);
   g_free (name);
 
@@ -475,7 +475,7 @@ build_tab_label (Document *d)
   gtk_label_set_width_chars (GTK_LABEL (label), 12);
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
   gtk_widget_set_focus_on_click (button, FALSE);
-  gtk_widget_set_tooltip_text (button, "Chiudi la scheda");
+  gtk_widget_set_tooltip_text (button, "Close tab");
   g_signal_connect (button, "clicked", G_CALLBACK (on_tab_close_clicked), d);
 
   gtk_box_pack_start (GTK_BOX (box), label, TRUE, TRUE, 0);
@@ -593,11 +593,11 @@ on_reload (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (document_is_modified (d))
     {
       gchar *name = document_get_name (d);
-      gchar *question = g_strdup_printf ("Ricaricare «%s» dal disco?", name);
+      gchar *question = g_strdup_printf ("Reload “%s” from disk?", name);
       gint   response = ask (w, question,
-                             "Le modifiche non salvate andranno perse.",
-                             "A_nnulla", GTK_RESPONSE_CANCEL,
-                             "_Ricarica", RESPONSE_RELOAD, NULL);
+                             "The unsaved changes will be lost.",
+                             "_Cancel", GTK_RESPONSE_CANCEL,
+                             "_Reload", RESPONSE_RELOAD, NULL);
 
       g_free (question);
       g_free (name);
@@ -864,8 +864,8 @@ build_statusbar (NotepadWindow *w)
   gtk_label_set_ellipsize (GTK_LABEL (w->path_label),
                            PANGO_ELLIPSIZE_START);
   gtk_widget_set_tooltip_text (w->line_ending_label,
-                               "Come finiscono le righe del file");
-  gtk_widget_set_tooltip_text (w->encoding_label, "Codifica del file");
+                               "How the lines of the file end");
+  gtk_widget_set_tooltip_text (w->encoding_label, "Encoding of the file");
 
   g_object_set (box, "margin-start", 8, "margin-end", 8, "margin-top", 3,
                 "margin-bottom", 3, NULL);

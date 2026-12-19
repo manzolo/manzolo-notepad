@@ -94,7 +94,7 @@ fill_hex_view (Document *d)
       GtkTextIter end;
       gchar      *shown = g_format_size (HEX_VIEW_MAX_BYTES);
       gchar      *total = g_format_size (length);
-      gchar      *note = g_strdup_printf ("\n… mostrati i primi %s di %s\n",
+      gchar      *note = g_strdup_printf ("\n… showing the first %s of %s\n",
                                           shown, total);
 
       gtk_text_buffer_get_end_iter (buffer, &end);
@@ -280,7 +280,7 @@ document_load (Document *d, GFile *file, GError **error)
       d->binary = g_bytes_new_take (data, length);
       editor_set_text (d->editor, "");
       set_string (&d->line_ending, "");
-      set_string (&d->encoding, "Binario");
+      set_string (&d->encoding, "Binary");
     }
 
   g_set_object (&d->file, file);
@@ -312,7 +312,7 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
   if (d->binary != NULL)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                           "Un file binario si può solo guardare");
+                           "A binary file can only be viewed");
       return FALSE;
     }
 
@@ -322,7 +322,7 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
       g_file_query_exists (file, NULL))
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
-                           "Il file è stato creato da un altro programma");
+                           "The file was created by another program");
       return FALSE;
     }
 
@@ -376,14 +376,14 @@ gchar *
 document_get_name (Document *d)
 {
   return d->file != NULL ? g_file_get_basename (d->file)
-                         : g_strdup ("Senza titolo");
+                         : g_strdup ("Untitled");
 }
 
 gchar *
 document_get_path (Document *d)
 {
   return d->file != NULL ? g_file_get_parse_name (d->file)
-                         : g_strdup ("Nuovo documento");
+                         : g_strdup ("New document");
 }
 
 gboolean
@@ -520,14 +520,14 @@ document_new (const DocumentCallbacks *callbacks)
   d->editor = editor_new ();
 
   /* The bar that appears when the file changes on disk. */
-  d->info_bar = gtk_info_bar_new_with_buttons ("_Ricarica",
+  d->info_bar = gtk_info_bar_new_with_buttons ("_Reload",
                                                GTK_RESPONSE_ACCEPT,
-                                               "_Ignora", GTK_RESPONSE_REJECT,
+                                               "_Ignore", GTK_RESPONSE_REJECT,
                                                NULL);
   gtk_info_bar_set_message_type (GTK_INFO_BAR (d->info_bar),
                                  GTK_MESSAGE_WARNING);
-  label = gtk_label_new ("Il file è stato modificato da un altro programma. "
-                         "Ricaricandolo si perdono le modifiche non salvate.");
+  label = gtk_label_new ("The file was changed by another program. "
+                         "Reloading it discards the unsaved changes.");
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   gtk_label_set_xalign (GTK_LABEL (label), 0.0);
   gtk_container_add (

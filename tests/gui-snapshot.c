@@ -531,7 +531,7 @@ next_step (gpointer user_data)
       CHECK (!win_action_enabled ("paste"));
       CHECK (!win_action_enabled ("find"));
       CHECK (win_action_enabled ("copy"));
-      CHECK (window_says ("Esadecimale, sola lettura"));
+      CHECK (window_says ("Hexadecimal, read-only"));
       /* "riga" selected among the characters: bytes 6 to 9. Their digits
        * are marked, and only theirs. */
       select_in_shown (0, 67, 0, 71);
@@ -577,17 +577,17 @@ next_step (gpointer user_data)
     case 12:    /* saving over a file changed meanwhile: asked, and refused */
       type_text ("Modifica mia. ");
       write_as_another_program (sample_path, OTHER);
-      click_later ("A_nnulla");
+      click_later ("_Cancel");
       win_action ("save");
-      CHECK (question_was_about ("modificato da un altro programma"));
+      CHECK (question_was_about ("was changed by another program"));
       CHECK (file_contains (sample_path, OTHER));
       CHECK (gtk_text_buffer_get_modified (buffer ()));
       break;
 
     case 13:    /* the same, and this time the user wants their own text */
-      click_later ("_Sovrascrivi");
+      click_later ("_Overwrite");
       win_action ("save");
-      CHECK (question_was_about ("modificato da un altro programma"));
+      CHECK (question_was_about ("was changed by another program"));
       {
         gchar *text = buffer_text (buffer ());
 
@@ -602,7 +602,7 @@ next_step (gpointer user_data)
     case 14:    /* once more, and the user takes the other program's text */
       type_text ("Ancora io. ");
       write_as_another_program (sample_path, OTHER);
-      click_later ("_Ricarica dal disco");
+      click_later ("_Reload from Disk");
       win_action ("save");
       CHECK (file_contains (sample_path, OTHER));
       CHECK (text_is (OTHER));
@@ -627,12 +627,12 @@ next_step (gpointer user_data)
       CHECK (title_starts_with ("nuovo.txt"));
       type_text ("Il mio file nuovo.");
       write_as_another_program (new_path, OTHER);
-      click_later ("A_nnulla");
+      click_later ("_Cancel");
       win_action ("save");
-      CHECK (question_was_about ("modificato da un altro programma"));
+      CHECK (question_was_about ("was changed by another program"));
       CHECK (file_contains (new_path, OTHER));
       CHECK (gtk_text_buffer_get_modified (buffer ()));
-      click_later ("_Non salvare");
+      click_later ("_Don't Save");
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       break;
@@ -644,7 +644,7 @@ next_step (gpointer user_data)
       CHECK (!win_action_enabled ("save"));
       CHECK (!win_action_enabled ("save-as"));
       CHECK (!win_action_enabled ("hex-view"));
-      CHECK (window_says ("Binario"));
+      CHECK (window_says ("Binary"));
       snapshot ("06-binary.png");
       break;
 
@@ -652,17 +652,17 @@ next_step (gpointer user_data)
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       type_text ("da buttare");
-      click_later ("A_nnulla");
+      click_later ("_Cancel");
       win_action ("close-tab");
-      CHECK (question_was_about ("Salvare le modifiche"));
+      CHECK (question_was_about ("Save the changes"));
       CHECK (notepad_window_get_n_documents (window ()) == 2);
-      click_later ("_Non salvare");
+      click_later ("_Don't Save");
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 1);
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       break;
 
-    case 19:    /* the "Visualizza" toggles */
+    case 19:    /* the "View" toggles */
       app_toggle ("dark-theme", TRUE);
       app_toggle ("wrap", TRUE);
       snapshot ("07-dark-wrap.png");

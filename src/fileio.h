@@ -55,7 +55,7 @@ gchar *fileio_query_etag (GFile *file);
 #define FILEIO_EOL_LF    "LF"
 #define FILEIO_EOL_CRLF  "CRLF"
 #define FILEIO_EOL_CR    "CR"
-#define FILEIO_EOL_MIXED "Misti"
+#define FILEIO_EOL_MIXED "Mixed"
 
 /* How the lines of a text end: one of the names above. A text with no line
  * break at all counts as LF. */
