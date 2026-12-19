@@ -25,6 +25,7 @@ struct _Editor {
   gboolean        column_active;
   gboolean        column_dragging;
   gboolean        column_editing;   /* our own change: keep the selection */
+  gboolean        column_mode;      /* drag and Shift+arrows select columns */
   gint            anchor_line, anchor_col;
   gint            moving_line, moving_col;
 };
@@ -421,6 +422,14 @@ editor_column_select (Editor *e, gint anchor_line, gint anchor_col,
   column_show (e);
 }
 
+void
+editor_set_column_mode (Editor *e, gboolean on)
+{
+  e->column_mode = on;
+  if (!on)
+    column_clear (e);
+}
+
 gboolean
 editor_column_active (Editor *e)
 {
@@ -506,7 +515,7 @@ on_column_button_press (GtkWidget *widget, GdkEventButton *event,
 
   if (event->type != GDK_BUTTON_PRESS || event->button != GDK_BUTTON_PRIMARY)
     return FALSE;
-  if (!(event->state & GDK_MOD1_MASK) ||
+  if (!(e->column_mode || (event->state & GDK_MOD1_MASK)) ||
       event->window != gtk_text_view_get_window (e->view,
                                                  GTK_TEXT_WINDOW_TEXT))
     {
@@ -515,7 +524,7 @@ on_column_button_press (GtkWidget *widget, GdkEventButton *event,
     }
   gtk_widget_grab_focus (widget);
   column_at (e, event->x, event->y, &line, &col);
-  if (event->state & GDK_SHIFT_MASK && e->column_active)
+  if ((event->state & GDK_SHIFT_MASK) && e->column_active)
     editor_column_select (e, e->anchor_line, e->anchor_col, line, col);
   else
     editor_column_select (e, line, col, line, col);
@@ -558,8 +567,12 @@ on_column_key_press (GtkWidget *widget, GdkEventKey *event,
   GdkModifierType mods = event->state & gtk_accelerator_get_default_mod_mask ();
   gunichar        c;
 
-  /* Alt+Shift+arrows: start the selection, or grow it, from the keyboard. */
-  if (mods == (GDK_MOD1_MASK | GDK_SHIFT_MASK))
+  /* Alt+Shift+arrows (Shift+arrows in column mode): start the selection,
+   * or grow it, from the keyboard. */
+  if (mods == (GDK_MOD1_MASK | GDK_SHIFT_MASK) ||
+      (e->column_mode && mods == GDK_SHIFT_MASK &&
+       (event->keyval == GDK_KEY_Up || event->keyval == GDK_KEY_Down ||
+        event->keyval == GDK_KEY_Left || event->keyval == GDK_KEY_Right)))
     {
       gint dl = 0, dc = 0, line, col;
 
@@ -584,7 +597,9 @@ on_column_key_press (GtkWidget *widget, GdkEventKey *event,
       return TRUE;
     }
 
-  if (!e->column_active)
+  /* Shift, Ctrl, Alt pressed on their own are on their way to a letter or
+   * to Ctrl+V: they must not end the selection. */
+  if (!e->column_active || event->is_modifier)
     return FALSE;
 
   switch (event->keyval)
@@ -674,7 +689,9 @@ on_column_paste (GtkTextView *view, gpointer user_data)
   g_signal_stop_emission_by_name (view, "paste-clipboard");
 }
 
-/* A column of cursors: a thin bar on each line, where typing goes. */
+/* What the tag cannot show: a column of cursors, a thin bar on each line
+ * where typing goes; and the part of the block past the end of short
+ * lines, where there is no text to colour. */
 static void
 draw_column_cursors (Editor *e, GtkWidget *widget, cairo_t *cr)
 {
@@ -682,13 +699,47 @@ draw_column_cursors (Editor *e, GtkWidget *widget, cairo_t *cr)
   GdkRGBA    color;
   gint       line;
 
-  if (!e->column_active)
-    return;
-  r = column_rect (e);
-  if (r.start_col != r.end_col ||
+  if (!e->column_active ||
       !gtk_cairo_should_draw_window (cr, gtk_text_view_get_window (
                                              e->view, GTK_TEXT_WINDOW_TEXT)))
     return;
+  r = column_rect (e);
+
+  if (r.start_col != r.end_col)
+    {
+      cairo_save (cr);
+      gtk_cairo_transform_to_window (cr, widget,
+                                     gtk_text_view_get_window (
+                                         e->view, GTK_TEXT_WINDOW_TEXT));
+      cairo_set_source_rgb (cr, 0x35 / 255.0, 0x84 / 255.0, 0xe4 / 255.0);
+      for (line = r.first_line;
+           line <= MIN (r.last_line,
+                        gtk_text_buffer_get_line_count (e->buffer) - 1);
+           line++)
+        {
+          GtkTextIter iter;
+          gint        y, height, length, from, x1, x2, wy;
+
+          gtk_text_buffer_get_iter_at_line (e->buffer, &iter, line);
+          gtk_text_view_get_line_yrange (e->view, &iter, &y, &height);
+          if (!gtk_text_iter_ends_line (&iter))
+            gtk_text_iter_forward_to_line_end (&iter);
+          length = gtk_text_iter_get_line_offset (&iter);
+          if (length >= r.end_col)
+            continue;
+          from = MAX (length, r.start_col);
+          gtk_text_view_buffer_to_window_coords (
+              e->view, GTK_TEXT_WINDOW_TEXT, column_x (e, line, from), y, &x1,
+              &wy);
+          gtk_text_view_buffer_to_window_coords (
+              e->view, GTK_TEXT_WINDOW_TEXT, column_x (e, line, r.end_col), y,
+              &x2, NULL);
+          cairo_rectangle (cr, x1, wy, x2 - x1, height);
+        }
+      cairo_fill (cr);
+      cairo_restore (cr);
+      return;
+    }
 
   gtk_style_context_get_color (gtk_widget_get_style_context (widget),
                                gtk_widget_get_state_flags (widget), &color);

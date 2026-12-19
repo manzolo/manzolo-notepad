@@ -49,10 +49,11 @@ Depends: $depends
 Section: editors
 Priority: optional
 Description: minimal, lightweight text editor
- A small text editor in C and GTK3, with a classic menu bar: documents in
- tabs, undo and redo, find, line numbers, visible line endings, a read-only
- hexadecimal view, and a warning when another program changes a file that
- is open. It depends on GTK3 alone. The interface is in Italian.
+ A small text editor in C and GTK3, with a classic menu bar and a bar of
+ icons: documents in tabs, undo and redo, find and replace (line breaks and
+ tabs too), column selection, line numbers, visible line endings, a
+ read-only hexadecimal view, and a warning when another program changes a
+ file that is open. It depends on GTK3 alone.
 CONTROL
 
 deb=/out/${name}_${version}_${arch}.deb

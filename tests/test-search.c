@@ -223,6 +223,52 @@ test_replace_all_does_not_loop (void)
   g_object_unref (buffer);
 }
 
+static void
+test_escapes (void)
+{
+  static const struct { const gchar *typed, *meant; } cases[] = {
+    { "a\\nb", "a\nb" },
+    { "\\t|\\r\\n", "\t|\r\n" },
+    { "C:\\\\new", "C:\\new" },
+    { "\\x stays", "\\x stays" },
+    { "ends with \\", "ends with \\" },
+    { "", "" },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      gchar *meant = search_unescape (cases[i].typed);
+      gchar *back;
+
+      g_assert_cmpstr (meant, ==, cases[i].meant);
+      /* And back: what escape() writes, unescape() reads the same. */
+      back = search_escape (cases[i].meant);
+      g_free (meant);
+      meant = search_unescape (back);
+      g_assert_cmpstr (meant, ==, cases[i].meant);
+      g_free (meant);
+      g_free (back);
+    }
+}
+
+/* Line breaks and tabs can be searched and replaced like anything else. */
+static void
+test_line_breaks (void)
+{
+  GtkTextBuffer *buffer = gtk_text_buffer_new (NULL);
+  gboolean       wrapped;
+
+  gtk_text_buffer_set_text (buffer, "a\tb\nc\td\ne", -1);
+  g_assert_true (search_find (buffer, "b\nc", TRUE, FALSE, &wrapped));
+  assert_selection (buffer, 2, 5);
+  g_assert_cmpuint (search_replace_all (buffer, "\n", ", "), ==, 2);
+  assert_text (buffer, "a\tb, c\td, e");
+  g_assert_cmpuint (search_replace_all (buffer, "\t", "="), ==, 2);
+  assert_text (buffer, "a=b, c=d, e");
+  g_object_unref (buffer);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -236,6 +282,8 @@ main (int argc, char **argv)
   g_test_add_func ("/search/replace-leaves-other-selections",
                    test_replace_leaves_other_selections);
   g_test_add_func ("/search/replace-all", test_replace_all);
+  g_test_add_func ("/search/escapes", test_escapes);
+  g_test_add_func ("/search/line-breaks", test_line_breaks);
   g_test_add_func ("/search/replace-all-does-not-loop",
                    test_replace_all_does_not_loop);
 

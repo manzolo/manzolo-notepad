@@ -28,6 +28,7 @@ typedef struct {
   GtkWidget *line_ending_label;
   GtkWidget *encoding_label;
   GPtrArray *documents;       /* Document*, one for each tab */
+  gboolean   column_mode;     /* for every tab: see editor_set_column_mode */
   gboolean   closing;         /* the window is going away with its tabs */
 } NotepadWindow;
 
@@ -499,6 +500,23 @@ on_document_reload_requested (Document *d, gpointer user_data)
   g_object_unref (file);
 }
 
+/* Esc closes the search bar wherever the cursor is: in its boxes or in
+ * the text. A column selection in the text takes its Esc first. */
+static gboolean
+on_window_key_press (GtkWidget *widget, GdkEventKey *event,
+                     gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+
+  if (event->keyval != GDK_KEY_Escape || !search_bar_is_open (w->search))
+    return FALSE;
+  if (d != NULL && editor_column_active (document_get_editor (d)))
+    return FALSE;
+  search_bar_close (w->search);
+  return TRUE;
+}
+
 /* A new tab with an empty document, brought to the front. */
 static Document *
 add_document (NotepadWindow *w)
@@ -513,6 +531,7 @@ add_document (NotepadWindow *w)
 
   g_ptr_array_add (w->documents, d);
   g_object_set_data (G_OBJECT (child), DOCUMENT_DATA_KEY, d);
+  editor_set_column_mode (document_get_editor (d), w->column_mode);
   page = gtk_notebook_append_page (GTK_NOTEBOOK (w->notebook), child,
                                    build_tab_label (d));
   gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (w->notebook), child, TRUE);
@@ -766,6 +785,21 @@ on_hex_view_changed (GSimpleAction *action, GVariant *state,
 }
 
 static void
+on_column_mode_changed (GSimpleAction *action, GVariant *state,
+                        gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  guint          i;
+
+  w->column_mode = g_variant_get_boolean (state);
+  g_simple_action_set_state (action, state);
+  for (i = 0; i < w->documents->len; i++)
+    editor_set_column_mode (
+        document_get_editor (g_ptr_array_index (w->documents, i)),
+        w->column_mode);
+}
+
+static void
 on_convert_lf (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
@@ -824,6 +858,7 @@ static const GActionEntry window_actions[] = {
   { "find-next", on_find_next },
   { "find-previous", on_find_previous },
   { "hex-view", NULL, NULL, "false", on_hex_view_changed },
+  { "column-mode", NULL, NULL, "false", on_column_mode_changed },
   { "convert-lf", on_convert_lf },
   { "convert-crlf", on_convert_crlf },
   { "next-tab", on_next_tab },
@@ -870,6 +905,7 @@ build_toolbar (void)
     const gchar *icon;      /* NULL: a separator */
     const gchar *label;
     const gchar *action;
+    gboolean     toggle;
   } items[] = {
     { "document-new", "New tab (Ctrl+N)", "win.new" },
     { "document-open", "Open (Ctrl+O)", "win.open" },
@@ -884,6 +920,9 @@ build_toolbar (void)
     { NULL },
     { "edit-find", "Find (Ctrl+F)", "win.find" },
     { "edit-find-replace", "Replace (Ctrl+H)", "win.replace" },
+    { NULL },
+    { "edit-select-column", "Column selection (also Alt+drag)",
+      "win.column-mode", TRUE },
   };
   GtkWidget *toolbar = gtk_toolbar_new ();
   gsize      i;
@@ -899,7 +938,9 @@ build_toolbar (void)
         item = gtk_separator_tool_item_new ();
       else
         {
-          item = gtk_tool_button_new (NULL, items[i].label);
+          item = items[i].toggle ? gtk_toggle_tool_button_new ()
+                                 : gtk_tool_button_new (NULL, NULL);
+          gtk_tool_button_set_label (GTK_TOOL_BUTTON (item), items[i].label);
           gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (item),
                                          items[i].icon);
           gtk_tool_item_set_tooltip_text (item, items[i].label);
@@ -983,6 +1024,8 @@ notepad_window_new (GtkApplication *app)
                     w);
   g_signal_connect (w->notebook, "page-removed",
                     G_CALLBACK (on_pages_changed), w);
+  g_signal_connect (w->window, "key-press-event",
+                    G_CALLBACK (on_window_key_press), w);
   g_signal_connect (w->window, "delete-event",
                     G_CALLBACK (on_delete_event), w);
   g_signal_connect (w->window, "focus-in-event", G_CALLBACK (on_focus_in),

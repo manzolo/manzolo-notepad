@@ -60,6 +60,9 @@ void     editor_column_select   (Editor *editor,
                                  gint anchor_line, gint anchor_col,
                                  gint moving_line, gint moving_col);
 gboolean editor_column_active   (Editor *editor);
+/* Column mode: a plain drag and Shift+arrows select columns, no Alt
+ * needed. Turning it off ends a column selection. */
+void     editor_set_column_mode (Editor *editor, gboolean on);
 gchar   *editor_column_get_text (Editor *editor);   /* NULL if none */
 void     editor_column_paste    (Editor *editor, const gchar *text);
 void     editor_column_delete   (Editor *editor);

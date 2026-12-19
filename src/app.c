@@ -257,6 +257,7 @@ setup_menubar (GtkApplication *app)
     { "_Paste", "win.paste" },
     { NULL },
     { "Select _All", "win.select-all" },
+    { "Co_lumn Selection", "win.column-mode" },
     { NULL },
     { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
     { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },

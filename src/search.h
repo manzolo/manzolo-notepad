@@ -40,6 +40,13 @@ guint search_replace_all (GtkTextBuffer *buffer,
                           const gchar   *needle,
                           const gchar   *replacement);
 
+/* Escapes, for text that cannot be typed in a one-line box: "\n" is a line
+ * break, "\r" a carriage return, "\t" a tab, "\\" a backslash. A
+ * backslash before anything else stays as it is. Free with g_free(). */
+gchar *search_unescape (const gchar *text);
+/* The other way: the text as it would be written with escapes. */
+gchar *search_escape   (const gchar *text);
+
 typedef struct _SearchBar SearchBar;
 
 SearchBar *search_bar_new  (Editor *editor);
@@ -53,6 +60,11 @@ void search_bar_set_editor (SearchBar *bar, Editor *editor);
 /* Shows the bar and puts the cursor in it; with `replace`, also the row
  * to replace what is found, otherwise without it. */
 void search_bar_open (SearchBar *bar, gboolean replace);
+/* Is the bar open? */
+gboolean search_bar_is_open (SearchBar *bar);
+/* Closes it, and the cursor goes back to the text. */
+void     search_bar_close   (SearchBar *bar);
+
 /* The next or the previous match of the text in the bar. */
 void search_bar_find (SearchBar *bar, gboolean forward);
 

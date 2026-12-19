@@ -16,12 +16,19 @@ GTK itself. The interface is in English.
 - Cut, copy, paste, select all
 - Find (case is ignored), next and previous, going round at the end of the text
 - Replace (Ctrl+H): one match at a time (the first press shows the match,
-  the next replaces it and moves on) or all at once, undone in one step
+  the next replaces it and moves on) or all at once, undone in one step.
+  With the `\n \t` button on, `\n` in the boxes is a line break, `\t` a tab,
+  `\r` a carriage return and `\\` a backslash: selecting text with a line
+  break or a tab and pressing Ctrl+H or Ctrl+F turns it on by itself. Esc
+  closes the bar, from its boxes or from the text
 - Column selection: hold Alt and drag, or Alt+Shift+arrows from the
-  keyboard. Typing, Backspace and Delete act on every line of the block
-  (short lines are filled with spaces to reach the column); copy and cut
-  take the block as lines, and pasting lines into a column puts one on each
-  line. Any other key, a click or Esc ends it
+  keyboard; or turn on *Edit › Column Selection* (also an icon of the bar),
+  and a plain drag and Shift+arrows select columns. The block shows whole,
+  past the end of short lines too. Typing, Backspace and Delete act on every
+  line of it (short lines are filled with spaces to reach the column), and
+  go on doing so after a deletion; copy and cut take the block as lines,
+  and pasting puts one line on each line of the block, or the same text on
+  all of them. Any other key, a click or Esc ends it
 - A bar of icons under the menus for the commands used most (*View ›
   Toolbar* hides it). With the [Manzolo icon theme](../manzolo-icons)
   installed the program uses its icons, the dark variant with a dark
