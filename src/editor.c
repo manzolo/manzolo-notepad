@@ -1031,6 +1031,11 @@ editor_view_css (gint points)
       "           color: #1e1e1e; caret-color: #1e1e1e; }"
       "textview text, textview border {"
       "  background-color: #ffffff; color: #1e1e1e; }"
+      /* The cursor is drawn with the colour of the text node: a dark
+       * theme makes it light there, invisible on the light page. */
+      "textview text { caret-color: #1e1e1e; }"
+      /* Two pixels wide at the usual sizes, not one. */
+      "textview { -GtkWidget-cursor-aspect-ratio: 0.1; }"
       "textview text selection, textview text selection:focus {"
       "  background-color: #3584e4; color: #ffffff; }",
       points);

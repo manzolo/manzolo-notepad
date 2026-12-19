@@ -481,6 +481,50 @@ cell_has_ink (GtkWidget *view, gint line, gint col)
   return ink;
 }
 
+/* Is the cursor drawn dark, so that it shows on the light page? It is put
+ * on an empty line (the third), where nothing else is drawn. */
+static gboolean
+caret_is_dark (void)
+{
+  GtkWidget       *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
+  GtkTextIter      iter;
+  GdkRectangle     strong;
+  gint             x0, y0, x, y, width, height;
+  cairo_surface_t *surface;
+  cairo_t         *cr;
+  gboolean         dark = FALSE;
+
+  gtk_widget_grab_focus (view);
+  gtk_text_buffer_get_iter_at_line (buffer (), &iter, 2);
+  gtk_text_buffer_place_cursor (buffer (), &iter);
+  while (gtk_events_pending ())
+    gtk_main_iteration ();
+  gtk_text_view_get_cursor_locations (GTK_TEXT_VIEW (view), &iter, &strong,
+                                      NULL);
+  gtk_text_view_buffer_to_window_coords (GTK_TEXT_VIEW (view),
+                                         GTK_TEXT_WINDOW_WIDGET, strong.x,
+                                         strong.y, &x0, &y0);
+  width = gtk_widget_get_allocated_width (view);
+  height = gtk_widget_get_allocated_height (view);
+  surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+  cr = cairo_create (surface);
+  gtk_widget_draw (view, cr);
+  cairo_surface_flush (surface);
+  for (y = MAX (0, y0 + 2); y < MIN (height, y0 + strong.height - 2) && !dark;
+       y++)
+    for (x = MAX (0, x0 - 2); x < MIN (width, x0 + 3); x++)
+      if ((*(guint32 *) (cairo_image_surface_get_data (surface) +
+                         y * cairo_image_surface_get_stride (surface) +
+                         x * 4) & 0xff) < 0x50)
+        {
+          dark = TRUE;
+          break;
+        }
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  return dark;
+}
+
 /* A key pressed in the window, before any widget of it sees it. */
 static void
 send_window_key (guint keyval)
@@ -1241,6 +1285,8 @@ next_step (gpointer user_data)
     case 28:    /* dark menus and bars, and still a white page */
       CHECK (page_is_white ());
       CHECK (!window_is_white_at_top ());
+      /* With a dark cursor on it. */
+      CHECK (caret_is_dark ());
       app_toggle ("line-numbers", FALSE);
       app_toggle ("highlight-line", FALSE);
       app_toggle ("line-endings", FALSE);
@@ -1304,7 +1350,7 @@ main (int argc, char **argv)
    * the program, the program is light all the same. */
   gtk_init (NULL, NULL);
   g_object_set (gtk_settings_get_default (), "gtk-theme-name", "Adwaita-dark",
-                NULL);
+                "gtk-cursor-blink", FALSE, NULL);
   g_application_run (G_APPLICATION (app), 2, app_argv);
   g_object_unref (app);
 
