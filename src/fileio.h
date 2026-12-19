@@ -75,6 +75,10 @@ gchar *fileio_convert_line_endings (const gchar *text,
  * Free with g_free(). */
 gchar *fileio_hexdump (const guchar *data, gsize length);
 
+/* The same for bytes that sit at `base` in their file: the offsets on the
+ * left count from there. */
+gchar *fileio_hexdump_at (const guchar *data, gsize length, guint64 base);
+
 /* Where byte `index` of such a dump is: its line, the column of its first
  * hexadecimal digit and the column of its character on the right. */
 void fileio_hexdump_locate (gsize index, gint *line, gint *hex_column,

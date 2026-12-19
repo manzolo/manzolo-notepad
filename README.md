@@ -54,6 +54,10 @@ GTK itself. The interface is in English.
 - *View › Font…* picks the font and its size among the monospaced ones
   (column selection and the invisible characters count on letters all as
   wide); *Default* goes back to the desktop's monospace font
+- Large files stay quick: above 50 MB a file opens read-only (*Edit
+  Anyway* lifts it); above 200 MB it is read 4 MB at a time, on whole
+  lines, and a slider moves along the file. A 500 MB log opens in under a
+  second, in about 100 MB of memory
 - A soft page: cream instead of white, line numbers on a grey column of
   their own, a light selection that keeps the text dark and readable, the
   column block in a colour of its own. Every colour can be changed in

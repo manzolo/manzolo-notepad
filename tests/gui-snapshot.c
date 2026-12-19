@@ -15,6 +15,7 @@
 #include <utime.h>
 
 #include "app.h"
+#include "document.h"
 #include "editor.h"
 #include "session.h"
 #include "settings.h"
@@ -45,6 +46,7 @@ static const gchar BINARY[] = "\x7f" "ELF\x00\x01\x02 non è testo";
 static GtkApplication *app;
 static const gchar    *out_dir;
 static gchar          *sample_path, *windows_path, *binary_path, *new_path;
+static gchar          *medium_path, *large_path;
 static gint            failures;
 static guint           step;
 
@@ -513,6 +515,64 @@ view_font_family (GtkWidget *view)
     gtk_main_iteration ();
   return pango_font_description_get_family (pango_context_get_font_description (
       gtk_widget_get_pango_context (view)));
+}
+
+/* The text of the tab in front; valid until the next call. */
+static const gchar *
+text (void)
+{
+  static gchar *last;
+
+  g_free (last);
+  last = buffer_text (buffer ());
+  return last;
+}
+
+static GtkWidget *
+large_bar (void)
+{
+  GtkWidget *scale = find_descendant (page (), GTK_TYPE_SCALE);
+
+  return scale != NULL ? gtk_widget_get_ancestor (scale, GTK_TYPE_INFO_BAR)
+                       : NULL;
+}
+
+static GtkWidget *
+large_scale (void)
+{
+  return find_descendant (page (), GTK_TYPE_SCALE);
+}
+
+static gboolean
+large_bar_says (const gchar *words)
+{
+  GtkWidget *bar = large_bar ();
+  GtkWidget *label;
+
+  if (bar == NULL || !gtk_widget_get_visible (bar))
+    return FALSE;
+  label = find_descendant (bar, GTK_TYPE_LABEL);
+  return label != NULL &&
+         strstr (gtk_label_get_text (GTK_LABEL (label)), words) != NULL;
+}
+
+#define SEEK_WAIT_MS 400
+
+static gboolean
+stop_waiting (gpointer loop)
+{
+  g_main_loop_quit (loop);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+wait_ms (guint ms)
+{
+  GMainLoop *loop = g_main_loop_new (NULL, FALSE);
+
+  g_timeout_add (ms, stop_waiting, loop);
+  g_main_loop_run (loop);
+  g_main_loop_unref (loop);
 }
 
 static gboolean tab_menu_seen;
@@ -1738,6 +1798,93 @@ next_step (gpointer user_data)
       }
       break;
 
+    case 36:    /* a large file opens read-only; on request, it is typed in */
+      {
+        Document *d;
+        gchar    *before;
+
+        document_set_large_limits (1000, 4000, 1000);
+        open_file (medium_path);
+        d = notepad_window_get_current_document (window ());
+        CHECK (document_is_read_only (d) && !document_is_windowed (d));
+        CHECK (large_bar_says ("open read-only"));
+        CHECK (!win_action_enabled ("save"));
+        CHECK (!win_action_enabled ("paste"));
+        CHECK (!win_action_enabled ("replace"));
+        CHECK (win_action_enabled ("save-as"));
+        before = g_strdup (text ());
+        send_key (find_descendant (page (), GTK_TYPE_TEXT_VIEW), GDK_KEY_x, 0);
+        editor_column_select (document_get_editor (d), 0, 0, 2, 3);
+        CHECK (editor_column_active (document_get_editor (d)));
+        editor_column_paste (document_get_editor (d), "zz");
+        send_key (find_descendant (page (), GTK_TYPE_TEXT_VIEW), GDK_KEY_Escape,
+                  0);
+        CHECK (!editor_column_active (document_get_editor (d)));
+        {
+          GtkTextIter start;
+
+          gtk_text_buffer_get_start_iter (buffer (), &start);
+          gtk_text_buffer_place_cursor (buffer (), &start);
+        }
+        CHECK (g_strcmp0 (text (), before) == 0);
+        g_free (before);
+
+        gtk_info_bar_response (GTK_INFO_BAR (large_bar ()),
+                               GTK_RESPONSE_ACCEPT);   /* Edit Anyway */
+        CHECK (!document_is_read_only (d));
+        CHECK (!gtk_widget_get_visible (large_bar ()));
+        CHECK (win_action_enabled ("save"));
+        send_key (find_descendant (page (), GTK_TYPE_TEXT_VIEW), GDK_KEY_x, 0);
+        CHECK (g_str_has_prefix (text (), "xline 0000"));
+        /* Undone: the session at the end keeps one text, the test's own. */
+        win_action ("undo");
+        CHECK (!document_is_modified (d));
+      }
+      break;
+
+    case 37:    /* a larger one: a part at a time, on whole lines */
+      {
+        Document *d;
+        guint64   start, end, total;
+        const gchar *shown;
+        GError   *error = NULL;
+
+        open_file (large_path);
+        d = notepad_window_get_current_document (window ());
+        CHECK (document_get_window (d, &start, &end, &total));
+        CHECK (start == 0 && end <= 1000 && end % 10 == 0 && total == 10000);
+        CHECK (g_str_has_prefix (text (), "line 0000\n"));
+        CHECK (large_bar_says ("a part at a time"));
+        CHECK (!win_action_enabled ("save-as"));
+        CHECK (!win_action_enabled ("hex-view"));
+        CHECK (!document_save (d, document_get_file (d), FALSE, &error));
+        g_clear_error (&error);
+
+        /* On a line's start, that line first; inside one, the next. */
+        document_seek (d, 5000);
+        document_get_window (d, &start, &end, NULL);
+        CHECK (start == 5000 && g_str_has_prefix (text (), "line 0500\n"));
+        document_seek (d, 5004);
+        document_get_window (d, &start, &end, NULL);
+        CHECK (start == 5010 && g_str_has_prefix (text (), "line 0501\n"));
+        shown = text ();
+        CHECK (g_str_has_suffix (shown, "\n") &&
+               strlen (shown) == end - start);
+        /* The end: up to the last line. */
+        document_seek (d, total);
+        document_get_window (d, &start, &end, NULL);
+        CHECK (end == total && g_str_has_suffix (text (), "line 0999\n"));
+
+        /* The slider, as a hand would move it: read when it stops. */
+        gtk_range_set_value (GTK_RANGE (large_scale ()), 2000);
+        wait_ms (SEEK_WAIT_MS);
+        document_get_window (d, &start, NULL, NULL);
+        CHECK (start == 2000 && g_str_has_prefix (text (), "line 0200\n"));
+        document_set_large_limits (50 * 1024 * 1024, 200 * 1024 * 1024,
+                                   4 * 1024 * 1024);
+      }
+      break;
+
     case 34:    /* File > Make Default Text Editor: asked first, then done */
       {
         GtkWidget *dialog;
@@ -1808,6 +1955,19 @@ main (int argc, char **argv)
   g_file_set_contents (sample_path, SAMPLE, -1, NULL);
   g_file_set_contents (windows_path, WINDOWS, -1, NULL);
   g_file_set_contents (binary_path, BINARY, sizeof BINARY - 1, NULL);
+  /* "Large" for the limits the test sets: 1,000 lines of 10 bytes. */
+  medium_path = g_build_filename (dir, "medium.txt", NULL);
+  large_path = g_build_filename (dir, "large.txt", NULL);
+  {
+    GString *lines = g_string_new (NULL);
+    gint     i;
+
+    for (i = 0; i < 1000; i++)
+      g_string_append_printf (lines, "line %04d\n", i);
+    g_file_set_contents (large_path, lines->str, lines->len, NULL);
+    g_file_set_contents (medium_path, lines->str, 2000, NULL);
+    g_string_free (lines, TRUE);
+  }
 
   app = notepad_app_new (G_APPLICATION_NON_UNIQUE);
   g_signal_connect_after (app, "startup", G_CALLBACK (on_startup_done), NULL);
@@ -1827,6 +1987,8 @@ main (int argc, char **argv)
   g_remove (windows_path);
   g_remove (binary_path);
   g_remove (new_path);
+  g_remove (medium_path);
+  g_remove (large_path);
   g_rmdir (dir);
   g_free (sample_path);
   g_free (windows_path);

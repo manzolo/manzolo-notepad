@@ -266,7 +266,7 @@ update_window (NotepadWindow *w)
 
   /* A binary file can only be looked at; the hexadecimal view of a text
    * can be left, but not typed in. */
-  set_action_enabled (w, "save", !document_is_binary (d));
+  set_action_enabled (w, "save", !document_is_read_only (d));
   set_action_enabled (w, "copy-path", document_get_file (d) != NULL);
   set_action_enabled (w, "open-folder", document_get_file (d) != NULL);
   /* The notebook, not the list of documents: on "page-removed" the list
@@ -278,19 +278,26 @@ update_window (NotepadWindow *w)
       w, "close-right",
       gtk_notebook_get_current_page (GTK_NOTEBOOK (w->notebook)) <
           gtk_notebook_get_n_pages (GTK_NOTEBOOK (w->notebook)) - 1);
-  set_action_enabled (w, "save-as", !document_is_binary (d));
+  /* A large file opened read-only can be saved elsewhere; one read a part
+   * at a time cannot. */
+  set_action_enabled (w, "save-as", !document_is_binary (d) &&
+                                        !document_is_windowed (d));
   set_action_enabled (w, "reload", document_get_file (d) != NULL);
   set_action_enabled (w, "undo", text_shown && editor_can_undo (editor));
   set_action_enabled (w, "redo", text_shown && editor_can_redo (editor));
-  set_action_enabled (w, "cut", text_shown);
-  set_action_enabled (w, "paste", text_shown);
+  set_action_enabled (w, "cut", text_shown && !document_is_read_only (d));
+  set_action_enabled (w, "paste", text_shown && !document_is_read_only (d));
   set_action_enabled (w, "find", text_shown);
-  set_action_enabled (w, "replace", text_shown);
+  set_action_enabled (w, "replace", text_shown &&
+                                         !document_is_read_only (d));
   set_action_enabled (w, "find-next", text_shown);
   set_action_enabled (w, "find-previous", text_shown);
-  set_action_enabled (w, "convert-lf", text_shown);
-  set_action_enabled (w, "convert-crlf", text_shown);
-  set_action_enabled (w, "hex-view", !document_is_binary (d));
+  set_action_enabled (w, "convert-lf", text_shown &&
+                                            !document_is_read_only (d));
+  set_action_enabled (w, "convert-crlf", text_shown &&
+                                              !document_is_read_only (d));
+  set_action_enabled (w, "hex-view", !document_is_binary (d) &&
+                                          !document_is_windowed (d));
 
   hex = g_action_map_lookup_action (G_ACTION_MAP (w->window), "hex-view");
   g_simple_action_set_state (G_SIMPLE_ACTION (hex),
@@ -1596,6 +1603,12 @@ notepad_window_check_disk (GtkWidget *window)
 
   if (d != NULL)
     document_check_disk (d);
+}
+
+struct _Document *
+notepad_window_get_current_document (GtkWidget *window)
+{
+  return current_document (get_data (window));
 }
 
 gint

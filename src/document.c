@@ -10,6 +10,17 @@
  * beyond this many bytes it shows the beginning only. */
 #define HEX_VIEW_MAX_BYTES (8 * 1024 * 1024)
 
+/* Large files: beyond `read_only` bytes a file opens read-only (typing in
+ * it stays possible, on request); beyond `windowed` it is not read whole,
+ * but `span` bytes at a time, wherever the bar under the tabs says. See
+ * document_set_large_limits(). */
+static guint64 limit_read_only = 50 * 1024 * 1024;
+static guint64 limit_windowed = 200 * 1024 * 1024;
+static gsize   window_span = 4 * 1024 * 1024;
+
+/* The bar waits this long after the slider stops before it reads. */
+#define SEEK_DELAY_MS 150
+
 #define PAGE_TEXT "text"
 #define PAGE_HEX  "hex"
 
@@ -33,6 +44,19 @@ struct _Document {
   gboolean not_on_disk;     /* named, but the file did not exist yet */
   GBytes *binary;           /* the bytes of a binary file, else NULL */
   gboolean hex;
+
+  /* A large file. */
+  gboolean   read_only;     /* not to be typed in, unless asked */
+  gboolean   windowed;      /* only a part of it is read */
+  guint64    total;         /* its size, when windowed */
+  guint64    window_start;  /* the bytes shown: [start, end) */
+  guint64    window_end;
+  GtkWidget *large_bar;
+  GtkWidget *large_label;
+  GtkWidget *large_scale;
+  GtkWidget *edit_anyway;
+  guint      seek_timer;
+  gboolean   seeking;       /* the slider is moved by us */
 };
 
 static void
@@ -239,6 +263,282 @@ document_check_disk (Document *d)
   return changed;
 }
 
+/* ---- large files -------------------------------------------------------- */
+
+void
+document_set_large_limits (guint64 read_only, guint64 windowed, gsize span)
+{
+  limit_read_only = read_only;
+  limit_windowed = windowed;
+  window_span = MAX (span, 64);
+}
+
+static void
+apply_read_only (Document *d)
+{
+  gtk_text_view_set_editable (editor_get_view (d->editor),
+                              !d->read_only && !d->windowed &&
+                                  d->binary == NULL);
+}
+
+/* What the bar says, and whether it shows at all. */
+static void
+update_large_bar (Document *d)
+{
+  gchar *name = document_get_name (d);
+  gchar *size;
+  gchar *text = NULL;
+
+  if (d->windowed)
+    {
+      gchar *from, *to;
+
+      size = g_format_size (d->total);
+      from = g_format_size (d->window_start);
+      to = g_format_size (d->window_end);
+      text = g_strdup_printf (
+          "“%s” is large (%s): it is shown a part at a time, read-only. "
+          "Now from %s to %s; the slider moves along the file. Search "
+          "looks in the part shown.",
+          name, size, from, to);
+      g_free (to);
+      g_free (from);
+      d->seeking = TRUE;
+      gtk_range_set_range (GTK_RANGE (d->large_scale), 0,
+                           MAX (d->total, 1));
+      gtk_range_set_value (GTK_RANGE (d->large_scale), d->window_start);
+      d->seeking = FALSE;
+    }
+  else if (d->read_only && d->binary == NULL)
+    {
+      size = g_format_size (d->total);
+      text = g_strdup_printf ("“%s” is large (%s): it is open read-only, "
+                              "since typing in it would be slow.",
+                              name, size);
+    }
+  else
+    size = NULL;
+
+  if (text != NULL)
+    gtk_label_set_text (GTK_LABEL (d->large_label), text);
+  gtk_widget_set_visible (d->large_scale, d->windowed);
+  gtk_widget_set_visible (d->edit_anyway, !d->windowed);
+  gtk_widget_set_visible (d->large_bar, text != NULL);
+  g_free (text);
+  g_free (size);
+  g_free (name);
+}
+
+/* Reads bytes [start, start + count) of a file. */
+static GBytes *
+read_part (GFile *file, guint64 start, gsize count, GError **error)
+{
+  GFileInputStream *in = g_file_read (file, NULL, error);
+  guchar           *data;
+  gsize             got = 0;
+
+  if (in == NULL)
+    return NULL;
+  data = g_malloc (count);
+  if (!g_seekable_seek (G_SEEKABLE (in), (goffset) start, G_SEEK_SET, NULL,
+                        error) ||
+      !g_input_stream_read_all (G_INPUT_STREAM (in), data, count, &got, NULL,
+                                error))
+    {
+      g_free (data);
+      g_object_unref (in);
+      return NULL;
+    }
+  g_object_unref (in);
+  return g_bytes_new_take (data, got);
+}
+
+/* Shows the part of a windowed file that starts near `offset`: from the
+ * first whole line after it to the last whole line in the span, so that no
+ * line and no character comes cut. Bytes that are not text are shown as a
+ * dump. */
+static gboolean
+show_window (Document *d, guint64 offset, GError **error)
+{
+  guint64       start = MIN (offset, d->total > window_span
+                                          ? d->total - window_span
+                                          : 0);
+  GBytes       *part;
+
+  /* One byte earlier: if it is a line break, the part starts on a whole
+   * line and nothing is skipped. */
+  if (start > 0)
+    part = read_part (d->file, --start, window_span + 1, error);
+  else
+    part = read_part (d->file, start, window_span, error);
+  const gchar  *data;
+  gsize         length, skip = 0, keep;
+  gchar        *text, *encoding = NULL;
+
+  if (part == NULL)
+    return FALSE;
+  data = g_bytes_get_data (part, &length);
+  keep = length;
+  if (start > 0)
+    {
+      const gchar *newline = memchr (data, '\n', length);
+
+      if (newline != NULL)
+        skip = (gsize) (newline - data) + 1;
+    }
+  if (start + length < d->total)
+    {
+      const gchar *last = g_strrstr_len (data + skip, (gssize) (length - skip),
+                                         "\n");
+
+      if (last != NULL)
+        keep = (gsize) (last - data) + 1;
+    }
+
+  text = fileio_decode (data + skip, keep - skip, &encoding, NULL);
+  if (text == NULL)
+    {
+      /* Not text: the dump, its offsets counted from the file's start. */
+      skip = 0;
+      keep = length;
+      text = fileio_hexdump_at ((const guchar *) data, length, start);
+      set_string (&d->encoding, "Binary");
+    }
+  else
+    set_string (&d->encoding, encoding);
+  editor_set_text (d->editor, text);
+  set_string (&d->line_ending, fileio_detect_line_ending (text));
+  d->window_start = start + skip;
+  d->window_end = start + keep;
+  g_free (text);
+  g_free (encoding);
+  g_bytes_unref (part);
+  update_large_bar (d);
+  notify_state (d);
+  return TRUE;
+}
+
+void
+document_seek (Document *d, guint64 offset)
+{
+  GError *error = NULL;
+
+  if (!d->windowed)
+    return;
+  if (!show_window (d, offset, &error))
+    {
+      gtk_label_set_text (GTK_LABEL (d->large_label), error->message);
+      g_error_free (error);
+    }
+}
+
+gboolean
+document_get_window (Document *d, guint64 *start, guint64 *end,
+                     guint64 *total)
+{
+  if (start != NULL)
+    *start = d->window_start;
+  if (end != NULL)
+    *end = d->window_end;
+  if (total != NULL)
+    *total = d->total;
+  return d->windowed;
+}
+
+static gboolean
+seek_now (gpointer user_data)
+{
+  Document *d = user_data;
+
+  d->seek_timer = 0;
+  document_seek (d, (guint64) gtk_range_get_value (
+                        GTK_RANGE (d->large_scale)));
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_scale_moved (GtkRange *range, gpointer user_data)
+{
+  Document *d = user_data;
+
+  if (d->seeking)
+    return;
+  if (d->seek_timer != 0)
+    g_source_remove (d->seek_timer);
+  d->seek_timer = g_timeout_add (SEEK_DELAY_MS, seek_now, d);
+}
+
+static gchar *
+format_offset (GtkScale *scale, gdouble value, gpointer user_data)
+{
+  return g_format_size ((guint64) value);
+}
+
+static void
+on_large_bar_response (GtkInfoBar *bar, gint response, gpointer user_data)
+{
+  Document *d = user_data;
+
+  if (response != GTK_RESPONSE_ACCEPT)
+    return;
+  d->read_only = FALSE;
+  apply_read_only (d);
+  update_large_bar (d);
+  notify_state (d);
+}
+
+static void
+build_large_bar (Document *d)
+{
+  GtkWidget *area;
+
+  d->large_bar = gtk_info_bar_new ();
+  d->edit_anyway = gtk_info_bar_add_button (GTK_INFO_BAR (d->large_bar),
+                                            "_Edit Anyway",
+                                            GTK_RESPONSE_ACCEPT);
+  gtk_info_bar_set_message_type (GTK_INFO_BAR (d->large_bar),
+                                 GTK_MESSAGE_INFO);
+  area = gtk_info_bar_get_content_area (GTK_INFO_BAR (d->large_bar));
+  gtk_orientable_set_orientation (GTK_ORIENTABLE (area),
+                                  GTK_ORIENTATION_VERTICAL);
+  d->large_label = gtk_label_new (NULL);
+  gtk_label_set_line_wrap (GTK_LABEL (d->large_label), TRUE);
+  gtk_label_set_xalign (GTK_LABEL (d->large_label), 0.0);
+  d->large_scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0, 1,
+                                             1);
+  gtk_scale_set_value_pos (GTK_SCALE (d->large_scale), GTK_POS_LEFT);
+  g_signal_connect (d->large_scale, "format-value",
+                    G_CALLBACK (format_offset), NULL);
+  g_signal_connect (d->large_scale, "value-changed",
+                    G_CALLBACK (on_scale_moved), d);
+  gtk_container_add (GTK_CONTAINER (area), d->large_label);
+  gtk_container_add (GTK_CONTAINER (area), d->large_scale);
+  gtk_widget_show (d->large_label);
+  gtk_widget_show (d->large_scale);
+  gtk_widget_set_no_show_all (d->large_bar, TRUE);
+  g_signal_connect (d->large_bar, "response",
+                    G_CALLBACK (on_large_bar_response), d);
+  g_object_ref (d->large_bar);
+  /* Held too: the window may destroy the bar's children before us. */
+  g_object_ref (d->large_scale);
+}
+
+/* The size of a file, or 0 if it cannot be known. */
+static guint64
+file_size (GFile *file)
+{
+  GFileInfo *info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_SIZE,
+                                       G_FILE_QUERY_INFO_NONE, NULL, NULL);
+  guint64    size = 0;
+
+  if (info != NULL)
+    {
+      size = (guint64) g_file_info_get_size (info);
+      g_object_unref (info);
+    }
+  return size;
+}
+
 /* ---- the file ----------------------------------------------------------- */
 
 static void
@@ -259,9 +559,37 @@ document_load (Document *d, GFile *file, GError **error)
   gchar  *text, *encoding = NULL;
   GError *decode_error = NULL;
 
+  guint64 size = file_size (file);
+
+  if (size > limit_windowed)
+    {
+      /* Not read whole: a part at a time. */
+      g_clear_pointer (&d->binary, g_bytes_unref);
+      g_set_object (&d->file, file);
+      d->windowed = TRUE;
+      d->read_only = TRUE;
+      d->total = size;
+      apply_read_only (d);
+      if (!show_window (d, 0, error))
+        {
+          d->windowed = FALSE;
+          g_clear_object (&d->file);
+          return FALSE;
+        }
+      d->not_on_disk = FALSE;
+      forget_disk_state (d, fileio_query_etag (file));
+      document_set_hex_view (d, FALSE);
+      return TRUE;
+    }
+
   if (!g_file_load_contents (file, NULL, &data, &length, &etag, error))
     return FALSE;
 
+  d->windowed = FALSE;
+  d->total = length;
+  d->read_only = length > limit_read_only;
+  apply_read_only (d);
+  update_large_bar (d);
   g_clear_pointer (&d->binary, g_bytes_unref);
   text = fileio_decode (data, length, &encoding, &decode_error);
   if (text != NULL)
@@ -286,6 +614,8 @@ document_load (Document *d, GFile *file, GError **error)
   g_set_object (&d->file, file);
   d->not_on_disk = FALSE;
   forget_disk_state (d, etag);
+  apply_read_only (d);
+  update_large_bar (d);
   document_set_hex_view (d, FALSE);     /* which also tells the window */
   return TRUE;
 }
@@ -294,6 +624,9 @@ void
 document_start_new_file (Document *d, GFile *file)
 {
   g_clear_pointer (&d->binary, g_bytes_unref);
+  d->windowed = d->read_only = FALSE;
+  apply_read_only (d);
+  update_large_bar (d);
   editor_set_text (d->editor, "");
   set_string (&d->line_ending, FILEIO_EOL_LF);
   set_string (&d->encoding, FILEIO_UTF8);
@@ -313,6 +646,13 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
     {
       g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
                            "A binary file can only be viewed");
+      return FALSE;
+    }
+  if (d->windowed)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                           "Only a part of this file is open: it cannot be "
+                           "saved from here");
       return FALSE;
     }
 
@@ -396,6 +736,18 @@ gboolean
 document_is_binary (Document *d)
 {
   return d->binary != NULL;
+}
+
+gboolean
+document_is_read_only (Document *d)
+{
+  return d->binary != NULL || d->read_only || d->windowed;
+}
+
+gboolean
+document_is_windowed (Document *d)
+{
+  return d->windowed;
 }
 
 gboolean
@@ -575,6 +927,8 @@ document_new (const DocumentCallbacks *callbacks)
   d->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   g_object_ref_sink (d->box);
   gtk_box_pack_start (GTK_BOX (d->box), d->info_bar, FALSE, FALSE, 0);
+  build_large_bar (d);
+  gtk_box_pack_start (GTK_BOX (d->box), d->large_bar, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (d->box), d->stack, TRUE, TRUE, 0);
   gtk_widget_show_all (d->box);
 
@@ -601,6 +955,12 @@ document_free (Document *d)
   g_signal_handlers_disconnect_by_data (editor_get_buffer (d->editor), d);
   g_signal_handlers_disconnect_by_data (d->info_bar, d);
   g_object_unref (d->info_bar);
+  if (d->seek_timer != 0)
+    g_source_remove (d->seek_timer);
+  g_signal_handlers_disconnect_by_data (d->large_bar, d);
+  g_signal_handlers_disconnect_by_data (d->large_scale, d);
+  g_object_unref (d->large_scale);
+  g_object_unref (d->large_bar);
   g_signal_handlers_disconnect_by_data (
       gtk_text_view_get_buffer (d->hex_view), d);
   g_object_unref (d->hex_view);

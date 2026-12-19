@@ -49,4 +49,7 @@ void notepad_window_set_folder_opener (NotepadFolderOpener opener);
 /* How many tabs are open. */
 gint notepad_window_get_n_documents (GtkWidget *window);
 
+/* The document of the tab in front. */
+struct _Document *notepad_window_get_current_document (GtkWidget *window);
+
 #endif

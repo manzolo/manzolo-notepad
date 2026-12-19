@@ -81,6 +81,23 @@ gboolean document_is_pristine (Document *document);
 
 /* The hexadecimal view shows, read-only, the bytes the document would be
  * saved as. */
+/* Not to be typed in: binary, or large (see document_set_large_limits()). */
+gboolean document_is_read_only (Document *document);
+/* Only a part of the file is read, the part document_seek() asks for. */
+gboolean document_is_windowed  (Document *document);
+
+/* Shows the part of a windowed file near `offset`. */
+void     document_seek (Document *document, guint64 offset);
+/* The bytes shown, [start, end), of a file of `total`; FALSE if the whole
+ * file is read. Any pointer may be NULL. */
+gboolean document_get_window (Document *document, guint64 *start,
+                              guint64 *end, guint64 *total);
+
+/* Beyond `read_only` bytes a file opens read-only; beyond `windowed` it is
+ * read `span` bytes at a time. 50 MB, 200 MB and 4 MB unless changed. */
+void     document_set_large_limits (guint64 read_only, guint64 windowed,
+                                    gsize span);
+
 void     document_set_hex_view (Document *document, gboolean hex);
 gboolean document_get_hex_view (Document *document);
 

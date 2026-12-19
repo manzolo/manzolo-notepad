@@ -232,6 +232,12 @@ fileio_convert_line_endings (const gchar *text, const gchar *line_ending)
 gchar *
 fileio_hexdump (const guchar *data, gsize length)
 {
+  return fileio_hexdump_at (data, length, 0);
+}
+
+gchar *
+fileio_hexdump_at (const guchar *data, gsize length, guint64 base)
+{
   static const gchar digits[] = "0123456789abcdef";
   /* offset + two spaces, three chars a byte, the gap in the middle, two
    * spaces, the text between bars, the line break. */
@@ -242,7 +248,8 @@ fileio_hexdump (const guchar *data, gsize length)
     {
       gsize count = MIN (HEX_BYTES_PER_LINE, length - offset);
 
-      g_string_append_printf (out, "%08" G_GSIZE_MODIFIER "x ", offset);
+      g_string_append_printf (out, "%08" G_GINT64_MODIFIER "x ",
+                              base + offset);
       for (i = 0; i < HEX_BYTES_PER_LINE; i++)
         {
           if (i == HEX_BYTES_PER_LINE / 2)

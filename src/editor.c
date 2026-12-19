@@ -537,6 +537,8 @@ column_apply (Editor *e, ColumnEdit edit)
 {
   ColumnRect r = column_rect (e);
 
+  if (!gtk_text_view_get_editable (e->view))
+    return;
   e->column_editing = TRUE;
   edit (e->buffer, &r);
   e->column_editing = FALSE;
@@ -548,6 +550,8 @@ column_type (Editor *e, const gchar *text, gboolean paste)
 {
   ColumnRect r = column_rect (e);
 
+  if (!gtk_text_view_get_editable (e->view))
+    return;
   e->column_editing = TRUE;
   if (paste)
     column_paste (e->buffer, &r, text);
