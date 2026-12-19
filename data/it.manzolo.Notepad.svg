@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- a sheet of paper with a folded corner, a few lines of text and a cursor -->
+  <path d="M14 6h26l12 12v38a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" fill="#f6f5f0" stroke="#3d4a57" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M40 6v10a2 2 0 0 0 2 2h10" fill="#d9d6cb" stroke="#3d4a57" stroke-width="2.5" stroke-linejoin="round"/>
+  <g stroke="#3d4a57" stroke-width="3" stroke-linecap="round">
+    <path d="M20 28h24"/>
+    <path d="M20 36h24"/>
+    <path d="M20 44h12"/>
+  </g>
+  <path d="M38 40v9" stroke="#e0782f" stroke-width="3" stroke-linecap="round"/>
+</svg>

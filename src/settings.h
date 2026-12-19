@@ -1,0 +1,34 @@
+/* settings.h - the few preferences kept between runs. */
+#ifndef MANZOLO_NOTEPAD_SETTINGS_H
+#define MANZOLO_NOTEPAD_SETTINGS_H
+
+#include <glib.h>
+
+#define SETTINGS_FONT_SIZE_MIN      6
+#define SETTINGS_FONT_SIZE_MAX      48
+#define SETTINGS_FONT_SIZE_DEFAULT  11
+
+typedef struct {
+  gboolean wrap;
+  gboolean line_numbers;
+  gboolean highlight_line;
+  gboolean dark_theme;
+  gint     font_size;     /* points */
+  gint     width;         /* window size, pixels */
+  gint     height;
+} Settings;
+
+/* The settings of the running application. */
+Settings *settings_get (void);
+
+void settings_set_defaults (Settings *settings);
+
+/* A missing or damaged file is not an error: the defaults stay, and values
+ * out of range are brought back in. */
+void settings_load_from (Settings *settings, const gchar *path);
+gboolean settings_save_to (const Settings *settings, const gchar *path);
+
+/* ~/.config/manzolo-notepad/settings.ini; free with g_free(). */
+gchar *settings_default_path (void);
+
+#endif

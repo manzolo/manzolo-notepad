@@ -1,0 +1,70 @@
+project('manzolo-notepad', 'c',
+  version: '0.1.0',
+  license: 'MIT',
+  meson_version: '>= 0.56',
+  default_options: [
+    'c_std=gnu11',
+    'warning_level=2',
+    'buildtype=release',
+  ],
+)
+
+app_id = 'it.manzolo.Notepad'
+
+# The only dependency: GTK3 brings GLib, GIO, Pango and Cairo with it.
+gtk = dependency('gtk+-3.0', version: '>= 3.22')
+
+add_project_arguments(
+  '-DAPP_ID="@0@"'.format(app_id),
+  '-DAPP_VERSION="@0@"'.format(meson.project_version()),
+  # GTK callbacks rarely use all of their arguments.
+  '-Wno-unused-parameter',
+  # The tables of actions leave their last fields empty on purpose.
+  '-Wno-missing-field-initializers',
+  language: 'c',
+)
+
+# Everything but main() is a library, so that the tests can link it.
+core = static_library('notepad-core',
+  'src/app.c',
+  'src/editor.c',
+  'src/fileio.c',
+  'src/search.c',
+  'src/settings.c',
+  'src/undo.c',
+  'src/window.c',
+  dependencies: gtk,
+)
+core_dep = declare_dependency(
+  link_with: core,
+  include_directories: include_directories('src'),
+  dependencies: gtk,
+)
+
+executable('manzolo-notepad', 'src/main.c',
+  dependencies: core_dep,
+  install: true,
+)
+
+install_data('data' / app_id + '.desktop',
+  install_dir: get_option('datadir') / 'applications',
+)
+install_data('data' / app_id + '.svg',
+  install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
+)
+
+# None of the tests needs a display.
+foreach name : ['undo', 'fileio', 'search', 'settings']
+  test(name,
+    executable('test-' + name, 'tests' / 'test-' + name + '.c',
+      dependencies: core_dep,
+    ),
+  )
+endforeach
+
+# Not a test: opens the real window on a display that nobody sees and saves
+# pictures of it. See tests/gui-snapshot.sh.
+executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
+  dependencies: core_dep,
+  build_by_default: false,
+)

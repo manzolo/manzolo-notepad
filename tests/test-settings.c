@@ -1,0 +1,143 @@
+/* test-settings.c - preferences: what is saved comes back, what is broken
+ * falls back to something sane. */
+#include <glib/gstdio.h>
+
+#include "settings.h"
+
+static gchar *
+temp_path (void)
+{
+  gchar *dir = g_dir_make_tmp ("manzolo-notepad-XXXXXX", NULL);
+  gchar *path;
+
+  g_assert_nonnull (dir);
+  /* A folder that does not exist yet: saving must create it. */
+  path = g_build_filename (dir, "config", "settings.ini", NULL);
+  g_free (dir);
+  return path;
+}
+
+static void
+remove_temp (gchar *path)
+{
+  gchar *config = g_path_get_dirname (path);
+  gchar *dir = g_path_get_dirname (config);
+
+  g_remove (path);
+  g_rmdir (config);
+  g_rmdir (dir);
+  g_free (config);
+  g_free (dir);
+  g_free (path);
+}
+
+static void
+test_defaults (void)
+{
+  Settings s;
+
+  settings_set_defaults (&s);
+  g_assert_false (s.wrap);
+  g_assert_true (s.line_numbers);
+  g_assert_true (s.highlight_line);
+  g_assert_false (s.dark_theme);
+  g_assert_cmpint (s.font_size, ==, 11);
+  g_assert_cmpint (s.width, ==, 800);
+  g_assert_cmpint (s.height, ==, 600);
+}
+
+static void
+test_round_trip (void)
+{
+  gchar   *path = temp_path ();
+  Settings saved, loaded;
+
+  settings_set_defaults (&saved);
+  saved.wrap = TRUE;
+  saved.line_numbers = FALSE;
+  saved.highlight_line = FALSE;
+  saved.dark_theme = TRUE;
+  saved.font_size = 14;
+  saved.width = 1024;
+  saved.height = 700;
+  g_assert_true (settings_save_to (&saved, path));
+
+  settings_set_defaults (&loaded);
+  settings_load_from (&loaded, path);
+  g_assert_true (loaded.wrap);
+  g_assert_false (loaded.line_numbers);
+  g_assert_false (loaded.highlight_line);
+  g_assert_true (loaded.dark_theme);
+  g_assert_cmpint (loaded.font_size, ==, 14);
+  g_assert_cmpint (loaded.width, ==, 1024);
+  g_assert_cmpint (loaded.height, ==, 700);
+
+  remove_temp (path);
+}
+
+static void
+test_missing_file_keeps_defaults (void)
+{
+  Settings s;
+
+  settings_set_defaults (&s);
+  settings_load_from (&s, "/nonexistent/manzolo-notepad/settings.ini");
+  g_assert_cmpint (s.font_size, ==, 11);
+  g_assert_true (s.line_numbers);
+}
+
+/* A file edited by hand, badly: out of range, not a number, keys missing. */
+static void
+test_bad_values (void)
+{
+  gchar   *path = temp_path ();
+  gchar   *dir = g_path_get_dirname (path);
+  Settings s;
+
+  g_mkdir_with_parents (dir, 0700);
+  g_free (dir);
+  g_assert_true (g_file_set_contents (path,
+                                      "[view]\n"
+                                      "font-size=999\n"
+                                      "wrap=forse\n"
+                                      "dark-theme=true\n"
+                                      "[window]\n"
+                                      "width=5\n"
+                                      "height=molto\n",
+                                      -1, NULL));
+
+  settings_set_defaults (&s);
+  settings_load_from (&s, path);
+  g_assert_cmpint (s.font_size, ==, SETTINGS_FONT_SIZE_MAX);
+  g_assert_false (s.wrap);              /* unreadable: the default */
+  g_assert_true (s.dark_theme);         /* the good key is still read */
+  g_assert_true (s.line_numbers);       /* missing: the default */
+  g_assert_cmpint (s.width, ==, 300);   /* too small: the minimum */
+  g_assert_cmpint (s.height, ==, 600);
+
+  remove_temp (path);
+}
+
+static void
+test_unwritable_path (void)
+{
+  Settings s;
+
+  settings_set_defaults (&s);
+  g_assert_false (settings_save_to (&s, "/proc/manzolo-notepad/settings.ini"));
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+
+  g_test_add_func ("/settings/defaults", test_defaults);
+  g_test_add_func ("/settings/round-trip", test_round_trip);
+  g_test_add_func ("/settings/missing-file-keeps-defaults",
+                   test_missing_file_keeps_defaults);
+  g_test_add_func ("/settings/bad-values", test_bad_values);
+  g_test_add_func ("/settings/unwritable-path", test_unwritable_path);
+
+  return g_test_run ();
+}

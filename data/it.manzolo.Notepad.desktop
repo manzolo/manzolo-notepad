@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Manzolo Notepad
+GenericName=Text Editor
+GenericName[it]=Editor di testo
+Comment=A minimal, lightweight text editor
+Comment[it]=Un editor di testo minimale e leggero
+Exec=manzolo-notepad %F
+Icon=it.manzolo.Notepad
+Terminal=false
+Categories=Utility;TextEditor;GTK;
+MimeType=text/plain;
+StartupNotify=true

@@ -1,0 +1,43 @@
+/* editor.h - the text area: a GtkTextView with undo, line numbers and the
+ * highlight of the current line. */
+#ifndef MANZOLO_NOTEPAD_EDITOR_H
+#define MANZOLO_NOTEPAD_EDITOR_H
+
+#include <gtk/gtk.h>
+
+typedef struct _Editor Editor;
+
+Editor *editor_new  (void);
+void    editor_free (Editor *editor);
+
+/* The widget to pack in the window: the text view inside its scroll bars. */
+GtkWidget     *editor_get_widget (Editor *editor);
+GtkTextView   *editor_get_view   (Editor *editor);
+GtkTextBuffer *editor_get_buffer (Editor *editor);
+
+/* Replaces the whole text as a freshly loaded document: no undo history,
+ * not modified, cursor at the top. */
+void   editor_set_text (Editor *editor, const gchar *text);
+/* Free with g_free(). */
+gchar *editor_get_text (Editor *editor);
+
+gboolean editor_can_undo (Editor *editor);
+gboolean editor_can_redo (Editor *editor);
+void     editor_undo     (Editor *editor);
+void     editor_redo     (Editor *editor);
+
+/* The text is now what is on disk: clears the "modified" flag. */
+void editor_mark_saved (Editor *editor);
+
+void editor_set_wrap           (Editor *editor, gboolean wrap);
+void editor_set_line_numbers   (Editor *editor, gboolean show);
+void editor_set_highlight_line (Editor *editor, gboolean highlight);
+void editor_set_font_size      (Editor *editor, gint points);
+
+/* Line and column of the cursor, counted from 1. */
+void editor_get_cursor (Editor *editor, gint *line, gint *column);
+
+void editor_scroll_to_cursor (Editor *editor);
+void editor_grab_focus       (Editor *editor);
+
+#endif
