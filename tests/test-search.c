@@ -2,6 +2,7 @@
 #include <gtk/gtk.h>
 
 #include "search.h"
+#include "undo.h"
 
 /*                      0         1         2
  *                      0123456789012345678901234 */
@@ -112,6 +113,116 @@ test_not_found (void)
   g_object_unref (buffer);
 }
 
+static void
+assert_text (GtkTextBuffer *buffer, const gchar *expected)
+{
+  GtkTextIter start, end;
+  gchar      *text;
+
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  text = gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+  g_assert_cmpstr (text, ==, expected);
+  g_free (text);
+}
+
+/* The first press finds, the second replaces and moves on, case ignored. */
+static void
+test_replace_one_by_one (void)
+{
+  GtkTextBuffer *buffer = new_buffer ();
+  gboolean       wrapped = TRUE;
+
+  /* Nothing selected: nothing replaced, the first match selected. */
+  g_assert_false (search_replace (buffer, "uno", "UN", &wrapped));
+  assert_text (buffer, TEXT);
+  assert_selection (buffer, 0, 3);
+
+  g_assert_true (search_replace (buffer, "uno", "UN", &wrapped));
+  assert_text (buffer, "UN due Uno due\ntre uno");
+  assert_selection (buffer, 7, 10);           /* "Uno" */
+  g_assert_false (wrapped);
+
+  g_assert_true (search_replace (buffer, "uno", "UN", &wrapped));
+  assert_text (buffer, "UN due UN due\ntre uno");
+  assert_selection (buffer, 18, 21);
+
+  /* The last one: "UN" is not "uno", so nothing is left to select. */
+  g_assert_true (search_replace (buffer, "uno", "UN", &wrapped));
+  assert_text (buffer, "UN due UN due\ntre UN");
+  g_assert_false (gtk_text_buffer_get_has_selection (buffer));
+
+  g_assert_false (search_replace (buffer, "uno", "UN", &wrapped));
+  assert_text (buffer, "UN due UN due\ntre UN");
+  g_object_unref (buffer);
+}
+
+/* A selection that is not a match is never replaced. */
+static void
+test_replace_leaves_other_selections (void)
+{
+  GtkTextBuffer *buffer = new_buffer ();
+  GtkTextIter    start, end;
+
+  gtk_text_buffer_get_iter_at_offset (buffer, &start, 4);
+  gtk_text_buffer_get_iter_at_offset (buffer, &end, 7);   /* "due" */
+  gtk_text_buffer_select_range (buffer, &start, &end);
+  g_assert_false (search_replace (buffer, "uno", "X", NULL));
+  assert_text (buffer, TEXT);
+  assert_selection (buffer, 8, 11);
+
+  /* Part of a match is not a match either. */
+  gtk_text_buffer_get_iter_at_offset (buffer, &start, 0);
+  gtk_text_buffer_get_iter_at_offset (buffer, &end, 2);   /* "un" */
+  gtk_text_buffer_select_range (buffer, &start, &end);
+  g_assert_false (search_replace (buffer, "uno", "X", NULL));
+  assert_text (buffer, TEXT);
+
+  g_assert_false (search_replace (buffer, "", "X", NULL));
+  assert_text (buffer, TEXT);
+  g_object_unref (buffer);
+}
+
+static void
+test_replace_all (void)
+{
+  GtkTextBuffer *buffer = new_buffer ();
+  UndoStack     *undo = undo_stack_new (buffer);
+
+  g_assert_cmpuint (search_replace_all (buffer, "UNO", "1"), ==, 3);
+  assert_text (buffer, "1 due 1 due\ntre 1");
+
+  /* One step to undo, all of it. */
+  undo_stack_undo (undo);
+  assert_text (buffer, TEXT);
+  g_assert_false (undo_stack_can_undo (undo));
+
+  g_assert_cmpuint (search_replace_all (buffer, "nessuno", "x"), ==, 0);
+  g_assert_cmpuint (search_replace_all (buffer, "", "x"), ==, 0);
+  assert_text (buffer, TEXT);
+
+  /* Deleting: an empty replacement. */
+  g_assert_cmpuint (search_replace_all (buffer, " due", ""), ==, 2);
+  assert_text (buffer, "uno Uno\ntre uno");
+
+  undo_stack_free (undo);
+  g_object_unref (buffer);
+}
+
+/* What is put in is not searched again: "a" -> "aa" doubles each "a" once,
+ * and ends. */
+static void
+test_replace_all_does_not_loop (void)
+{
+  GtkTextBuffer *buffer = gtk_text_buffer_new (NULL);
+
+  gtk_text_buffer_set_text (buffer, "a-a-A", -1);
+  g_assert_cmpuint (search_replace_all (buffer, "a", "aa"), ==, 3);
+  assert_text (buffer, "aa-aa-aa");
+  g_assert_cmpuint (search_replace_all (buffer, "aa", "a"), ==, 3);
+  assert_text (buffer, "a-a-a");
+  g_object_unref (buffer);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -121,6 +232,12 @@ main (int argc, char **argv)
   g_test_add_func ("/search/backward", test_backward);
   g_test_add_func ("/search/from-selection-start", test_from_selection_start);
   g_test_add_func ("/search/not-found", test_not_found);
+  g_test_add_func ("/search/replace-one-by-one", test_replace_one_by_one);
+  g_test_add_func ("/search/replace-leaves-other-selections",
+                   test_replace_leaves_other_selections);
+  g_test_add_func ("/search/replace-all", test_replace_all);
+  g_test_add_func ("/search/replace-all-does-not-loop",
+                   test_replace_all_does_not_loop);
 
   return g_test_run ();
 }

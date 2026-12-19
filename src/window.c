@@ -151,6 +151,7 @@ update_window (NotepadWindow *w)
   set_action_enabled (w, "cut", text_shown);
   set_action_enabled (w, "paste", text_shown);
   set_action_enabled (w, "find", text_shown);
+  set_action_enabled (w, "replace", text_shown);
   set_action_enabled (w, "find-next", text_shown);
   set_action_enabled (w, "find-previous", text_shown);
   set_action_enabled (w, "convert-lf", text_shown);
@@ -725,7 +726,15 @@ on_find (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
 
-  search_bar_open (w->search);
+  search_bar_open (w->search, FALSE);
+}
+
+static void
+on_replace (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  search_bar_open (w->search, TRUE);
 }
 
 static void
@@ -810,6 +819,7 @@ static const GActionEntry window_actions[] = {
   { "paste", on_paste },
   { "select-all", on_select_all },
   { "find", on_find },
+  { "replace", on_replace },
   { "find-next", on_find_next },
   { "find-previous", on_find_previous },
   { "hex-view", NULL, NULL, "false", on_hex_view_changed },

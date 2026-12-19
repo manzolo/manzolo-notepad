@@ -15,6 +15,8 @@ GTK itself. The interface is in English.
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
 - Find (case is ignored), next and previous, going round at the end of the text
+- Replace (Ctrl+H): one match at a time (the first press shows the match,
+  the next replaces it and moves on) or all at once, undone in one step
 - Line numbers, highlight of the current line, word wrap, dark theme, text
   size: all in the *View* menu, and remembered between runs
 - Several files in one window, each in a tab. With a single document there
@@ -58,6 +60,7 @@ GTK itself. The interface is in English.
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
 | Ctrl+F | Find |
+| Ctrl+H | Replace |
 | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 | Next / previous match |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Larger / smaller / normal text |
 
@@ -137,7 +140,7 @@ from GtkSourceView. Here they are a few hundred lines in `undo.c` and
 - Typing Enter always adds a Unix line feed, even in a Windows file: the
   status bar will say "Mixed" at the next save, and *Edit* converts.
 - An empty last line is not highlighted as the current line.
-- No replace, no syntax highlighting: it is a notepad.
+- No regular expressions, no syntax highlighting: it is a notepad.
 
 ## License
 

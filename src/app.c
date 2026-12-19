@@ -209,6 +209,7 @@ setup_menubar (GtkApplication *app)
   };
   static const MenuItem search_items[] = {
     { "_Find…", "win.find" },
+    { "_Replace…", "win.replace" },
     { "Find _Next", "win.find-next" },
     { "Find _Previous", "win.find-previous" },
   };
@@ -270,6 +271,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.paste", { "<Primary>v" } },
     { "win.select-all", { "<Primary>a" } },
     { "win.find", { "<Primary>f" } },
+    { "win.replace", { "<Primary>h" } },
     { "win.find-next", { "<Primary>g", "F3" } },
     { "win.find-previous", { "<Primary><Shift>g", "<Shift>F3" } },
     { "app.zoom-in", { "<Primary>plus", "<Primary>equal", "<Primary>KP_Add" } },

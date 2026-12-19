@@ -21,6 +21,25 @@ gboolean search_find (GtkTextBuffer *buffer,
                       gboolean       from_selection_start,
                       gboolean      *wrapped);
 
+/* Replace. Each change is one user action, so it is undone in one step.
+ *
+ * search_replace() replaces the selection if it is a match of `needle`
+ * (case ignored, as in the search), then selects the next match. A
+ * selection that is not a match is left alone: the call only finds the
+ * next one, so the first press shows what the second would replace.
+ * Returns TRUE if something was replaced. */
+gboolean search_replace (GtkTextBuffer *buffer,
+                         const gchar   *needle,
+                         const gchar   *replacement,
+                         gboolean      *wrapped);
+
+/* Replaces every match in the text, from the top, as a single step to
+ * undo. What has been put in is not searched again, so a replacement that
+ * contains `needle` ends. Returns how many were replaced. */
+guint search_replace_all (GtkTextBuffer *buffer,
+                          const gchar   *needle,
+                          const gchar   *replacement);
+
 typedef struct _SearchBar SearchBar;
 
 SearchBar *search_bar_new  (Editor *editor);
@@ -31,8 +50,9 @@ GtkWidget *search_bar_get_widget (SearchBar *bar);
 /* The editor to search in: the one of the tab now in front. */
 void search_bar_set_editor (SearchBar *bar, Editor *editor);
 
-/* Shows the bar and puts the cursor in it. */
-void search_bar_open (SearchBar *bar);
+/* Shows the bar and puts the cursor in it; with `replace`, also the row
+ * to replace what is found, otherwise without it. */
+void search_bar_open (SearchBar *bar, gboolean replace);
 /* The next or the previous match of the text in the bar. */
 void search_bar_find (SearchBar *bar, gboolean forward);
 

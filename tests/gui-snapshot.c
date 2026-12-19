@@ -261,6 +261,27 @@ window_is_white_at_top (void)
   return (pixel & 0xff) > 0x80;
 }
 
+/* Is `accel` one of the shortcuts of `action`? Both written as GTK
+ * writes them back. */
+static gboolean
+has_accel (const gchar *action, const gchar *accel)
+{
+  gchar  **accels = gtk_application_get_accels_for_action (app, action);
+  gboolean found = FALSE;
+  guint    key, wanted_key;
+  GdkModifierType mods, wanted_mods;
+  gchar  **a;
+
+  gtk_accelerator_parse (accel, &wanted_key, &wanted_mods);
+  for (a = accels; *a != NULL && !found; a++)
+    {
+      gtk_accelerator_parse (*a, &key, &mods);
+      found = key == wanted_key && mods == wanted_mods;
+    }
+  g_strfreev (accels);
+  return found;
+}
+
 /* The bar that says the file changed on disk. */
 static GtkWidget *
 info_bar (void)
@@ -499,7 +520,48 @@ next_step (gpointer user_data)
       snapshot ("02-search.png");
       break;
 
-    case 6:     /* a second file opens in a tab; this one is from Windows */
+    case 6:     /* Ctrl+H: the row to replace, then everything at once */
+      CHECK (has_accel ("win.replace", "<Primary>h"));
+      CHECK (has_accel ("win.hex-view", "<Shift><Primary>x"));
+      CHECK (!has_accel ("win.hex-view", "<Primary>h"));
+      win_action ("replace");
+      {
+        GtkWidget *entry = find_descendant (window (), GTK_TYPE_SEARCH_ENTRY);
+        GtkWidget *replace_all = find_widget (window (), is_button_labelled,
+                                              "Replace _All");
+        GtkWidget *replace = find_widget (window (), is_button_labelled,
+                                          "_Replace");
+
+        CHECK (replace_all != NULL && gtk_widget_get_mapped (replace_all));
+        CHECK (replace != NULL);
+        gtk_entry_set_text (GTK_ENTRY (entry), "testo");
+        gtk_entry_set_text (GTK_ENTRY (gtk_window_get_focus (
+                                GTK_WINDOW (window ()))), "TESTO");
+        gtk_button_clicked (GTK_BUTTON (replace_all));
+        CHECK (window_says ("Replaced 5 matches"));
+        {
+          gchar *text = buffer_text (buffer ());
+
+          CHECK (strstr (text, "testo") == NULL);
+          CHECK (strstr (text, "trova il TESTO\n") != NULL);
+          g_free (text);
+        }
+        snapshot ("02b-replace.png");
+      }
+      break;
+
+    case 7:     /* back in the text, undone in one step; Ctrl+F hides the
+                 * row again */
+      gtk_widget_grab_focus (find_descendant (page (), GTK_TYPE_TEXT_VIEW));
+      win_action ("undo");
+      CHECK (text_is (SAMPLE));
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      win_action ("find");
+      CHECK (!gtk_widget_get_mapped (find_widget (window (), is_button_labelled,
+                                                  "Replace _All")));
+      break;
+
+    case 8:     /* a second file opens in a tab; this one is from Windows */
       app_toggle ("line-endings", TRUE);
       open_file (windows_path);
       CHECK (notepad_window_get_n_documents (window ()) == 2);
@@ -510,7 +572,7 @@ next_step (gpointer user_data)
       snapshot ("03-tabs-line-endings.png");
       break;
 
-    case 7:     /* its line endings converted, as an edit that can be undone */
+    case 9:     /* its line endings converted, as an edit that can be undone */
       win_action ("convert-lf");
       CHECK (text_is (WINDOWS_AS_UNIX));
       CHECK (gtk_text_buffer_get_modified (buffer ()));
@@ -521,7 +583,7 @@ next_step (gpointer user_data)
       CHECK (window_says ("CRLF"));
       break;
 
-    case 8:     /* the hexadecimal view: the bytes, and nothing to type in */
+    case 10:     /* the hexadecimal view: the bytes, and nothing to type in */
       win_toggle ("hex-view", TRUE);
       CHECK (shown_text_starts_with (
           "00000000  70 72 69 6d 61 20 72 69  67 61 0d 0a 73 65 63 6f  "
@@ -548,7 +610,7 @@ next_step (gpointer user_data)
       snapshot ("04-hex-view.png");
       break;
 
-    case 9:     /* back to the text; a file already open is not opened twice */
+    case 11:     /* back to the text; a file already open is not opened twice */
       win_toggle ("hex-view", FALSE);
       CHECK (shown_text_starts_with ("prima riga\r\n"));
       CHECK (win_action_enabled ("redo"));
@@ -558,7 +620,7 @@ next_step (gpointer user_data)
       CHECK (title_starts_with ("sample.txt"));
       break;
 
-    case 10:    /* another program changes the file: the window notices */
+    case 12:    /* another program changes the file: the window notices */
       CHECK (!gtk_widget_get_visible (info_bar ()));
       write_as_another_program (sample_path, CHANGED);
       notepad_window_check_disk (window ());
@@ -567,14 +629,14 @@ next_step (gpointer user_data)
       snapshot ("05-changed-on-disk.png");
       break;
 
-    case 11:    /* "Ricarica" in the bar */
+    case 13:    /* "Ricarica" in the bar */
       gtk_info_bar_response (GTK_INFO_BAR (info_bar ()), GTK_RESPONSE_ACCEPT);
       CHECK (text_is (CHANGED));
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (!gtk_widget_get_visible (info_bar ()));
       break;
 
-    case 12:    /* saving over a file changed meanwhile: asked, and refused */
+    case 14:    /* saving over a file changed meanwhile: asked, and refused */
       type_text ("Modifica mia. ");
       write_as_another_program (sample_path, OTHER);
       click_later ("_Cancel");
@@ -584,7 +646,7 @@ next_step (gpointer user_data)
       CHECK (gtk_text_buffer_get_modified (buffer ()));
       break;
 
-    case 13:    /* the same, and this time the user wants their own text */
+    case 15:    /* the same, and this time the user wants their own text */
       click_later ("_Overwrite");
       win_action ("save");
       CHECK (question_was_about ("was changed by another program"));
@@ -599,7 +661,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_widget_get_visible (info_bar ()));
       break;
 
-    case 14:    /* once more, and the user takes the other program's text */
+    case 16:    /* once more, and the user takes the other program's text */
       type_text ("Ancora io. ");
       write_as_another_program (sample_path, OTHER);
       click_later ("_Reload from Disk");
@@ -609,7 +671,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
-    case 15:    /* a save with nothing in the way asks nothing */
+    case 17:    /* a save with nothing in the way asks nothing */
       type_text ("In pace. ");
       win_action ("save");
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
@@ -621,7 +683,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 16:    /* a file that did not exist, and now does: not ours */
+    case 18:    /* a file that did not exist, and now does: not ours */
       open_file (new_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (title_starts_with ("nuovo.txt"));
@@ -637,7 +699,7 @@ next_step (gpointer user_data)
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       break;
 
-    case 17:    /* a binary file: hexadecimal only, and no saving */
+    case 19:    /* a binary file: hexadecimal only, and no saving */
       open_file (binary_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (shown_text_starts_with ("00000000  7f 45 4c 46 00 01 02 20  "));
@@ -648,7 +710,7 @@ next_step (gpointer user_data)
       snapshot ("06-binary.png");
       break;
 
-    case 18:    /* closing tabs: at once if saved, after a question if not */
+    case 20:    /* closing tabs: at once if saved, after a question if not */
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       type_text ("da buttare");
@@ -662,13 +724,13 @@ next_step (gpointer user_data)
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       break;
 
-    case 19:    /* the "View" toggles */
+    case 21:    /* the "View" toggles */
       app_toggle ("dark-theme", TRUE);
       app_toggle ("wrap", TRUE);
       snapshot ("07-dark-wrap.png");
       break;
 
-    case 20:    /* dark menus and bars, and still a white page */
+    case 22:    /* dark menus and bars, and still a white page */
       CHECK (page_is_white ());
       CHECK (!window_is_white_at_top ());
       app_toggle ("line-numbers", FALSE);
@@ -679,7 +741,7 @@ next_step (gpointer user_data)
       snapshot ("08-plain-zoomed.png");
       break;
 
-    case 21:
+    case 23:
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
