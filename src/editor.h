@@ -51,4 +51,17 @@ void editor_get_cursor (Editor *editor, gint *line, gint *column);
 void editor_scroll_to_cursor (Editor *editor);
 void editor_grab_focus       (Editor *editor);
 
+/* The column selection: Alt+drag with the mouse, Alt+Shift+arrows from the
+ * keyboard. Typing, Backspace and Delete act on every line of it; copy,
+ * cut and paste (the view's signals) take and put a block of lines. Any
+ * other key, a click or a change made otherwise ends it. Lines and columns
+ * count from 0; columns may lie past the end of a line. */
+void     editor_column_select   (Editor *editor,
+                                 gint anchor_line, gint anchor_col,
+                                 gint moving_line, gint moving_col);
+gboolean editor_column_active   (Editor *editor);
+gchar   *editor_column_get_text (Editor *editor);   /* NULL if none */
+void     editor_column_paste    (Editor *editor, const gchar *text);
+void     editor_column_delete   (Editor *editor);
+
 #endif

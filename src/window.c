@@ -21,6 +21,7 @@ enum {
 typedef struct {
   GtkWidget *window;
   GtkWidget *notebook;
+  GtkWidget *toolbar;
   SearchBar *search;
   GtkWidget *path_label;
   GtkWidget *position_label;
@@ -860,6 +861,58 @@ on_focus_in (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   return FALSE;
 }
 
+/* The commands used most, as icons. Each button runs a window action, so
+ * it is greyed out when the action is (Undo with nothing to undo). */
+static GtkWidget *
+build_toolbar (void)
+{
+  static const struct {
+    const gchar *icon;      /* NULL: a separator */
+    const gchar *label;
+    const gchar *action;
+  } items[] = {
+    { "document-new", "New tab (Ctrl+N)", "win.new" },
+    { "document-open", "Open (Ctrl+O)", "win.open" },
+    { "document-save", "Save (Ctrl+S)", "win.save" },
+    { NULL },
+    { "edit-undo", "Undo (Ctrl+Z)", "win.undo" },
+    { "edit-redo", "Redo (Ctrl+Y)", "win.redo" },
+    { NULL },
+    { "edit-cut", "Cut (Ctrl+X)", "win.cut" },
+    { "edit-copy", "Copy (Ctrl+C)", "win.copy" },
+    { "edit-paste", "Paste (Ctrl+V)", "win.paste" },
+    { NULL },
+    { "edit-find", "Find (Ctrl+F)", "win.find" },
+    { "edit-find-replace", "Replace (Ctrl+H)", "win.replace" },
+  };
+  GtkWidget *toolbar = gtk_toolbar_new ();
+  gsize      i;
+
+  gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
+  gtk_toolbar_set_icon_size (GTK_TOOLBAR (toolbar),
+                             GTK_ICON_SIZE_LARGE_TOOLBAR);
+  for (i = 0; i < G_N_ELEMENTS (items); i++)
+    {
+      GtkToolItem *item;
+
+      if (items[i].icon == NULL)
+        item = gtk_separator_tool_item_new ();
+      else
+        {
+          item = gtk_tool_button_new (NULL, items[i].label);
+          gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (item),
+                                         items[i].icon);
+          gtk_tool_item_set_tooltip_text (item, items[i].label);
+          gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
+                                          items[i].action);
+        }
+      gtk_toolbar_insert (GTK_TOOLBAR (toolbar), item, -1);
+    }
+  gtk_widget_show_all (toolbar);
+  gtk_widget_set_no_show_all (toolbar, TRUE);
+  return toolbar;
+}
+
 static GtkWidget *
 build_statusbar (NotepadWindow *w)
 {
@@ -909,6 +962,8 @@ notepad_window_new (GtkApplication *app)
   gtk_notebook_set_show_tabs (GTK_NOTEBOOK (w->notebook), FALSE);
 
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  w->toolbar = build_toolbar ();
+  gtk_box_pack_start (GTK_BOX (box), w->toolbar, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), search_bar_get_widget (w->search),
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->notebook, TRUE, TRUE, 0);
@@ -934,6 +989,7 @@ notepad_window_new (GtkApplication *app)
                     w);
 
   add_document (w);
+  gtk_widget_set_visible (w->toolbar, settings_get ()->toolbar);
   update_window (w);
   return w->window;
 }
@@ -998,6 +1054,7 @@ notepad_window_apply_settings (GtkWidget *window)
 
   if (w == NULL)
     return;
+  gtk_widget_set_visible (w->toolbar, settings_get ()->toolbar);
   for (i = 0; i < w->documents->len; i++)
     document_apply_settings (g_ptr_array_index (w->documents, i));
 }

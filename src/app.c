@@ -13,12 +13,63 @@
 
 /* ---- settings shared by every window ----------------------------------- */
 
+/* Is the icon theme `name` installed, for this user or for all? */
+static gboolean
+icon_theme_installed (const gchar *name)
+{
+  const gchar *const *dirs = g_get_system_data_dirs ();
+  gchar              *path;
+  gboolean            found;
+
+  path = g_build_filename (g_get_user_data_dir (), "icons", name,
+                           "index.theme", NULL);
+  found = g_file_test (path, G_FILE_TEST_EXISTS);
+  g_free (path);
+  for (; !found && *dirs != NULL; dirs++)
+    {
+      path = g_build_filename (*dirs, "icons", name, "index.theme", NULL);
+      found = g_file_test (path, G_FILE_TEST_EXISTS);
+      g_free (path);
+    }
+  return found;
+}
+
+/* The icons of the Manzolo icon theme, when it is installed: the program
+ * looks the same on every desktop. The dark variant goes with a dark
+ * interface, chosen here or by the desktop's theme. Icons the theme lacks
+ * come from the one it inherits from. */
+static void
+apply_icon_theme (void)
+{
+  GtkSettings *gtk = gtk_settings_get_default ();
+  gchar       *gtk_theme = NULL;
+  gboolean     dark;
+  const gchar *name;
+
+  g_object_get (gtk, "gtk-theme-name", &gtk_theme, NULL);
+  if (gtk_theme != NULL)
+    {
+      gchar *lower = g_ascii_strdown (gtk_theme, -1);
+
+      dark = strstr (lower, "dark") != NULL;
+      g_free (lower);
+      g_free (gtk_theme);
+    }
+  else
+    dark = FALSE;
+  dark = dark || settings_get ()->dark_theme;
+  name = dark ? "Manzolo-Dark" : "Manzolo";
+  if (icon_theme_installed (name))
+    g_object_set (gtk, "gtk-icon-theme-name", name, NULL);
+}
+
 static void
 apply_dark_theme (void)
 {
   g_object_set (gtk_settings_get_default (),
                 "gtk-application-prefer-dark-theme",
                 settings_get ()->dark_theme, NULL);
+  apply_icon_theme ();
 }
 
 static void
@@ -42,6 +93,8 @@ toggle_setting (const gchar *action_name)
     return &s->line_numbers;
   if (g_str_equal (action_name, "highlight-line"))
     return &s->highlight_line;
+  if (g_str_equal (action_name, "toolbar"))
+    return &s->toolbar;
   if (g_str_equal (action_name, "line-endings"))
     return &s->line_endings;
   if (g_str_equal (action_name, "dark-theme"))
@@ -135,6 +188,7 @@ static const GActionEntry app_actions[] = {
   { "line-numbers", NULL, NULL, "false", on_toggle_changed },
   { "highlight-line", NULL, NULL, "false", on_toggle_changed },
   { "line-endings", NULL, NULL, "false", on_toggle_changed },
+  { "toolbar", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
 };
 
@@ -214,6 +268,7 @@ setup_menubar (GtkApplication *app)
     { "Find _Previous", "win.find-previous" },
   };
   static const MenuItem view_items[] = {
+    { "_Toolbar", "app.toolbar" },
     { "_Word Wrap", "app.wrap" },
     { "Line _Numbers", "app.line-numbers" },
     { "_Highlight Current Line", "app.highlight-line" },
@@ -291,7 +346,8 @@ static void
 on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = {
-    "wrap", "line-numbers", "highlight-line", "line-endings", "dark-theme"
+    "wrap", "line-numbers", "highlight-line", "line-endings", "toolbar",
+    "dark-theme"
   };
   gchar *path = settings_default_path ();
   gsize  i;

@@ -17,6 +17,15 @@ GTK itself. The interface is in English.
 - Find (case is ignored), next and previous, going round at the end of the text
 - Replace (Ctrl+H): one match at a time (the first press shows the match,
   the next replaces it and moves on) or all at once, undone in one step
+- Column selection: hold Alt and drag, or Alt+Shift+arrows from the
+  keyboard. Typing, Backspace and Delete act on every line of the block
+  (short lines are filled with spaces to reach the column); copy and cut
+  take the block as lines, and pasting lines into a column puts one on each
+  line. Any other key, a click or Esc ends it
+- A bar of icons under the menus for the commands used most (*View ›
+  Toolbar* hides it). With the [Manzolo icon theme](../manzolo-icons)
+  installed the program uses its icons, the dark variant with a dark
+  interface; without it, those of the desktop
 - Line numbers, highlight of the current line, word wrap, dark theme, text
   size: all in the *View* menu, and remembered between runs
 - Several files in one window, each in a tab. With a single document there
@@ -61,6 +70,7 @@ GTK itself. The interface is in English.
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
 | Ctrl+F | Find |
 | Ctrl+H | Replace |
+| Alt+drag / Alt+Shift+arrows | Column selection |
 | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 | Next / previous match |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Larger / smaller / normal text |
 
@@ -114,7 +124,9 @@ src/main.c       starts the application
 src/app.c        the application: actions, menu bar, shortcuts, settings
 src/window.c     a window: the tabs, opening and saving, the status bar
 src/document.c   a document: its file, its views, the watch on the disk
-src/editor.c     the text area: line numbers, current line, line endings
+src/editor.c     the text area: line numbers, current line, line endings,
+                 the column selection on screen
+src/column.c     what the column selection does to the text
 src/undo.c       the undo history of a text buffer
 src/search.c     find text, and the search bar
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
@@ -140,6 +152,10 @@ from GtkSourceView. Here they are a few hundred lines in `undo.c` and
 - Typing Enter always adds a Unix line feed, even in a Windows file: the
   status bar will say "Mixed" at the next save, and *Edit* converts.
 - An empty last line is not highlighted as the current line.
+- Some desktops move the window on Alt+drag (labwc, Xfce, MATE): there the
+  column selection comes from the keyboard, or Alt is left to the program in
+  the desktop's settings. Columns count characters, and a tab is one: with
+  tabs in the text, a block lines up by characters, not on the screen.
 - No regular expressions, no syntax highlighting: it is a notepad.
 
 ## License
