@@ -1360,8 +1360,9 @@ next_step (gpointer user_data)
         CHECK (g_strcmp0 (g_getenv ("LANGUAGE"), "en") == 0);
         /* Italian on an Italian system without it. */
         CHECK (g_strcmp0 (g_dgettext ("gtk30", "_Cancel"), "_Cancel") == 0);
-        g_action_group_activate_action (G_ACTION_GROUP (app), "shortcuts",
-                                        NULL);
+        /* F1, through the window as the key comes. */
+        gtk_widget_grab_focus (find_descendant (page (), GTK_TYPE_TEXT_VIEW));
+        send_window_key (GDK_KEY_F1);
         tops = gtk_window_list_toplevels ();
         for (l = tops; l != NULL; l = l->next)
           if (g_strcmp0 (gtk_window_get_title (l->data),

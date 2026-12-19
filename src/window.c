@@ -739,6 +739,18 @@ on_window_key_press (GtkWidget *widget, GdkEventKey *event,
   NotepadWindow *w = user_data;
   Document      *d = current_document (w);
 
+  /* GTK keeps F1 for the help of its widgets, before the shortcuts see
+   * it: taken here, ahead of them. */
+  if (event->keyval == GDK_KEY_F1 &&
+      (event->state & gtk_accelerator_get_default_mod_mask ()) == 0)
+    {
+      GtkApplication *app = gtk_window_get_application (GTK_WINDOW (widget));
+
+      if (app != NULL)
+        g_action_group_activate_action (G_ACTION_GROUP (app), "shortcuts",
+                                        NULL);
+      return TRUE;
+    }
   if (event->keyval != GDK_KEY_Escape || !search_bar_is_open (w->search))
     return FALSE;
   if (d != NULL && editor_column_active (document_get_editor (d)))
