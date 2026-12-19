@@ -62,6 +62,8 @@ test_round_trip (void)
   saved.font_size = 14;
   saved.width = 1024;
   saved.height = 700;
+  g_strlcpy (saved.font_family, "DejaVu Sans Mono",
+             sizeof saved.font_family);
   saved.colors.page = 0x102030;
   saved.colors.column_text = 0xabcdef;
   g_assert_true (settings_save_to (&saved, path));
@@ -76,6 +78,7 @@ test_round_trip (void)
   g_assert_cmpint (loaded.font_size, ==, 14);
   g_assert_cmpint (loaded.width, ==, 1024);
   g_assert_cmpint (loaded.height, ==, 700);
+  g_assert_cmpstr (loaded.font_family, ==, "DejaVu Sans Mono");
   g_assert_cmphex (loaded.colors.page, ==, 0x102030);
   g_assert_cmphex (loaded.colors.column_text, ==, 0xabcdef);
   /* The ones not changed come back as they were. */

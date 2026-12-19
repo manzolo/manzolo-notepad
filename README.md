@@ -51,6 +51,9 @@ GTK itself. The interface is in English.
 - Offered in *Open With* for text files of many kinds: logs, Markdown,
   CSV, JSON, YAML, source code, scripts. *File › Make Default Text
   Editor…* makes it the program those files open in, after asking
+- *View › Font…* picks the font and its size among the monospaced ones
+  (column selection and the invisible characters count on letters all as
+  wide); *Default* goes back to the desktop's monospace font
 - A soft page: cream instead of white, line numbers on a grey column of
   their own, a light selection that keeps the text dark and readable, the
   column block in a colour of its own. Every colour can be changed in

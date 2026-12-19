@@ -47,12 +47,15 @@ void editor_set_highlight_line (Editor *editor, gboolean highlight);
 /* Marks the end of every line: an arrow, with "CR" before it where the
  * line ends as in Windows files. */
 void editor_set_show_line_endings (Editor *editor, gboolean show);
-void editor_set_font_size      (Editor *editor, gint points);
+/* `family` NULL or empty: the desktop's monospace font. */
+void editor_set_font           (Editor *editor, const gchar *family,
+                                gint points);
 
-/* The style of a text view of the program at that size: monospace, dark
- * text on white paper whatever the theme, the dark one included. Free with
+/* The style of a text view of the program in that font: the colours of the
+ * palette whatever the theme, the dark one included. A family name that
+ * could break the CSS is left out, and monospace is used. Free with
  * g_free(). */
-gchar *editor_view_css (gint points);
+gchar *editor_view_css (const gchar *family, gint points);
 
 /* Line and column of the cursor, counted from 1. */
 void editor_get_cursor (Editor *editor, gint *line, gint *column);

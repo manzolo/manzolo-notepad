@@ -12,4 +12,8 @@ GtkApplication *notepad_app_new (GApplicationFlags flags);
  * English this program sets for itself. Free with g_object_unref(). */
 GAppLaunchContext *notepad_app_launch_context (void);
 
+/* Which fonts the font chooser offers: the monospaced ones. */
+gboolean notepad_font_filter (const PangoFontFamily *family,
+                              const PangoFontFace *face, gpointer data);
+
 #endif

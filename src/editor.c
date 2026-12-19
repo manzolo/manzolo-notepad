@@ -1,6 +1,8 @@
 /* editor.c - the text area. See editor.h. */
 #include "editor.h"
 
+#include <string.h>
+
 #include "column.h"
 #include "undo.h"
 
@@ -1067,13 +1069,30 @@ editor_set_show_line_endings (Editor *e, gboolean show)
   gtk_widget_queue_draw (GTK_WIDGET (e->view));
 }
 
-gchar *
-editor_view_css (gint points)
+/* "\"DejaVu Sans Mono\", monospace", or "monospace" alone. */
+static gchar *
+css_font_family (const gchar *family)
 {
+  const gchar *c;
+
+  if (family == NULL || *family == '\0')
+    return g_strdup ("monospace");
+  for (c = family; *c != '\0'; c++)
+    if (!g_ascii_isalnum (*c) && strchr (" -_.", *c) == NULL)
+      return g_strdup ("monospace");
+  return g_strdup_printf ("\"%s\", monospace", family);
+}
+
+gchar *
+editor_view_css (const gchar *family, gint points)
+{
+  gchar *families = css_font_family (family);
+  gchar *css;
+
   /* The theme decides the menus and the bars; the page keeps its own
    * colours (see the palette). */
-  return g_strdup_printf (
-      "textview { font-family: monospace; font-size: %dpt;"
+  css = g_strdup_printf (
+      "textview { font-family: %s; font-size: %dpt;"
       "           color: #%06x; caret-color: #%06x; }"
       "textview text { background-color: #%06x; color: #%06x; }"
       "textview border { background-color: #%06x; color: #%06x; }"
@@ -1084,15 +1103,17 @@ editor_view_css (gint points)
       "textview { -GtkWidget-cursor-aspect-ratio: 0.1; }"
       "textview text selection, textview text selection:focus {"
       "  background-color: #%06x; color: #%06x; }",
-      points, palette.text, palette.text, palette.page, palette.text,
-      palette.gutter, palette.gutter_text, palette.text, palette.selection,
-      palette.selection_text);
+      families, points, palette.text, palette.text, palette.page,
+      palette.text, palette.gutter, palette.gutter_text, palette.text,
+      palette.selection, palette.selection_text);
+  g_free (families);
+  return css;
 }
 
 void
-editor_set_font_size (Editor *e, gint points)
+editor_set_font (Editor *e, const gchar *family, gint points)
 {
-  gchar *css = editor_view_css (points);
+  gchar *css = editor_view_css (family, points);
 
   /* The view answers with "style-updated", which resizes the gutter. */
   gtk_css_provider_load_from_data (e->font_css, css, -1, NULL);

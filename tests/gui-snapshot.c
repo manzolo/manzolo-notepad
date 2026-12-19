@@ -491,6 +491,30 @@ message_saying (const gchar *start)
   return found;
 }
 
+static GtkWidget *
+find_toplevel (GType type)
+{
+  GList     *tops = gtk_window_list_toplevels (), *l;
+  GtkWidget *found = NULL;
+
+  for (l = tops; l != NULL; l = l->next)
+    if (G_TYPE_CHECK_INSTANCE_TYPE (l->data, type) &&
+        gtk_widget_get_visible (l->data))
+      found = l->data;
+  g_list_free (tops);
+  return found;
+}
+
+/* The family the view draws its text with, after its style is applied. */
+static const gchar *
+view_font_family (GtkWidget *view)
+{
+  while (gtk_events_pending ())
+    gtk_main_iteration ();
+  return pango_font_description_get_family (pango_context_get_font_description (
+      gtk_widget_get_pango_context (view)));
+}
+
 static gboolean tab_menu_seen;
 
 /* The right button on the label of a tab. With `close_menu` the menu it
@@ -1645,6 +1669,72 @@ next_step (gpointer user_data)
         g_list_free (buttons);
         g_free (path);
         gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+      }
+      break;
+
+    case 35:    /* View > Font: monospaced fonts only; and back to the default */
+      {
+        GtkWidget        *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
+        PangoFontFamily **families;
+        gint              n, i, kept = 0, left = 0;
+        const gchar      *other = NULL;
+        GtkWidget        *dialog;
+        gchar            *css;
+
+        pango_context_list_families (gtk_widget_get_pango_context (view),
+                                     &families, &n);
+        for (i = 0; i < n; i++)
+          {
+            gboolean mono = pango_font_family_is_monospace (families[i]);
+
+            CHECK (notepad_font_filter (families[i], NULL, NULL) == mono);
+            if (mono)
+              {
+                kept++;
+                if (other == NULL &&
+                    g_ascii_strcasecmp (pango_font_family_get_name (
+                                            families[i]), "Monospace") != 0)
+                  other = pango_font_family_get_name (families[i]);
+              }
+            else
+              left++;
+          }
+        CHECK (kept > 0 && left > 0);
+        CHECK (other != NULL);
+
+        g_action_group_activate_action (G_ACTION_GROUP (app), "font", NULL);
+        dialog = find_toplevel (GTK_TYPE_FONT_CHOOSER_DIALOG);
+        CHECK (dialog != NULL);
+        if (dialog != NULL && other != NULL)
+          {
+            gchar *font = g_strdup_printf ("%s 15", other);
+
+            gtk_font_chooser_set_font (GTK_FONT_CHOOSER (dialog), font);
+            g_free (font);
+            gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+            CHECK (g_strcmp0 (settings_get ()->font_family, other) == 0);
+            CHECK (settings_get ()->font_size == 15);
+            /* The one chosen first, monospace behind it in case. */
+            CHECK (g_str_has_prefix (view_font_family (view), other) &&
+                   g_str_has_suffix (view_font_family (view), ",monospace"));
+          }
+        g_free (families);
+
+        g_action_group_activate_action (G_ACTION_GROUP (app), "font", NULL);
+        dialog = find_toplevel (GTK_TYPE_FONT_CHOOSER_DIALOG);
+        CHECK (dialog != NULL);
+        if (dialog != NULL)
+          gtk_dialog_response (GTK_DIALOG (dialog), 1);  /* Default */
+        CHECK (settings_get ()->font_family[0] == '\0');
+        CHECK (settings_get ()->font_size == SETTINGS_FONT_SIZE_DEFAULT);
+        CHECK (g_ascii_strcasecmp (view_font_family (view), "monospace") == 0);
+        CHECK (find_toplevel (GTK_TYPE_FONT_CHOOSER_DIALOG) == NULL);
+
+        /* A name that would break out of the CSS is not used. */
+        css = editor_view_css ("Mono\"; } * { color: red", 11);
+        CHECK (strstr (css, "font-family: monospace;") != NULL);
+        CHECK (strstr (css, "red") == NULL);
+        g_free (css);
       }
       break;
 

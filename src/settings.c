@@ -29,6 +29,7 @@ settings_set_defaults (Settings *s)
   s->toolbar = TRUE;
   s->dark_theme = FALSE;
   s->font_size = SETTINGS_FONT_SIZE_DEFAULT;
+  s->font_family[0] = '\0';
   s->width = 800;
   s->height = 600;
   s->colors = *palette_defaults ();
@@ -115,6 +116,14 @@ settings_load_from (Settings *s, const gchar *path)
       s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
                                 200, 10000);
       read_colors (kf, &s->colors);
+      {
+        gchar *family = g_key_file_get_string (kf, GROUP_VIEW, "font-family",
+                                               NULL);
+
+        if (family != NULL)
+          g_strlcpy (s->font_family, family, sizeof s->font_family);
+        g_free (family);
+      }
     }
   g_key_file_free (kf);
 }
@@ -134,6 +143,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
   g_key_file_set_integer (kf, GROUP_VIEW, "font-size", s->font_size);
+  g_key_file_set_string (kf, GROUP_VIEW, "font-family", s->font_family);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
   g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
   for (i = 0; i < palette_n_entries; i++)

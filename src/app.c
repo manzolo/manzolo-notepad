@@ -493,6 +493,79 @@ on_colors (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   gtk_widget_show_all (dialog);
 }
 
+/* ---- the font ----------------------------------------------------------- */
+
+gboolean
+notepad_font_filter (const PangoFontFamily *family, const PangoFontFace *face,
+                     gpointer data)
+{
+  return pango_font_family_is_monospace ((PangoFontFamily *) family);
+}
+
+#define RESPONSE_DEFAULT_FONT 1
+
+static void
+on_font_response (GtkDialog *dialog, gint response, gpointer user_data)
+{
+  Settings *settings = settings_get ();
+
+  if (response == GTK_RESPONSE_OK)
+    {
+      PangoFontDescription *font = gtk_font_chooser_get_font_desc (
+          GTK_FONT_CHOOSER (dialog));
+
+      if (font != NULL)
+        {
+          const gchar *family = pango_font_description_get_family (font);
+          gint size = pango_font_description_get_size (font) / PANGO_SCALE;
+
+          g_strlcpy (settings->font_family, family != NULL ? family : "",
+                     sizeof settings->font_family);
+          if (size > 0)
+            settings->font_size = CLAMP (size, SETTINGS_FONT_SIZE_MIN,
+                                         SETTINGS_FONT_SIZE_MAX);
+          pango_font_description_free (font);
+        }
+    }
+  else if (response == RESPONSE_DEFAULT_FONT)
+    {
+      settings->font_family[0] = '\0';
+      settings->font_size = SETTINGS_FONT_SIZE_DEFAULT;
+    }
+  if (response == GTK_RESPONSE_OK || response == RESPONSE_DEFAULT_FONT)
+    {
+      apply_settings_to_windows (user_data);
+      save_settings_now ();
+    }
+  gtk_widget_destroy (GTK_WIDGET (dialog));
+}
+
+static void
+on_font (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  Settings  *settings = settings_get ();
+  GtkWidget *dialog = gtk_font_chooser_dialog_new (
+      "Font", gtk_application_get_active_window (user_data));
+  gchar     *now = g_strdup_printf (
+      "%s %d", settings->font_family[0] != '\0' ? settings->font_family
+                                                 : "Monospace",
+      settings->font_size);
+
+  /* Only fonts whose letters are all as wide: the column selection and
+   * the invisible characters count on it. */
+  gtk_font_chooser_set_filter_func (GTK_FONT_CHOOSER (dialog),
+                                    notepad_font_filter, NULL, NULL);
+  gtk_font_chooser_set_font (GTK_FONT_CHOOSER (dialog), now);
+  gtk_font_chooser_set_preview_text (
+      GTK_FONT_CHOOSER (dialog), "for (i = 0; i < 10; i++)  // 0O 1lI |");
+  gtk_dialog_add_button (GTK_DIALOG (dialog), "_Default",
+                         RESPONSE_DEFAULT_FONT);
+  g_signal_connect (dialog, "response", G_CALLBACK (on_font_response),
+                    user_data);
+  gtk_widget_show (dialog);
+  g_free (now);
+}
+
 /* ---- the default text editor ------------------------------------------- */
 
 #define DESKTOP_ID "it.manzolo.Notepad.desktop"
@@ -598,6 +671,7 @@ on_make_default (GSimpleAction *action, GVariant *parameter,
 }
 
 static const GActionEntry app_actions[] = {
+  { "font", on_font },
   { "make-default", on_make_default },
   { "colors", on_colors },
   { "new-window", on_new_window },
@@ -700,6 +774,7 @@ setup_menubar (GtkApplication *app)
     { "_Highlight Current Line", "app.highlight-line" },
     { "Show _Invisible Characters", "app.line-endings" },
     { "_Dark Theme", "app.dark-theme" },
+    { "_Font…", "app.font" },
     { "_Colors…", "app.colors" },
     { NULL },
     { "He_xadecimal View (Read-Only)", "win.hex-view" },

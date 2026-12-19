@@ -453,13 +453,13 @@ document_apply_settings (Document *d)
   /* First the colours: the CSS below is made with them. */
   editor_set_palette (&settings->colors);
   editor_refresh_colors (d->editor);
-  css = editor_view_css (settings->font_size);
+  css = editor_view_css (settings->font_family, settings->font_size);
 
   editor_set_wrap (d->editor, settings->wrap);
   editor_set_line_numbers (d->editor, settings->line_numbers);
   editor_set_highlight_line (d->editor, settings->highlight_line);
   editor_set_show_line_endings (d->editor, settings->line_endings);
-  editor_set_font_size (d->editor, settings->font_size);
+  editor_set_font (d->editor, settings->font_family, settings->font_size);
 
   gtk_css_provider_load_from_data (d->hex_css, css, -1, NULL);
   g_free (css);

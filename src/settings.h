@@ -9,6 +9,7 @@
 #define SETTINGS_FONT_SIZE_MIN      6
 #define SETTINGS_FONT_SIZE_MAX      48
 #define SETTINGS_FONT_SIZE_DEFAULT  11
+#define SETTINGS_FONT_FAMILY_MAX    128
 
 typedef struct {
   gboolean wrap;
@@ -18,6 +19,8 @@ typedef struct {
   gboolean toolbar;       /* the bar of icons under the menus */
   gboolean dark_theme;
   gint     font_size;     /* points */
+  /* Empty: the desktop's monospace font. */
+  gchar    font_family[SETTINGS_FONT_FAMILY_MAX];
   gint     width;         /* window size, pixels */
   gint     height;
   Palette  colors;        /* of the page */
