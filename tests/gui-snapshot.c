@@ -10,6 +10,7 @@
  */
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
+#include <math.h>
 #include <string.h>
 #include <utime.h>
 
@@ -248,10 +249,34 @@ pixel_of (GtkWidget *widget, gint x, gint y)
 
 /* An empty spot of the page, near its bottom right corner. */
 static gboolean
-page_is_white (void)
+page_has_its_colour (void)
 {
   return pixel_of (find_descendant (page (), GTK_TYPE_TEXT_VIEW), -10, -10) ==
-         0xffffff;
+         editor_palette ()->page;
+}
+
+/* The contrast of two colours as WCAG measures it, 1 to 21. */
+static gdouble
+luminance (guint32 color)
+{
+  gdouble channel[3];
+  gint    i;
+
+  for (i = 0; i < 3; i++)
+    {
+      gdouble c = ((color >> (16 - 8 * i)) & 0xff) / 255.0;
+
+      channel[i] = c <= 0.03928 ? c / 12.92 : pow ((c + 0.055) / 1.055, 2.4);
+    }
+  return 0.2126 * channel[0] + 0.7152 * channel[1] + 0.0722 * channel[2];
+}
+
+static gdouble
+contrast (guint32 a, guint32 b)
+{
+  gdouble la = luminance (a), lb = luminance (b);
+
+  return (MAX (la, lb) + 0.05) / (MIN (la, lb) + 0.05);
 }
 
 /* The menu bar, which follows the theme. Taken from the whole window: the
@@ -405,6 +430,30 @@ send_scroll (GtkWidget *view, GdkScrollDirection direction, gdouble delta_y,
   event->scroll.state = state;
   gtk_widget_event (view, event);
   gdk_event_free (event);
+}
+
+static void
+collect_color_buttons (GtkWidget *widget, GList **out)
+{
+  if (GTK_IS_COLOR_BUTTON (widget))
+    *out = g_list_append (*out, widget);
+  if (GTK_IS_CONTAINER (widget))
+    {
+      GList *children = gtk_container_get_children (GTK_CONTAINER (widget));
+      GList *l;
+
+      for (l = children; l != NULL; l = l->next)
+        collect_color_buttons (l->data, out);
+      g_list_free (children);
+    }
+}
+
+static guint32
+rgba_hex (const GdkRGBA *rgba)
+{
+  return (guint32) (rgba->red * 255 + 0.5) << 16 |
+         (guint32) (rgba->green * 255 + 0.5) << 8 |
+         (guint32) (rgba->blue * 255 + 0.5);
 }
 
 static gboolean tab_menu_seen;
@@ -790,6 +839,22 @@ next_step (gpointer user_data)
     case 2:     /* typing marks the document and enables undo */
       /* Light, though the desktop's theme is dark (see main). */
       CHECK (window_is_white_at_top ());
+      /* The page: soft, not white; numbers on a grey of their own; the
+       * text and the selected text easy to read. */
+      {
+        const Palette *p = editor_palette ();
+        GtkWidget           *view = find_descendant (page (),
+                                                     GTK_TYPE_TEXT_VIEW);
+
+        CHECK (page_has_its_colour ());
+        CHECK (p->page != 0xffffff);
+        CHECK (pixel_of (view, 3, -10) == p->gutter);
+        CHECK (p->gutter != p->page && p->current_line != p->page);
+        CHECK (contrast (p->page, p->text) >= 7.0);
+        CHECK (contrast (p->selection, p->selection_text) >= 7.0);
+        CHECK (contrast (p->column, p->column_text) >= 7.0);
+        CHECK (contrast (p->gutter, p->gutter_text) >= 4.0);
+      }
       gtk_text_buffer_get_end_iter (buffer (), &end);
       gtk_text_buffer_place_cursor (buffer (), &end);
       type_text ("aggiunta");
@@ -975,9 +1040,9 @@ next_step (gpointer user_data)
         CHECK (window_says_at_end ("·  6 selected, 3 lines"));
         /* Line 2 is empty: the block is drawn there all the same. */
         widget_point_of (view, 2, 1, 3, &x, &y);
-        CHECK (pixel_of (view, x, y) == 0x3584e4);
+        CHECK (pixel_of (view, x, y) == editor_palette ()->column);
         widget_point_of (view, 2, 1, 7, &x, &y);
-        CHECK (pixel_of (view, x, y) != 0x3584e4);
+        CHECK (pixel_of (view, x, y) != editor_palette ()->column);
         snapshot ("02d-column-mode.png");
         /* Shift+Down grows it, as Alt+Shift+Down does. */
         send_key (view, GDK_KEY_Down, GDK_SHIFT_MASK);
@@ -1336,7 +1401,7 @@ next_step (gpointer user_data)
       break;
 
     case 28:    /* dark menus and bars, and still a white page */
-      CHECK (page_is_white ());
+      CHECK (page_has_its_colour ());
       CHECK (!window_is_white_at_top ());
       /* With a dark cursor on it. */
       CHECK (caret_is_dark ());
@@ -1463,6 +1528,88 @@ next_step (gpointer user_data)
         CHECK (notepad_window_get_n_documents (window ()) == 1);
         CHECK (title_starts_with ("sample.txt"));
         notepad_window_set_folder_opener (NULL);
+      }
+      break;
+
+    case 33:    /* View > Colors: picked, seen at once, kept; and back */
+      {
+        GtkWidget *dialog = NULL, *page_button = NULL, *column_button = NULL;
+        GList     *tops, *l, *buttons;
+        GdkRGBA    rgba = { 0x20 / 255.0, 0x30 / 255.0, 0x40 / 255.0, 1 };
+        gchar     *path = settings_default_path ();
+        gchar     *ini = NULL;
+
+        g_action_group_activate_action (G_ACTION_GROUP (app), "colors", NULL);
+        tops = gtk_window_list_toplevels ();
+        for (l = tops; l != NULL; l = l->next)
+          if (g_strcmp0 (gtk_window_get_title (l->data), "Colors") == 0)
+            dialog = l->data;
+        g_list_free (tops);
+        CHECK (dialog != NULL);
+        if (dialog == NULL)
+          break;
+        buttons = NULL;
+        collect_color_buttons (dialog, &buttons);
+        CHECK (g_list_length (buttons) == palette_n_entries);
+        for (l = buttons; l != NULL; l = l->next)
+          {
+            const PaletteEntry *entry = g_object_get_data (l->data,
+                                                           "palette-entry");
+            GdkRGBA             shown;
+
+            /* Each button shows the colour it stands for. */
+            gtk_color_chooser_get_rgba (l->data, &shown);
+            CHECK (rgba_hex (&shown) ==
+                   palette_get (&settings_get ()->colors, entry));
+            if (g_strcmp0 (entry->key, "page") == 0)
+              page_button = l->data;
+            if (g_strcmp0 (entry->key, "column") == 0)
+              column_button = l->data;
+          }
+        CHECK (page_button != NULL && column_button != NULL);
+        if (column_button != NULL)
+          {
+            GdkRGBA     green = { 0, 0.5, 0, 1 };
+            GtkTextTag *tag = gtk_text_tag_table_lookup (
+                gtk_text_buffer_get_tag_table (buffer ()), "column");
+            GdkRGBA    *background = NULL;
+
+            gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (column_button),
+                                        &green);
+            g_signal_emit_by_name (column_button, "color-set");
+            CHECK (tag != NULL);
+            if (tag != NULL)
+              g_object_get (tag, "background-rgba", &background, NULL);
+            CHECK (background != NULL && rgba_hex (background) == 0x008000);
+            if (background != NULL)
+              gdk_rgba_free (background);
+          }
+
+        gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (page_button), &rgba);
+        g_signal_emit_by_name (page_button, "color-set");
+        CHECK (pixel_of (find_descendant (page (), GTK_TYPE_TEXT_VIEW), -10,
+                         -10) == 0x203040);
+        CHECK (g_file_get_contents (path, &ini, NULL, NULL) &&
+               strstr (ini, "page=#203040") != NULL);
+        g_free (ini);
+
+        gtk_dialog_response (GTK_DIALOG (dialog), 1);  /* Restore Defaults */
+        CHECK (page_has_its_colour ());
+        CHECK (settings_get ()->colors.page == palette_defaults ()->page);
+        CHECK (settings_get ()->colors.column == palette_defaults ()->column);
+        {
+          GdkRGBA shown;
+
+          gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (page_button),
+                                      &shown);
+          CHECK (rgba_hex (&shown) == palette_defaults ()->page);
+        }
+        CHECK (g_file_get_contents (path, &ini, NULL, NULL) &&
+               strstr (ini, "page=#fbf8f0") != NULL);
+        g_free (ini);
+        g_list_free (buttons);
+        g_free (path);
+        gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
       }
       break;
 

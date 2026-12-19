@@ -31,6 +31,7 @@ core = static_library('notepad-core',
   'src/document.c',
   'src/editor.c',
   'src/fileio.c',
+  'src/palette.c',
   'src/search.c',
   'src/session.c',
   'src/settings.c',
@@ -68,6 +69,6 @@ endforeach
 # Not a test: opens the real window on a display that nobody sees and saves
 # pictures of it. See tests/gui-snapshot.sh.
 executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
-  dependencies: core_dep,
+  dependencies: [core_dep, meson.get_compiler('c').find_library('m')],
   build_by_default: false,
 )

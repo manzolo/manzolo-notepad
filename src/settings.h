@@ -4,6 +4,8 @@
 
 #include <glib.h>
 
+#include "palette.h"
+
 #define SETTINGS_FONT_SIZE_MIN      6
 #define SETTINGS_FONT_SIZE_MAX      48
 #define SETTINGS_FONT_SIZE_DEFAULT  11
@@ -18,6 +20,7 @@ typedef struct {
   gint     font_size;     /* points */
   gint     width;         /* window size, pixels */
   gint     height;
+  Palette  colors;        /* of the page */
 } Settings;
 
 /* The settings of the running application. */

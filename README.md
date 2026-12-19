@@ -48,6 +48,11 @@ GTK itself. The interface is in English.
 - English throughout, GTK's own words too (the About window, the file
   chooser), whatever the language of the system; *Help › Keyboard
   Shortcuts* lists every key, read from the menus themselves
+- A soft page: cream instead of white, line numbers on a grey column of
+  their own, a light selection that keeps the text dark and readable, the
+  column block in a colour of its own. Every colour can be changed in
+  *View › Colors…*, and *Restore Defaults* brings these back; they are
+  kept in the `[colors]` group of the settings file
 - Line numbers, highlight of the current line, word wrap, dark theme, text
   size: all in the *View* menu, and remembered between runs. The theme is
   the program's own choice: with the dark theme off it is light even on a

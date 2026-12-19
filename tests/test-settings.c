@@ -62,6 +62,8 @@ test_round_trip (void)
   saved.font_size = 14;
   saved.width = 1024;
   saved.height = 700;
+  saved.colors.page = 0x102030;
+  saved.colors.column_text = 0xabcdef;
   g_assert_true (settings_save_to (&saved, path));
 
   settings_set_defaults (&loaded);
@@ -74,6 +76,11 @@ test_round_trip (void)
   g_assert_cmpint (loaded.font_size, ==, 14);
   g_assert_cmpint (loaded.width, ==, 1024);
   g_assert_cmpint (loaded.height, ==, 700);
+  g_assert_cmphex (loaded.colors.page, ==, 0x102030);
+  g_assert_cmphex (loaded.colors.column_text, ==, 0xabcdef);
+  /* The ones not changed come back as they were. */
+  g_assert_cmphex (loaded.colors.selection, ==,
+                   palette_defaults ()->selection);
 
   remove_temp (path);
 }
@@ -106,7 +113,12 @@ test_bad_values (void)
                                       "dark-theme=true\n"
                                       "[window]\n"
                                       "width=5\n"
-                                      "height=molto\n",
+                                      "height=molto\n"
+                                      "[colors]\n"
+                                      "page=#FFEEDD\n"
+                                      "text=nero\n"
+                                      "selection=#12345\n"
+                                      "column=#12345g\n",
                                       -1, NULL));
 
   settings_set_defaults (&s);
@@ -117,8 +129,44 @@ test_bad_values (void)
   g_assert_true (s.line_numbers);       /* missing: the default */
   g_assert_cmpint (s.width, ==, 300);   /* too small: the minimum */
   g_assert_cmpint (s.height, ==, 600);
+  g_assert_cmphex (s.colors.page, ==, 0xffeedd);  /* upper case is fine */
+  g_assert_cmphex (s.colors.text, ==, palette_defaults ()->text);
+  g_assert_cmphex (s.colors.selection, ==, palette_defaults ()->selection);
+  g_assert_cmphex (s.colors.column, ==, palette_defaults ()->column);
+  g_assert_cmphex (s.colors.gutter, ==, palette_defaults ()->gutter);
 
   remove_temp (path);
+}
+
+/* Every colour has its own key, and each is read where it is written. */
+static void
+test_palette_entries (void)
+{
+  Palette     p = *palette_defaults ();
+  GHashTable *keys = g_hash_table_new (g_str_hash, g_str_equal);
+  guint       i;
+  guint32     color;
+  gchar      *text;
+
+  g_assert_cmpuint (palette_n_entries * sizeof (guint32), ==, sizeof p);
+  for (i = 0; i < palette_n_entries; i++)
+    {
+      g_assert_false (g_hash_table_contains (keys, palette_entries[i].key));
+      g_hash_table_add (keys, (gpointer) palette_entries[i].key);
+      palette_set (&p, &palette_entries[i], i + 1);
+    }
+  for (i = 0; i < palette_n_entries; i++)
+    g_assert_cmphex (palette_get (&p, &palette_entries[i]), ==, i + 1);
+  g_hash_table_unref (keys);
+
+  text = palette_format (0x0a0b0c);
+  g_assert_cmpstr (text, ==, "#0a0b0c");
+  g_free (text);
+  g_assert_true (palette_parse ("#0A0b0C", &color));
+  g_assert_cmphex (color, ==, 0x0a0b0c);
+  g_assert_false (palette_parse ("0a0b0c", &color));
+  g_assert_false (palette_parse ("#0a0b0c0", &color));
+  g_assert_false (palette_parse (NULL, &color));
 }
 
 static void
@@ -141,6 +189,7 @@ main (int argc, char **argv)
                    test_missing_file_keeps_defaults);
   g_test_add_func ("/settings/bad-values", test_bad_values);
   g_test_add_func ("/settings/unwritable-path", test_unwritable_path);
+  g_test_add_func ("/settings/palette-entries", test_palette_entries);
 
   return g_test_run ();
 }

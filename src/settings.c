@@ -3,6 +3,7 @@
 
 #define GROUP_VIEW   "view"
 #define GROUP_WINDOW "window"
+#define GROUP_COLORS "colors"
 
 static Settings app_settings;
 static gboolean app_settings_ready = FALSE;
@@ -30,6 +31,7 @@ settings_set_defaults (Settings *s)
   s->font_size = SETTINGS_FONT_SIZE_DEFAULT;
   s->width = 800;
   s->height = 600;
+  s->colors = *palette_defaults ();
 }
 
 gchar *
@@ -70,6 +72,24 @@ read_integer (GKeyFile *kf, const gchar *group, const gchar *key,
   return CLAMP (value, min, max);
 }
 
+/* Each colour that is there and readable; the others stay. */
+static void
+read_colors (GKeyFile *kf, Palette *colors)
+{
+  guint i;
+
+  for (i = 0; i < palette_n_entries; i++)
+    {
+      gchar  *text = g_key_file_get_string (kf, GROUP_COLORS,
+                                            palette_entries[i].key, NULL);
+      guint32 color;
+
+      if (palette_parse (text, &color))
+        palette_set (colors, &palette_entries[i], color);
+      g_free (text);
+    }
+}
+
 void
 settings_load_from (Settings *s, const gchar *path)
 {
@@ -94,6 +114,7 @@ settings_load_from (Settings *s, const gchar *path)
                                300, 10000);
       s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
                                 200, 10000);
+      read_colors (kf, &s->colors);
     }
   g_key_file_free (kf);
 }
@@ -104,6 +125,7 @@ settings_save_to (const Settings *s, const gchar *path)
   GKeyFile *kf = g_key_file_new ();
   gchar    *dir = g_path_get_dirname (path);
   gboolean  ok;
+  guint     i;
 
   g_key_file_set_boolean (kf, GROUP_VIEW, "wrap", s->wrap);
   g_key_file_set_boolean (kf, GROUP_VIEW, "line-numbers", s->line_numbers);
@@ -114,6 +136,14 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_integer (kf, GROUP_VIEW, "font-size", s->font_size);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
   g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
+  for (i = 0; i < palette_n_entries; i++)
+    {
+      gchar *text = palette_format (palette_get (&s->colors,
+                                                 &palette_entries[i]));
+
+      g_key_file_set_string (kf, GROUP_COLORS, palette_entries[i].key, text);
+      g_free (text);
+    }
 
   g_mkdir_with_parents (dir, 0700);
   ok = g_key_file_save_to_file (kf, path, NULL);

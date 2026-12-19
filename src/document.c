@@ -448,7 +448,12 @@ void
 document_apply_settings (Document *d)
 {
   Settings *settings = settings_get ();
-  gchar    *css = editor_view_css (settings->font_size);
+  gchar    *css;
+
+  /* First the colours: the CSS below is made with them. */
+  editor_set_palette (&settings->colors);
+  editor_refresh_colors (d->editor);
+  css = editor_view_css (settings->font_size);
 
   editor_set_wrap (d->editor, settings->wrap);
   editor_set_line_numbers (d->editor, settings->line_numbers);

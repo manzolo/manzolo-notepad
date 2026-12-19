@@ -126,18 +126,61 @@ on_mark_set (GtkTextBuffer *buffer,
     refresh_current_line (user_data, FALSE);
 }
 
-/* The theme or the font changed: the highlight takes a faint shade of the
- * text colour, so it works on light and dark themes alike. */
+static Palette palette = PALETTE_DEFAULTS;
+
+const Palette *
+editor_palette (void)
+{
+  return &palette;
+}
+
+void
+editor_set_palette (const Palette *colors)
+{
+  palette = *colors;
+}
+
+static void
+set_source_hex (cairo_t *cr, guint32 color)
+{
+  cairo_set_source_rgb (cr, ((color >> 16) & 0xff) / 255.0,
+                        ((color >> 8) & 0xff) / 255.0, (color & 0xff) / 255.0);
+}
+
+/* "#rrggbb", in a buffer of 8. */
+static const gchar *
+hex (guint32 color, gchar *buffer)
+{
+  g_snprintf (buffer, 8, "#%06x", color & 0xffffff);
+  return buffer;
+}
+
+/* The colours that are not in the CSS: the tags, and what is drawn. */
+static void
+apply_tag_colors (Editor *e)
+{
+  gchar background[8], foreground[8];
+
+  g_object_set (e->line_tag, "paragraph-background",
+                hex (palette.current_line, background), NULL);
+  g_object_set (e->column_tag, "background", hex (palette.column, background),
+                "foreground", hex (palette.column_text, foreground), NULL);
+  gtk_widget_queue_draw (GTK_WIDGET (e->view));
+}
+
+void
+editor_refresh_colors (Editor *e)
+{
+  apply_tag_colors (e);
+}
+
+/* The theme or the font changed: the page keeps its colours. */
 static void
 on_style_updated (GtkWidget *widget, gpointer user_data)
 {
-  Editor          *e = user_data;
-  GtkStyleContext *context = gtk_widget_get_style_context (widget);
-  GdkRGBA          color;
+  Editor *e = user_data;
 
-  gtk_style_context_get_color (context, GTK_STATE_FLAG_NORMAL, &color);
-  color.alpha = 0.08;
-  g_object_set (e->line_tag, "paragraph-background-rgba", &color, NULL);
+  apply_tag_colors (e);
 
   update_gutter (e, TRUE);
 }
@@ -258,8 +301,6 @@ draw_line_numbers (Editor *e, GtkWidget *widget, cairo_t *cr)
   GdkWindow       *gutter;
   GdkRectangle     visible;
   GtkTextIter      iter;
-  GtkStyleContext *context;
-  GdkRGBA          color;
   PangoLayout     *layout;
   gchar            number[16];
 
@@ -269,10 +310,6 @@ draw_line_numbers (Editor *e, GtkWidget *widget, cairo_t *cr)
   if (gutter == NULL || !gtk_cairo_should_draw_window (cr, gutter))
     return;
 
-  context = gtk_widget_get_style_context (widget);
-  gtk_style_context_get_color (context, gtk_style_context_get_state (context),
-                               &color);
-
   layout = gtk_widget_create_pango_layout (widget, NULL);
   pango_layout_set_alignment (layout, PANGO_ALIGN_RIGHT);
   pango_layout_set_width (layout, (gdk_window_get_width (gutter) -
@@ -280,6 +317,12 @@ draw_line_numbers (Editor *e, GtkWidget *widget, cairo_t *cr)
 
   cairo_save (cr);
   gtk_cairo_transform_to_window (cr, widget, gutter);
+
+  /* A thin line sets the numbers apart from the page. */
+  set_source_hex (cr, palette.gutter_line);
+  cairo_rectangle (cr, gdk_window_get_width (gutter) - 1, 0, 1,
+                   gdk_window_get_height (gutter));
+  cairo_fill (cr);
 
   gtk_text_view_get_visible_rect (e->view, &visible);
   gtk_text_view_get_line_at_y (e->view, &iter, visible.y, NULL);
@@ -297,8 +340,8 @@ draw_line_numbers (Editor *e, GtkWidget *widget, cairo_t *cr)
 
       g_snprintf (number, sizeof number, "%d", line + 1);
       pango_layout_set_text (layout, number, -1);
-      color.alpha = line == e->current_line ? 1.0 : 0.45;
-      gdk_cairo_set_source_rgba (cr, &color);
+      set_source_hex (cr, line == e->current_line ? palette.text
+                                                  : palette.gutter_text);
       cairo_move_to (cr, 0, window_y);
       pango_cairo_show_layout (cr, layout);
 
@@ -741,7 +784,7 @@ draw_column_cursors (Editor *e, GtkWidget *widget, cairo_t *cr)
       gtk_cairo_transform_to_window (cr, widget,
                                      gtk_text_view_get_window (
                                          e->view, GTK_TEXT_WINDOW_TEXT));
-      cairo_set_source_rgb (cr, 0x35 / 255.0, 0x84 / 255.0, 0xe4 / 255.0);
+      set_source_hex (cr, palette.column);
       for (line = r.first_line;
            line <= MIN (r.last_line,
                         gtk_text_buffer_get_line_count (e->buffer) - 1);
@@ -838,9 +881,13 @@ editor_new (void)
 
   /* The column selection: its colour is the one of the selection (see
    * editor_view_css()). */
-  e->column_tag = gtk_text_buffer_create_tag (e->buffer, "column",
-                                              "background", "#3584e4",
-                                              "foreground", "#ffffff", NULL);
+  {
+    gchar background[8], foreground[8];
+
+    e->column_tag = gtk_text_buffer_create_tag (
+        e->buffer, "column", "background", hex (palette.column, background),
+        "foreground", hex (palette.column_text, foreground), NULL);
+  }
   g_object_set_data (G_OBJECT (e->view), "manzolo-editor", e);
   gtk_widget_add_events (GTK_WIDGET (e->view), GDK_BUTTON_MOTION_MASK);
   g_signal_connect (e->buffer, "changed", G_CALLBACK (column_on_changed), e);
@@ -1023,22 +1070,23 @@ editor_set_show_line_endings (Editor *e, gboolean show)
 gchar *
 editor_view_css (gint points)
 {
-  /* The theme decides the menus and the bars; the page stays white. The
-   * line numbers, the current line and the marks at the end of the lines
-   * take their shade from the text colour, so they follow. */
+  /* The theme decides the menus and the bars; the page keeps its own
+   * colours (see the palette). */
   return g_strdup_printf (
       "textview { font-family: monospace; font-size: %dpt;"
-      "           color: #1e1e1e; caret-color: #1e1e1e; }"
-      "textview text, textview border {"
-      "  background-color: #ffffff; color: #1e1e1e; }"
+      "           color: #%06x; caret-color: #%06x; }"
+      "textview text { background-color: #%06x; color: #%06x; }"
+      "textview border { background-color: #%06x; color: #%06x; }"
       /* The cursor is drawn with the colour of the text node: a dark
        * theme makes it light there, invisible on the light page. */
-      "textview text { caret-color: #1e1e1e; }"
+      "textview text { caret-color: #%06x; }"
       /* Two pixels wide at the usual sizes, not one. */
       "textview { -GtkWidget-cursor-aspect-ratio: 0.1; }"
       "textview text selection, textview text selection:focus {"
-      "  background-color: #3584e4; color: #ffffff; }",
-      points);
+      "  background-color: #%06x; color: #%06x; }",
+      points, palette.text, palette.text, palette.page, palette.text,
+      palette.gutter, palette.gutter_text, palette.text, palette.selection,
+      palette.selection_text);
 }
 
 void

@@ -376,7 +376,124 @@ on_shortcuts (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   gtk_widget_show_all (dialog);
 }
 
+/* ---- colours of the page ------------------------------------------------ */
+
+static void
+save_settings_now (void)
+{
+  gchar *path = settings_default_path ();
+
+  settings_save_to (settings_get (), path);
+  g_free (path);
+}
+
+static void
+rgba_of (guint32 color, GdkRGBA *rgba)
+{
+  rgba->red = ((color >> 16) & 0xff) / 255.0;
+  rgba->green = ((color >> 8) & 0xff) / 255.0;
+  rgba->blue = (color & 0xff) / 255.0;
+  rgba->alpha = 1.0;
+}
+
+static guint32
+color_of (const GdkRGBA *rgba)
+{
+  return (guint32) (CLAMP (rgba->red, 0, 1) * 255 + 0.5) << 16 |
+         (guint32) (CLAMP (rgba->green, 0, 1) * 255 + 0.5) << 8 |
+         (guint32) (CLAMP (rgba->blue, 0, 1) * 255 + 0.5);
+}
+
+/* A colour picked: every window takes it, and it is kept at once. */
+static void
+on_color_set (GtkColorButton *button, gpointer user_data)
+{
+  const PaletteEntry *entry = g_object_get_data (G_OBJECT (button),
+                                                 "palette-entry");
+  GdkRGBA             rgba;
+
+  gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (button), &rgba);
+  palette_set (&settings_get ()->colors, entry, color_of (&rgba));
+  apply_settings_to_windows (user_data);
+  save_settings_now ();
+}
+
+/* The buttons show the colours of the settings again. */
+static void
+show_colors (GtkWidget *grid)
+{
+  GList *children = gtk_container_get_children (GTK_CONTAINER (grid));
+  GList *l;
+
+  for (l = children; l != NULL; l = l->next)
+    {
+      const PaletteEntry *entry = g_object_get_data (l->data,
+                                                     "palette-entry");
+      GdkRGBA             rgba;
+
+      if (entry == NULL)
+        continue;
+      rgba_of (palette_get (&settings_get ()->colors, entry), &rgba);
+      gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (l->data), &rgba);
+    }
+  g_list_free (children);
+}
+
+#define RESPONSE_DEFAULTS 1
+
+static void
+on_colors_response (GtkDialog *dialog, gint response, gpointer user_data)
+{
+  if (response != RESPONSE_DEFAULTS)
+    {
+      gtk_widget_destroy (GTK_WIDGET (dialog));
+      return;
+    }
+  settings_get ()->colors = *palette_defaults ();
+  show_colors (g_object_get_data (G_OBJECT (dialog), "grid"));
+  apply_settings_to_windows (user_data);
+  save_settings_now ();
+}
+
+static void
+on_colors (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  GtkApplication *app = user_data;
+  GtkWidget      *dialog = gtk_dialog_new_with_buttons (
+      "Colors", gtk_application_get_active_window (app),
+      GTK_DIALOG_DESTROY_WITH_PARENT, "Restore _Defaults", RESPONSE_DEFAULTS,
+      "_Close", GTK_RESPONSE_CLOSE, NULL);
+  GtkWidget      *grid = gtk_grid_new ();
+  guint           i;
+
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 16);
+  g_object_set (grid, "margin", 12, NULL);
+  for (i = 0; i < palette_n_entries; i++)
+    {
+      const PaletteEntry *entry = &palette_entries[i];
+      GtkWidget          *label = gtk_label_new (entry->label);
+      GtkWidget          *button = gtk_color_button_new ();
+
+      gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+      gtk_color_chooser_set_use_alpha (GTK_COLOR_CHOOSER (button), FALSE);
+      gtk_color_button_set_title (GTK_COLOR_BUTTON (button), entry->label);
+      g_object_set_data (G_OBJECT (button), "palette-entry", (gpointer) entry);
+      g_signal_connect (button, "color-set", G_CALLBACK (on_color_set), app);
+      gtk_grid_attach (GTK_GRID (grid), label, 0, (gint) i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), button, 1, (gint) i, 1, 1);
+    }
+  show_colors (grid);
+  g_object_set_data (G_OBJECT (dialog), "grid", grid);
+  gtk_box_pack_start (
+      GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), grid, TRUE,
+      TRUE, 0);
+  g_signal_connect (dialog, "response", G_CALLBACK (on_colors_response), app);
+  gtk_widget_show_all (dialog);
+}
+
 static const GActionEntry app_actions[] = {
+  { "colors", on_colors },
   { "new-window", on_new_window },
   { "quit", on_quit },
   { "about", on_about },
@@ -475,6 +592,7 @@ setup_menubar (GtkApplication *app)
     { "_Highlight Current Line", "app.highlight-line" },
     { "Show _Invisible Characters", "app.line-endings" },
     { "_Dark Theme", "app.dark-theme" },
+    { "_Colors…", "app.colors" },
     { NULL },
     { "He_xadecimal View (Read-Only)", "win.hex-view" },
     { NULL },

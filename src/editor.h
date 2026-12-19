@@ -5,6 +5,8 @@
 
 #include <gtk/gtk.h>
 
+#include "palette.h"
+
 typedef struct _Editor Editor;
 
 Editor *editor_new  (void);
@@ -28,6 +30,13 @@ gboolean editor_can_undo (Editor *editor);
 gboolean editor_can_redo (Editor *editor);
 void     editor_undo     (Editor *editor);
 void     editor_redo     (Editor *editor);
+
+/* The colours every page is drawn with (see palette.h). */
+const Palette *editor_palette (void);
+
+/* New colours for every page: then editor_refresh_colors() on each. */
+void editor_set_palette (const Palette *palette);
+void editor_refresh_colors (Editor *e);
 
 /* The text is now what is on disk: clears the "modified" flag. */
 void editor_mark_saved (Editor *editor);
