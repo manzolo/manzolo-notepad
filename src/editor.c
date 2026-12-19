@@ -14,6 +14,7 @@ struct _Editor {
   GtkTextTag     *line_tag;       /* background of the current line */
   gboolean        line_numbers;
   gboolean        highlight_line;
+  gboolean        show_line_endings;
   gint            gutter_digits;  /* digits the gutter is sized for */
   gint            current_line;
 };
@@ -137,11 +138,84 @@ on_scrolled (GtkAdjustment *adjustment, gpointer user_data)
     gtk_widget_queue_draw (GTK_WIDGET (e->view));
 }
 
-/* Draws the line numbers, only for the lines that are on screen. */
-static gboolean
-on_view_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
+/* Marks where each line ends, and how: an arrow for a plain line feed,
+ * "CR" before it for the carriage return of Windows files. Drawn over the
+ * text, only for the lines that are on screen: the text itself is not
+ * touched. */
+static void
+draw_line_endings (Editor *e, GtkWidget *widget, cairo_t *cr)
 {
-  Editor          *e = user_data;
+  GdkWindow       *text_window;
+  GdkRectangle     visible;
+  GtkTextIter      iter;
+  GtkStyleContext *context;
+  GdkRGBA          color;
+  PangoLayout     *layout;
+
+  if (!e->show_line_endings)
+    return;
+  text_window = gtk_text_view_get_window (e->view, GTK_TEXT_WINDOW_TEXT);
+  if (text_window == NULL || !gtk_cairo_should_draw_window (cr, text_window))
+    return;
+
+  context = gtk_widget_get_style_context (widget);
+  gtk_style_context_get_color (context, gtk_style_context_get_state (context),
+                               &color);
+  color.alpha = 0.45;
+  layout = gtk_widget_create_pango_layout (widget, NULL);
+
+  cairo_save (cr);
+  gtk_cairo_transform_to_window (cr, widget, text_window);
+  gdk_cairo_set_source_rgba (cr, &color);
+
+  gtk_text_view_get_visible_rect (e->view, &visible);
+  gtk_text_view_get_line_at_y (e->view, &iter, visible.y, NULL);
+
+  do
+    {
+      GtkTextIter  end = iter;
+      GdkRectangle where;
+      const gchar *mark = NULL;
+      gunichar     ch;
+      gint         x, y;
+
+      if (!gtk_text_iter_ends_line (&end))
+        gtk_text_iter_forward_to_line_end (&end);
+      gtk_text_view_get_iter_location (e->view, &end, &where);
+      if (where.y > visible.y + visible.height)
+        break;
+
+      /* The last line of the text may end without a line break. */
+      ch = gtk_text_iter_get_char (&end);
+      if (ch == '\n')
+        mark = "↵";
+      else if (ch == '\r')
+        {
+          GtkTextIter next = end;
+
+          gtk_text_iter_forward_char (&next);
+          mark = gtk_text_iter_get_char (&next) == '\n' ? "CR↵" : "CR";
+        }
+
+      if (mark != NULL)
+        {
+          gtk_text_view_buffer_to_window_coords (e->view, GTK_TEXT_WINDOW_TEXT,
+                                                 where.x, where.y, &x, &y);
+          pango_layout_set_text (layout, mark, -1);
+          cairo_move_to (cr, x + 2, y);
+          pango_cairo_show_layout (cr, layout);
+        }
+    }
+  while (gtk_text_iter_forward_line (&iter));
+
+  cairo_restore (cr);
+  g_object_unref (layout);
+}
+
+/* Draws the line numbers, only for the lines that are on screen. */
+static void
+draw_line_numbers (Editor *e, GtkWidget *widget, cairo_t *cr)
+{
   GdkWindow       *gutter;
   GdkRectangle     visible;
   GtkTextIter      iter;
@@ -151,10 +225,10 @@ on_view_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
   gchar            number[16];
 
   if (!e->line_numbers)
-    return FALSE;
+    return;
   gutter = gtk_text_view_get_window (e->view, GTK_TEXT_WINDOW_LEFT);
   if (gutter == NULL || !gtk_cairo_should_draw_window (cr, gutter))
-    return FALSE;
+    return;
 
   context = gtk_widget_get_style_context (widget);
   gtk_style_context_get_color (context, gtk_style_context_get_state (context),
@@ -198,6 +272,13 @@ on_view_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
 
   cairo_restore (cr);
   g_object_unref (layout);
+}
+
+static gboolean
+on_view_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
+{
+  draw_line_endings (user_data, widget, cr);
+  draw_line_numbers (user_data, widget, cr);
   return FALSE;
 }
 
@@ -293,6 +374,24 @@ editor_set_text (Editor *e, const gchar *text)
   editor_scroll_to_cursor (e);
 }
 
+void
+editor_replace_text (Editor *e, const gchar *text)
+{
+  GtkTextIter iter;
+  gint        line, column;
+
+  editor_get_cursor (e, &line, &column);
+
+  gtk_text_buffer_begin_user_action (e->buffer);
+  gtk_text_buffer_set_text (e->buffer, text, -1);
+  gtk_text_buffer_end_user_action (e->buffer);
+
+  /* Back to the line the cursor was on, or the last one. */
+  gtk_text_buffer_get_iter_at_line (e->buffer, &iter, line - 1);
+  gtk_text_buffer_place_cursor (e->buffer, &iter);
+  editor_scroll_to_cursor (e);
+}
+
 gchar *
 editor_get_text (Editor *e)
 {
@@ -364,6 +463,15 @@ editor_set_highlight_line (Editor *e, gboolean highlight)
   gtk_text_buffer_get_bounds (e->buffer, &start, &end);
   gtk_text_buffer_remove_tag (e->buffer, e->line_tag, &start, &end);
   refresh_current_line (e, TRUE);
+}
+
+void
+editor_set_show_line_endings (Editor *e, gboolean show)
+{
+  if (e->show_line_endings == show)
+    return;
+  e->show_line_endings = show;
+  gtk_widget_queue_draw (GTK_WIDGET (e->view));
 }
 
 void

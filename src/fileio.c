@@ -102,16 +102,19 @@ gboolean
 fileio_load (GFile   *file,
              gchar  **text,
              gchar  **encoding,
+             gchar  **etag,
              GError **error)
 {
   gchar *data = NULL;
   gsize  length = 0;
 
-  if (!g_file_load_contents (file, NULL, &data, &length, NULL, error))
+  if (!g_file_load_contents (file, NULL, &data, &length, etag, error))
     return FALSE;
 
   *text = fileio_decode (data, length, encoding, error);
   g_free (data);
+  if (*text == NULL && etag != NULL)
+    g_clear_pointer (etag, g_free);
   return *text != NULL;
 }
 
@@ -119,6 +122,8 @@ gboolean
 fileio_save (GFile        *file,
              const gchar  *text,
              const gchar  *encoding,
+             const gchar  *expected_etag,
+             gchar       **new_etag,
              GError      **error)
 {
   gsize    length = 0;
@@ -130,8 +135,118 @@ fileio_save (GFile        *file,
 
   /* Written to a temporary file and renamed: a failure half way leaves the
    * old file untouched. Permissions and symbolic links are kept. */
-  ok = g_file_replace_contents (file, data, length, NULL, FALSE,
-                                G_FILE_CREATE_NONE, NULL, NULL, error);
+  ok = g_file_replace_contents (file, data, length, expected_etag, FALSE,
+                                G_FILE_CREATE_NONE, new_etag, NULL, error);
   g_free (data);
   return ok;
+}
+
+gchar *
+fileio_query_etag (GFile *file)
+{
+  GFileInfo *info = g_file_query_info (file, G_FILE_ATTRIBUTE_ETAG_VALUE,
+                                       G_FILE_QUERY_INFO_NONE, NULL, NULL);
+  gchar     *etag;
+
+  if (info == NULL)
+    return NULL;
+  etag = g_strdup (g_file_info_get_etag (info));
+  g_object_unref (info);
+  return etag;
+}
+
+/* ---- line endings ------------------------------------------------------- */
+
+const gchar *
+fileio_detect_line_ending (const gchar *text)
+{
+  gboolean     lf = FALSE, crlf = FALSE, cr = FALSE;
+  const gchar *p;
+
+  for (p = text; *p != '\0'; p++)
+    {
+      if (*p == '\n')
+        lf = TRUE;
+      else if (*p == '\r')
+        {
+          if (p[1] == '\n')
+            {
+              crlf = TRUE;
+              p++;
+            }
+          else
+            cr = TRUE;
+        }
+    }
+
+  if (lf + crlf + cr > 1)
+    return FILEIO_EOL_MIXED;
+  return crlf ? FILEIO_EOL_CRLF : cr ? FILEIO_EOL_CR : FILEIO_EOL_LF;
+}
+
+gchar *
+fileio_convert_line_endings (const gchar *text, const gchar *line_ending)
+{
+  const gchar *eol = g_strcmp0 (line_ending, FILEIO_EOL_CRLF) == 0 ? "\r\n"
+                                                                   : "\n";
+  GString     *out = g_string_sized_new (strlen (text) + 16);
+  const gchar *p;
+
+  for (p = text; *p != '\0'; p++)
+    {
+      if (*p == '\r')
+        {
+          if (p[1] == '\n')
+            p++;
+          g_string_append (out, eol);
+        }
+      else if (*p == '\n')
+        g_string_append (out, eol);
+      else
+        g_string_append_c (out, *p);
+    }
+  return g_string_free (out, FALSE);
+}
+
+/* ---- hexadecimal view --------------------------------------------------- */
+
+#define HEX_BYTES_PER_LINE 16
+
+gchar *
+fileio_hexdump (const guchar *data, gsize length)
+{
+  static const gchar digits[] = "0123456789abcdef";
+  /* offset + two spaces, three chars a byte, the gap in the middle, two
+   * spaces, the text between bars, the line break. */
+  GString *out = g_string_sized_new ((length / HEX_BYTES_PER_LINE + 1) * 80);
+  gsize    offset, i;
+
+  for (offset = 0; offset < length; offset += HEX_BYTES_PER_LINE)
+    {
+      gsize count = MIN (HEX_BYTES_PER_LINE, length - offset);
+
+      g_string_append_printf (out, "%08" G_GSIZE_MODIFIER "x ", offset);
+      for (i = 0; i < HEX_BYTES_PER_LINE; i++)
+        {
+          if (i == HEX_BYTES_PER_LINE / 2)
+            g_string_append_c (out, ' ');
+          g_string_append_c (out, ' ');
+          if (i < count)
+            {
+              g_string_append_c (out, digits[data[offset + i] >> 4]);
+              g_string_append_c (out, digits[data[offset + i] & 0x0f]);
+            }
+          else
+            g_string_append (out, "  ");
+        }
+      g_string_append (out, "  |");
+      for (i = 0; i < count; i++)
+        {
+          guchar byte = data[offset + i];
+
+          g_string_append_c (out, byte >= 0x20 && byte < 0x7f ? byte : '.');
+        }
+      g_string_append (out, "|\n");
+    }
+  return g_string_free (out, FALSE);
 }

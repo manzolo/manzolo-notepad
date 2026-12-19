@@ -26,14 +26,53 @@ gchar *fileio_encode (const gchar  *text,
                       gsize        *length,
                       GError      **error);
 
+/* Reads a file. `*etag` (may be NULL) receives the mark of the version that
+ * was read, to be given back to fileio_save(). */
 gboolean fileio_load (GFile   *file,
                       gchar  **text,
                       gchar  **encoding,
+                      gchar  **etag,
                       GError **error);
 
+/* Writes a file. With `expected_etag`, the file is written only if it is
+ * still the version that was read: if another program changed it in the
+ * meantime the call fails with G_IO_ERROR_WRONG_ETAG and the file is left
+ * alone. NULL writes regardless. `*new_etag` (may be NULL) receives the mark
+ * of the version just written. */
 gboolean fileio_save (GFile        *file,
                       const gchar  *text,
                       const gchar  *encoding,
+                      const gchar  *expected_etag,
+                      gchar       **new_etag,
                       GError      **error);
+
+/* The mark of the version now on disk, or NULL if the file cannot be
+ * reached. Free with g_free(). */
+gchar *fileio_query_etag (GFile *file);
+
+/* ---- line endings ------------------------------------------------------- */
+
+#define FILEIO_EOL_LF    "LF"
+#define FILEIO_EOL_CRLF  "CRLF"
+#define FILEIO_EOL_CR    "CR"
+#define FILEIO_EOL_MIXED "Misti"
+
+/* How the lines of a text end: one of the names above. A text with no line
+ * break at all counts as LF. */
+const gchar *fileio_detect_line_ending (const gchar *text);
+
+/* The text with every line ending turned into `line_ending` (FILEIO_EOL_LF
+ * or FILEIO_EOL_CRLF). Free with g_free(). */
+gchar *fileio_convert_line_endings (const gchar *text,
+                                    const gchar *line_ending);
+
+/* ---- hexadecimal view --------------------------------------------------- */
+
+/* The classic dump, sixteen bytes a line:
+ *
+ *   00000000  43 69 61 6f 2c 20 6d 6f  6e 64 6f 21 0a           |Ciao, mondo!.|
+ *
+ * Free with g_free(). */
+gchar *fileio_hexdump (const guchar *data, gsize length);
 
 #endif

@@ -2,6 +2,7 @@
  * and the inputs that must be refused. */
 #include <glib/gstdio.h>
 #include <string.h>
+#include <utime.h>
 
 #include "fileio.h"
 
@@ -138,12 +139,12 @@ test_save_and_load (void)
   file = g_file_new_for_path (path);
 
   /* A file that is not there. */
-  g_assert_false (fileio_load (file, &text, &encoding, &error));
+  g_assert_false (fileio_load (file, &text, &encoding, NULL, &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
   g_clear_error (&error);
 
   g_assert_true (fileio_save (file, "città\r\nriga due\n", "WINDOWS-1252",
-                              &error));
+                              NULL, NULL, &error));
   g_assert_no_error (error);
 
   /* On disk: the bytes of the encoding, line endings untouched. */
@@ -151,7 +152,7 @@ test_save_and_load (void)
   g_assert_cmpmem (raw, raw_length, "citt\xE0\r\nriga due\n", 16);
   g_free (raw);
 
-  g_assert_true (fileio_load (file, &text, &encoding, &error));
+  g_assert_true (fileio_load (file, &text, &encoding, NULL, &error));
   g_assert_no_error (error);
   g_assert_cmpstr (text, ==, "città\r\nriga due\n");
   g_assert_cmpstr (encoding, ==, "WINDOWS-1252");
@@ -159,13 +160,13 @@ test_save_and_load (void)
   g_free (encoding);
 
   /* Saving over a file replaces it whole. */
-  g_assert_true (fileio_save (file, "x", FILEIO_UTF8, &error));
+  g_assert_true (fileio_save (file, "x", FILEIO_UTF8, NULL, NULL, &error));
   g_assert_true (g_file_get_contents (path, &raw, &raw_length, NULL));
   g_assert_cmpmem (raw, raw_length, "x", 1);
   g_free (raw);
 
   /* A text that does not fit the encoding leaves the file as it was. */
-  g_assert_false (fileio_save (file, "☃", "WINDOWS-1252", &error));
+  g_assert_false (fileio_save (file, "☃", "WINDOWS-1252", NULL, NULL, &error));
   g_assert_error (error, G_CONVERT_ERROR, G_CONVERT_ERROR_ILLEGAL_SEQUENCE);
   g_clear_error (&error);
   g_assert_true (g_file_get_contents (path, &raw, &raw_length, NULL));
@@ -177,6 +178,153 @@ test_save_and_load (void)
   g_rmdir (dir);
   g_free (path);
   g_free (dir);
+}
+
+/* The check that keeps a save from writing over somebody else's changes. */
+static void
+test_save_checks_the_disk (void)
+{
+  GError *error = NULL;
+  gchar  *dir = g_dir_make_tmp ("manzolo-notepad-XXXXXX", &error);
+  gchar  *path, *text = NULL, *encoding = NULL, *raw = NULL;
+  gchar  *etag = NULL, *etag2 = NULL, *now;
+  struct utimbuf later;
+  GFile  *file;
+
+  g_assert_no_error (error);
+  path = g_build_filename (dir, "prova.txt", NULL);
+  file = g_file_new_for_path (path);
+
+  /* No file, no version. */
+  g_assert_null (fileio_query_etag (file));
+
+  g_assert_true (g_file_set_contents (path, "uno\n", -1, NULL));
+  g_assert_true (fileio_load (file, &text, &encoding, &etag, &error));
+  g_assert_nonnull (etag);
+  g_free (text);
+  g_free (encoding);
+
+  /* Untouched since: the version on disk is the one that was read, and the
+   * save goes through and hands back the new version. */
+  now = fileio_query_etag (file);
+  g_assert_cmpstr (now, ==, etag);
+  g_free (now);
+  g_assert_true (fileio_save (file, "due\n", FILEIO_UTF8, etag, &etag2,
+                              &error));
+  g_assert_no_error (error);
+  g_assert_nonnull (etag2);
+  now = fileio_query_etag (file);
+  g_assert_cmpstr (now, ==, etag2);
+  g_free (now);
+
+  /* Another program writes the file, later: the version is the time of
+   * the last change, and two writes in the same instant would look alike
+   * where the clock of the file system is coarse. */
+  g_assert_true (g_file_set_contents (path, "scritto da un altro\n", -1,
+                                      NULL));
+  later.actime = later.modtime = time (NULL) + 10;
+  g_assert_cmpint (g_utime (path, &later), ==, 0);
+  now = fileio_query_etag (file);
+  g_assert_cmpstr (now, !=, etag2);
+  g_free (now);
+
+  /* The save is refused, and the other program's text is still there. */
+  g_assert_false (fileio_save (file, "tre\n", FILEIO_UTF8, etag2, NULL,
+                               &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG);
+  g_clear_error (&error);
+  g_assert_true (g_file_get_contents (path, &raw, NULL, NULL));
+  g_assert_cmpstr (raw, ==, "scritto da un altro\n");
+  g_free (raw);
+
+  /* Without a version to check, the save is what the user decided. */
+  g_assert_true (fileio_save (file, "tre\n", FILEIO_UTF8, NULL, NULL,
+                              &error));
+  g_assert_true (g_file_get_contents (path, &raw, NULL, NULL));
+  g_assert_cmpstr (raw, ==, "tre\n");
+  g_free (raw);
+
+  g_remove (path);
+  g_rmdir (dir);
+  g_free (etag);
+  g_free (etag2);
+  g_free (path);
+  g_free (dir);
+  g_object_unref (file);
+}
+
+static void
+test_detect_line_ending (void)
+{
+  g_assert_cmpstr (fileio_detect_line_ending (""), ==, FILEIO_EOL_LF);
+  g_assert_cmpstr (fileio_detect_line_ending ("una riga sola"), ==,
+                   FILEIO_EOL_LF);
+  g_assert_cmpstr (fileio_detect_line_ending ("a\nb\n"), ==, FILEIO_EOL_LF);
+  g_assert_cmpstr (fileio_detect_line_ending ("a\r\nb\r\n"), ==,
+                   FILEIO_EOL_CRLF);
+  g_assert_cmpstr (fileio_detect_line_ending ("a\rb\r"), ==, FILEIO_EOL_CR);
+  g_assert_cmpstr (fileio_detect_line_ending ("a\r\nb\n"), ==,
+                   FILEIO_EOL_MIXED);
+  g_assert_cmpstr (fileio_detect_line_ending ("a\rb\r\n"), ==,
+                   FILEIO_EOL_MIXED);
+  /* A carriage return at the very end is one on its own. */
+  g_assert_cmpstr (fileio_detect_line_ending ("a\r\nb\r"), ==,
+                   FILEIO_EOL_MIXED);
+}
+
+static void
+test_convert_line_endings (void)
+{
+  const gchar *mixed = "uno\r\ndue\ntre\rquattro";
+  gchar       *out;
+
+  out = fileio_convert_line_endings (mixed, FILEIO_EOL_LF);
+  g_assert_cmpstr (out, ==, "uno\ndue\ntre\nquattro");
+  g_free (out);
+
+  out = fileio_convert_line_endings (mixed, FILEIO_EOL_CRLF);
+  g_assert_cmpstr (out, ==, "uno\r\ndue\r\ntre\r\nquattro");
+  g_free (out);
+
+  /* Already so: unchanged, and empty lines are not swallowed. */
+  out = fileio_convert_line_endings ("a\r\n\r\nb\r\n", FILEIO_EOL_CRLF);
+  g_assert_cmpstr (out, ==, "a\r\n\r\nb\r\n");
+  g_free (out);
+
+  out = fileio_convert_line_endings ("", FILEIO_EOL_CRLF);
+  g_assert_cmpstr (out, ==, "");
+  g_free (out);
+}
+
+static void
+test_hexdump (void)
+{
+  static const guchar bytes[] = "Ciao, mondo!\n\x00\xff~\x7f"
+                                "0123456789abcdefg";
+  gchar *out;
+
+  out = fileio_hexdump (bytes, 0);
+  g_assert_cmpstr (out, ==, "");
+  g_free (out);
+
+  /* A short line is padded, so that the text column stays in its place. */
+  out = fileio_hexdump (bytes, 13);
+  g_assert_cmpstr (out, ==,
+      "00000000  43 69 61 6f 2c 20 6d 6f  6e 64 6f 21 0a           "
+      "|Ciao, mondo!.|\n");
+  g_free (out);
+
+  /* Sixteen bytes fill a line; the seventeenth starts the next, at 0x10.
+   * What cannot be printed is a dot: NUL, 0xff, DEL. */
+  out = fileio_hexdump (bytes, 34);
+  g_assert_cmpstr (out, ==,
+      "00000000  43 69 61 6f 2c 20 6d 6f  6e 64 6f 21 0a 00 ff 7e  "
+      "|Ciao, mondo!...~|\n"
+      "00000010  7f 30 31 32 33 34 35 36  37 38 39 61 62 63 64 65  "
+      "|.0123456789abcde|\n"
+      "00000020  66 67                                             "
+      "|fg|\n");
+  g_free (out);
 }
 
 int
@@ -193,6 +341,10 @@ main (int argc, char **argv)
   g_test_add_func ("/fileio/unrepresentable-is-refused",
                    test_unrepresentable_is_refused);
   g_test_add_func ("/fileio/save-and-load", test_save_and_load);
+  g_test_add_func ("/fileio/save-checks-the-disk", test_save_checks_the_disk);
+  g_test_add_func ("/fileio/detect-line-ending", test_detect_line_ending);
+  g_test_add_func ("/fileio/convert-line-endings", test_convert_line_endings);
+  g_test_add_func ("/fileio/hexdump", test_hexdump);
 
   return g_test_run ();
 }

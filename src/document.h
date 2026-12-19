@@ -1,0 +1,103 @@
+/* document.h - one open document: what a tab of the window holds.
+ *
+ * The text in its editor, the file it came from with its encoding and line
+ * endings, the read-only hexadecimal view of its bytes, and the watch on
+ * the file changing on disk behind the editor's back.
+ */
+#ifndef MANZOLO_NOTEPAD_DOCUMENT_H
+#define MANZOLO_NOTEPAD_DOCUMENT_H
+
+#include <gtk/gtk.h>
+
+#include "editor.h"
+
+typedef struct _Document Document;
+
+/* What the document tells the window. */
+typedef struct {
+  /* Name, modified flag, encoding, view: anything shown in the title, the
+   * tab or the status bar may have changed. */
+  void (*state_changed) (Document *document, gpointer user_data);
+  /* The cursor moved, or the text changed. */
+  void (*cursor_moved) (Document *document, gpointer user_data);
+  /* The user asked, from the bar that says the file changed on disk, to
+   * read it again. */
+  void (*reload_requested) (Document *document, gpointer user_data);
+  gpointer user_data;
+} DocumentCallbacks;
+
+Document *document_new  (const DocumentCallbacks *callbacks);
+void      document_free (Document *document);
+
+/* The widget to put in a tab. */
+GtkWidget *document_get_widget (Document *document);
+Editor    *document_get_editor (Document *document);
+
+/* ---- the file ----------------------------------------------------------- */
+
+/* Reads `file` into the document. A binary file is not refused: it is
+ * shown in the hexadecimal view only, and cannot be edited or saved. */
+gboolean document_load (Document *document, GFile *file, GError **error);
+
+/* Makes the document an empty one that will be saved as `file`, which does
+ * not exist yet. */
+void document_start_new_file (Document *document, GFile *file);
+
+/* Writes the text to `file`, which becomes the document's file.
+ *
+ * With `check_disk`, and when `file` is the document's own, the file is
+ * written only if it is still as it was last read or written: otherwise the
+ * call fails with G_IO_ERROR_WRONG_ETAG and nothing is touched. A text with
+ * characters that the encoding lacks fails with
+ * G_CONVERT_ERROR_ILLEGAL_SEQUENCE. */
+gboolean document_save (Document *document, GFile *file, gboolean check_disk,
+                        GError **error);
+
+/* Looks whether the file changed on disk since it was read or written. If
+ * so, shows the bar that offers to read it again, unless the user already
+ * dismissed it for this very change. Returns TRUE if it changed. */
+gboolean document_check_disk (Document *document);
+
+/* May be NULL. */
+GFile       *document_get_file        (Document *document);
+const gchar *document_get_encoding    (Document *document);
+void         document_set_encoding    (Document *document,
+                                       const gchar *encoding);
+/* "LF", "CRLF", "CR", "Misti"; "" for a binary file. */
+const gchar *document_get_line_ending (Document *document);
+
+/* The file's name, or "Senza titolo"; and its full path, or "Nuovo
+ * documento". Free with g_free(). */
+gchar *document_get_name (Document *document);
+gchar *document_get_path (Document *document);
+
+gboolean document_is_modified (Document *document);
+/* A binary file: hexadecimal view only. */
+gboolean document_is_binary   (Document *document);
+/* Untouched, unnamed and empty: a file can be opened right into it. */
+gboolean document_is_pristine (Document *document);
+
+/* ---- views -------------------------------------------------------------- */
+
+/* The hexadecimal view shows, read-only, the bytes the document would be
+ * saved as. */
+void     document_set_hex_view (Document *document, gboolean hex);
+gboolean document_get_hex_view (Document *document);
+
+/* Turns every line ending of the text into LF or CRLF, as one step that
+ * can be undone. */
+void document_convert_line_endings (Document *document,
+                                    const gchar *line_ending);
+
+/* Looks again at how the lines of the text end. The document does it by
+ * itself when it loads, saves and converts; the window asks after an undo
+ * or a redo, which may bring the old line endings back. Not done at every
+ * keystroke: it reads the whole text. */
+void document_update_line_ending (Document *document);
+
+/* Applies the current settings (wrap, line numbers, font...). */
+void document_apply_settings (Document *document);
+
+void document_grab_focus (Document *document);
+
+#endif

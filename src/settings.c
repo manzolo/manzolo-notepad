@@ -24,6 +24,7 @@ settings_set_defaults (Settings *s)
   s->wrap = FALSE;
   s->line_numbers = TRUE;
   s->highlight_line = TRUE;
+  s->line_endings = FALSE;
   s->dark_theme = FALSE;
   s->font_size = SETTINGS_FONT_SIZE_DEFAULT;
   s->width = 800;
@@ -80,6 +81,8 @@ settings_load_from (Settings *s, const gchar *path)
                                       s->line_numbers);
       s->highlight_line = read_boolean (kf, GROUP_VIEW, "highlight-line",
                                         s->highlight_line);
+      s->line_endings = read_boolean (kf, GROUP_VIEW, "line-endings",
+                                      s->line_endings);
       s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
                                     s->dark_theme);
       s->font_size = read_integer (kf, GROUP_VIEW, "font-size", s->font_size,
@@ -103,6 +106,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "wrap", s->wrap);
   g_key_file_set_boolean (kf, GROUP_VIEW, "line-numbers", s->line_numbers);
   g_key_file_set_boolean (kf, GROUP_VIEW, "highlight-line", s->highlight_line);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "line-endings", s->line_endings);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
   g_key_file_set_integer (kf, GROUP_VIEW, "font-size", s->font_size);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);

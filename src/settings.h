@@ -12,6 +12,7 @@ typedef struct {
   gboolean wrap;
   gboolean line_numbers;
   gboolean highlight_line;
+  gboolean line_endings;  /* show where the lines end */
   gboolean dark_theme;
   gint     font_size;     /* points */
   gint     width;         /* window size, pixels */

@@ -1,10 +1,11 @@
 # Manzolo Notepad
 
 A minimal, lightweight text editor for Linux, written in C with GTK3.
-One window, one document, a classic menu bar, and nothing else in the way.
+A classic menu bar, one document or several in tabs, and nothing else in the
+way.
 
 It depends on GTK3 alone: no GtkSourceView, no other libraries. The binary is
-about 80 KB and an empty window takes about 45 MB of memory, nearly all of it
+about 110 KB and an empty window takes about 45 MB of memory, nearly all of it
 GTK itself. The interface is in Italian.
 
 ## What it does
@@ -16,20 +17,38 @@ GTK itself. The interface is in Italian.
 - Find (case is ignored), next and previous, going round at the end of the text
 - Line numbers, highlight of the current line, word wrap, dark theme, text
   size: all in the *Visualizza* menu, and remembered between runs
-- A status bar with the path of the file, line and column, and the encoding
+- Several files in one window, each in a tab. With a single document there
+  is no tab bar at all. A file that is already open is brought to the front,
+  not opened twice
+- The end of every line can be shown (*Visualizza › Fine riga visibili*): an
+  arrow for a Unix line feed, `CR` before it for the carriage return of
+  Windows files. The status bar says which kind the file has (LF, CRLF, CR
+  or mixed), and *Modifica* converts them all to one kind, as an edit that
+  can be undone
+- A hexadecimal view (Ctrl+H), read-only: the bytes the document would be
+  saved as, sixteen a line with the text beside them
+- A file changed by another program is noticed when the window comes back
+  to the front: a bar offers to read it again. And saving never writes over
+  such a change without asking: overwrite, reload from disk, or cancel
+- A status bar with the path of the file, line and column, the kind of line
+  endings and the encoding
 - Reads UTF-8 (with or without a byte order mark), UTF-16 with a byte order
   mark, WINDOWS-1252 and ISO-8859-15, and saves a file back in the encoding it
-  had. Binary files are refused instead of being shown as garbage
+  had. A binary file is not shown as garbage: it opens in the hexadecimal
+  view, and cannot be edited or saved
 - `manzolo-notepad notes.txt` opens the file, or starts it if it is not there.
-  Starting the program again while it runs opens a new window of the same
-  process
+  Starting the program again with a file, while it runs, adds a tab to the
+  window that is open
 
 | Keys | Action |
 |---|---|
-| Ctrl+N / Ctrl+Shift+N | New document / new window |
+| Ctrl+N / Ctrl+Shift+N | New tab / new window |
 | Ctrl+O | Open |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
-| Ctrl+W / Ctrl+Q | Close the window / quit |
+| F5 | Read the file again from disk |
+| Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
+| Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+H | Hexadecimal view |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
 | Ctrl+F | Find |
@@ -66,14 +85,17 @@ meson test -C build        # or: make test
 ```
 
 Four groups, none of which needs a display: the undo history (`test-undo`),
-encodings and files (`test-fileio`), the search (`test-search`) and the
-preferences (`test-settings`). Each checks known inputs against the expected
-result, and the inputs that must be refused.
+encodings, files, line endings and the hexadecimal dump (`test-fileio`), the
+search (`test-search`) and the preferences (`test-settings`). Each checks
+known inputs against the expected result, and the inputs that must be
+refused: among them, a save over a file that another program has changed.
 
 `tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the real
 application on a Broadway display (GTK's own, drawn in memory, so nothing
 appears on screen), drives it through its menu actions, checks the result and
-saves a picture of each step in `build/snapshots/`. It needs `broadwayd`
+saves pictures in `build/snapshots/`. It opens files in tabs, converts line
+endings, looks at the hexadecimal view, changes a file behind the editor's
+back and answers the questions that follow. It needs `broadwayd`
 (`libgtk-3-bin` on Debian and Ubuntu).
 
 ## The source
@@ -81,11 +103,12 @@ saves a picture of each step in `build/snapshots/`. It needs `broadwayd`
 ```
 src/main.c       starts the application
 src/app.c        the application: actions, menu bar, shortcuts, settings
-src/window.c     a window: one document, opening and saving, the status bar
-src/editor.c     the text area: line numbers, current line, font
+src/window.c     a window: the tabs, opening and saving, the status bar
+src/document.c   a document: its file, its views, the watch on the disk
+src/editor.c     the text area: line numbers, current line, line endings
 src/undo.c       the undo history of a text buffer
 src/search.c     find text, and the search bar
-src/fileio.c     reading and writing files, encodings
+src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini
 data/            desktop entry and icon
 tests/           the tests
@@ -99,9 +122,16 @@ from GtkSourceView. Here they are a few hundred lines in `undo.c` and
 
 - The whole file is loaded in memory: fine for some megabytes (an 8 MB file
   of 120,000 lines opens in a moment and takes about 75 MB), not for gigabytes.
-- A file changed on disk by another program is not noticed.
+- A change on disk is looked for when the window comes to the front, when
+  a tab is chosen and when saving: not while the window just sits there.
+  What tells one version of a file from another is the time of its last
+  change, as the file system records it.
+- The hexadecimal view shows the first 8 MB of a file, and only shows:
+  there is no editing of bytes.
+- Typing Enter always adds a Unix line feed, even in a Windows file: the
+  status bar will say "Misti" at the next save, and *Modifica* converts.
 - An empty last line is not highlighted as the current line.
-- No replace, no syntax highlighting, no tabs: it is a notepad.
+- No replace, no syntax highlighting: it is a notepad.
 
 ## License
 

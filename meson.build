@@ -1,5 +1,5 @@
 project('manzolo-notepad', 'c',
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -27,6 +27,7 @@ add_project_arguments(
 # Everything but main() is a library, so that the tests can link it.
 core = static_library('notepad-core',
   'src/app.c',
+  'src/document.c',
   'src/editor.c',
   'src/fileio.c',
   'src/search.c',

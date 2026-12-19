@@ -1,14 +1,20 @@
 /* gui-snapshot.c - the real window, driven through its actions, with a
- * picture saved at every step. Run it with tests/gui-snapshot.sh, which
- * gives it a display nobody sees.
+ * picture saved at the steps worth looking at. Run it with
+ * tests/gui-snapshot.sh, which gives it a display nobody sees.
  *
  * It is a smoke test of what the unit tests cannot reach: the menu bar, the
- * line numbers, the highlight, the dark theme, the search bar.
+ * line numbers, the search bar, the tabs, the marks at the end of the
+ * lines, the hexadecimal view, and what happens when another program
+ * changes a file that is open. The dialogs are answered by timers, with a
+ * click on one of their buttons, as a person would.
  */
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
+#include <string.h>
+#include <utime.h>
 
 #include "app.h"
+#include "window.h"
 
 static const gchar SAMPLE[] =
     "Manzolo Notepad\n"
@@ -26,9 +32,15 @@ static const gchar SAMPLE[] =
     "\n"
     "Ultima riga, il testo che cerchiamo è qui: leggero.\n";
 
+static const gchar WINDOWS[] = "prima riga\r\nseconda riga\r\nterza\r\n";
+static const gchar WINDOWS_AS_UNIX[] = "prima riga\nseconda riga\nterza\n";
+static const gchar CHANGED[] = "Riscritto da un altro programma.\n";
+static const gchar OTHER[] = "Un altro programma, di nuovo.\n";
+static const gchar BINARY[] = "\x7f" "ELF\x00\x01\x02 non è testo";
+
 static GtkApplication *app;
 static const gchar    *out_dir;
-static gchar          *sample_path;
+static gchar          *sample_path, *windows_path, *binary_path;
 static gint            failures;
 static guint           step;
 
@@ -41,22 +53,63 @@ static guint           step;
       } \
   } G_STMT_END
 
-static GtkWidget *
-find_descendant (GtkWidget *widget, GType type)
+/* ---- finding things in the window --------------------------------------- */
+
+typedef gboolean (*WidgetTest) (GtkWidget *widget, gconstpointer data);
+
+typedef struct {
+  WidgetTest    test;
+  gconstpointer data;
+  GtkWidget    *found;
+} Search;
+
+static void
+search_widget (GtkWidget *widget, gpointer user_data)
 {
-  GtkWidget *found = NULL;
-  GList     *children, *l;
+  Search *search = user_data;
 
-  if (G_TYPE_CHECK_INSTANCE_TYPE (widget, type))
-    return widget;
-  if (!GTK_IS_CONTAINER (widget))
-    return NULL;
+  if (search->found != NULL)
+    return;
+  if (search->test (widget, search->data))
+    search->found = widget;
+  else if (GTK_IS_CONTAINER (widget))
+    /* forall, not foreach: the buttons of a dialog are internal children. */
+    gtk_container_forall (GTK_CONTAINER (widget), search_widget, search);
+}
 
-  children = gtk_container_get_children (GTK_CONTAINER (widget));
-  for (l = children; l != NULL && found == NULL; l = l->next)
-    found = find_descendant (l->data, type);
-  g_list_free (children);
-  return found;
+static GtkWidget *
+find_widget (GtkWidget *root, WidgetTest test, gconstpointer data)
+{
+  Search search = { test, data, NULL };
+
+  search_widget (root, &search);
+  return search.found;
+}
+
+static gboolean
+is_of_type (GtkWidget *widget, gconstpointer type)
+{
+  return G_TYPE_CHECK_INSTANCE_TYPE (widget, GPOINTER_TO_SIZE (type));
+}
+
+static gboolean
+is_button_labelled (GtkWidget *widget, gconstpointer label)
+{
+  return GTK_IS_BUTTON (widget) &&
+         g_strcmp0 (gtk_button_get_label (GTK_BUTTON (widget)), label) == 0;
+}
+
+static gboolean
+is_label_saying (GtkWidget *widget, gconstpointer text)
+{
+  return GTK_IS_LABEL (widget) && gtk_widget_get_mapped (widget) &&
+         g_strcmp0 (gtk_label_get_text (GTK_LABEL (widget)), text) == 0;
+}
+
+static GtkWidget *
+find_descendant (GtkWidget *root, GType type)
+{
+  return find_widget (root, is_of_type, GSIZE_TO_POINTER (type));
 }
 
 static GtkWidget *
@@ -65,12 +118,102 @@ window (void)
   return GTK_WIDGET (gtk_application_get_active_window (app));
 }
 
+static GtkNotebook *
+notebook (void)
+{
+  return GTK_NOTEBOOK (find_descendant (window (), GTK_TYPE_NOTEBOOK));
+}
+
+/* The tab in front. */
+static GtkWidget *
+page (void)
+{
+  return gtk_notebook_get_nth_page (
+      notebook (), gtk_notebook_get_current_page (notebook ()));
+}
+
+/* The text of the tab in front: its editor comes before its hexadecimal
+ * view. */
 static GtkTextBuffer *
 buffer (void)
 {
   return gtk_text_view_get_buffer (
-      GTK_TEXT_VIEW (find_descendant (window (), GTK_TYPE_TEXT_VIEW)));
+      GTK_TEXT_VIEW (find_descendant (page (), GTK_TYPE_TEXT_VIEW)));
 }
+
+static gchar *
+buffer_text (GtkTextBuffer *text_buffer)
+{
+  GtkTextIter start, end;
+
+  gtk_text_buffer_get_bounds (text_buffer, &start, &end);
+  return gtk_text_buffer_get_text (text_buffer, &start, &end, TRUE);
+}
+
+static gboolean
+text_is (const gchar *expected)
+{
+  gchar   *text = buffer_text (buffer ());
+  gboolean same = g_str_equal (text, expected);
+
+  g_free (text);
+  return same;
+}
+
+/* What the tab in front is showing, text or hexadecimal. */
+static gchar *
+shown_text (void)
+{
+  GtkWidget *stack = find_descendant (page (), GTK_TYPE_STACK);
+  GtkWidget *view = find_descendant (
+      gtk_stack_get_visible_child (GTK_STACK (stack)), GTK_TYPE_TEXT_VIEW);
+
+  return buffer_text (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)));
+}
+
+static gboolean
+shown_text_starts_with (const gchar *prefix)
+{
+  gchar   *text = shown_text ();
+  gboolean yes = g_str_has_prefix (text, prefix);
+
+  g_free (text);
+  return yes;
+}
+
+/* The bar that says the file changed on disk. */
+static GtkWidget *
+info_bar (void)
+{
+  return find_descendant (page (), GTK_TYPE_INFO_BAR);
+}
+
+/* Is `text` written somewhere in the window (the status bar, mostly)? */
+static gboolean
+window_says (const gchar *text)
+{
+  return find_widget (window (), is_label_saying, text) != NULL;
+}
+
+static gboolean
+title_starts_with (const gchar *prefix)
+{
+  return g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window ())),
+                           prefix);
+}
+
+static gboolean
+file_contains (const gchar *path, const gchar *expected)
+{
+  gchar   *contents = NULL;
+  gboolean same = g_file_get_contents (path, &contents, NULL, NULL) &&
+                  g_str_equal (contents, expected);
+
+  g_free (contents);
+  return same;
+}
+
+/* ---- pictures ----------------------------------------------------------- */
 
 static const gchar *pending_snapshot;
 
@@ -102,10 +245,19 @@ take_snapshot (const gchar *name)
   cairo_surface_destroy (surface);
 }
 
+/* ---- acting as the user ------------------------------------------------- */
+
 static void
 win_action (const gchar *name)
 {
   g_action_group_activate_action (G_ACTION_GROUP (window ()), name, NULL);
+}
+
+static void
+win_toggle (const gchar *name, gboolean value)
+{
+  g_action_group_change_action_state (G_ACTION_GROUP (window ()), name,
+                                      g_variant_new_boolean (value));
 }
 
 static void
@@ -129,12 +281,80 @@ type_text (const gchar *text)
   gtk_text_buffer_end_user_action (buffer ());
 }
 
-static gboolean
-title_starts_with (const gchar *prefix)
+static void
+open_file (const gchar *path)
 {
-  return g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window ())),
-                           prefix);
+  GFile *file = g_file_new_for_path (path);
+
+  CHECK (notepad_window_open_file (window (), file));
+  g_object_unref (file);
 }
+
+/* Another program writes the file. The time of the change is pushed
+ * forward, each time further: it is what tells one version from another,
+ * and two writes in the same instant would look alike where the clock of
+ * the file system is coarse. */
+static void
+write_as_another_program (const gchar *path, const gchar *text)
+{
+  static time_t  ahead = 0;
+  struct utimbuf times;
+
+  ahead += 10;
+  CHECK (g_file_set_contents (path, text, -1, NULL));
+  times.actime = times.modtime = time (NULL) + ahead;
+  CHECK (g_utime (path, &times) == 0);
+}
+
+static gchar *dialog_question;
+
+/* Clicks the button `label` of the dialog that is open. */
+static gboolean
+click (gpointer label)
+{
+  GList     *toplevels = gtk_window_list_toplevels ();
+  GtkWidget *dialog = NULL, *button;
+  GList     *l;
+
+  for (l = toplevels; l != NULL; l = l->next)
+    if (GTK_IS_DIALOG (l->data) && gtk_widget_get_visible (l->data))
+      dialog = l->data;
+  g_list_free (toplevels);
+
+  g_clear_pointer (&dialog_question, g_free);
+  button = dialog != NULL ? find_widget (dialog, is_button_labelled, label)
+                          : NULL;
+  if (button == NULL)
+    {
+      g_printerr ("FAILED (step %u): no dialog with a button \"%s\"\n", step,
+                  (const gchar *) label);
+      failures++;
+      /* Do not leave the action waiting for an answer forever. */
+      if (dialog != NULL)
+        gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+      return G_SOURCE_REMOVE;
+    }
+  if (GTK_IS_MESSAGE_DIALOG (dialog))
+    g_object_get (dialog, "text", &dialog_question, NULL);
+  gtk_button_clicked (GTK_BUTTON (button));
+  return G_SOURCE_REMOVE;
+}
+
+/* A dialog blocks the action that opens it: the click must be on its way
+ * before. */
+static void
+click_later (const gchar *label)
+{
+  g_timeout_add (150, click, (gpointer) label);
+}
+
+static gboolean
+question_was_about (const gchar *words)
+{
+  return dialog_question != NULL && strstr (dialog_question, words) != NULL;
+}
+
+/* ---- the steps ---------------------------------------------------------- */
 
 /* One step every half second, so that the window has drawn the one before. */
 static gboolean
@@ -151,11 +371,15 @@ next_step (gpointer user_data)
 
   switch (++step)
     {
-    case 1:     /* a file just opened */
+    case 1:     /* a file just opened: one document, no tab bar */
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (title_starts_with ("sample.txt"));
       CHECK (!win_action_enabled ("undo"));
-      snapshot ("1-opened.png");
+      CHECK (notepad_window_get_n_documents (window ()) == 1);
+      CHECK (!gtk_notebook_get_show_tabs (notebook ()));
+      CHECK (window_says ("LF"));
+      CHECK (window_says ("UTF-8"));
+      snapshot ("01-opened.png");
       break;
 
     case 2:     /* typing marks the document and enables undo */
@@ -165,7 +389,6 @@ next_step (gpointer user_data)
       CHECK (gtk_text_buffer_get_modified (buffer ()));
       CHECK (title_starts_with ("*sample.txt"));
       CHECK (win_action_enabled ("undo"));
-      snapshot ("2-typed.png");
       break;
 
     case 3:     /* undo brings back the saved text: no longer modified */
@@ -173,13 +396,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (title_starts_with ("sample.txt"));
       CHECK (win_action_enabled ("redo"));
-      gtk_text_buffer_get_bounds (buffer (), &start, &end);
-      {
-        gchar *text = gtk_text_buffer_get_text (buffer (), &start, &end, TRUE);
-
-        CHECK (g_str_equal (text, SAMPLE));
-        g_free (text);
-      }
+      CHECK (text_is (SAMPLE));
       break;
 
     case 4:     /* search: the bar opens, the match is selected */
@@ -199,24 +416,159 @@ next_step (gpointer user_data)
       CHECK (gtk_text_iter_get_line (&start) == 11);
       /* Moving the highlight around must not count as an edit. */
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
-      snapshot ("3-search.png");
+      snapshot ("02-search.png");
       break;
 
-    case 6:     /* the "Visualizza" toggles */
+    case 6:     /* a second file opens in a tab; this one is from Windows */
+      app_toggle ("line-endings", TRUE);
+      open_file (windows_path);
+      CHECK (notepad_window_get_n_documents (window ()) == 2);
+      CHECK (gtk_notebook_get_show_tabs (notebook ()));
+      CHECK (title_starts_with ("windows.txt"));
+      CHECK (text_is (WINDOWS));
+      CHECK (window_says ("CRLF"));
+      snapshot ("03-tabs-line-endings.png");
+      break;
+
+    case 7:     /* its line endings converted, as an edit that can be undone */
+      win_action ("convert-lf");
+      CHECK (text_is (WINDOWS_AS_UNIX));
+      CHECK (gtk_text_buffer_get_modified (buffer ()));
+      CHECK (window_says ("LF"));
+      win_action ("undo");
+      CHECK (text_is (WINDOWS));
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      CHECK (window_says ("CRLF"));
+      break;
+
+    case 8:     /* the hexadecimal view: the bytes, and nothing to type in */
+      win_toggle ("hex-view", TRUE);
+      CHECK (shown_text_starts_with (
+          "00000000  70 72 69 6d 61 20 72 69  67 61 0d 0a 73 65 63 6f  "
+          "|prima riga..seco|\n"));
+      CHECK (!win_action_enabled ("redo"));
+      CHECK (!win_action_enabled ("cut"));
+      CHECK (!win_action_enabled ("paste"));
+      CHECK (!win_action_enabled ("find"));
+      CHECK (win_action_enabled ("copy"));
+      CHECK (window_says ("Esadecimale, sola lettura"));
+      snapshot ("04-hex-view.png");
+      break;
+
+    case 9:     /* back to the text; a file already open is not opened twice */
+      win_toggle ("hex-view", FALSE);
+      CHECK (shown_text_starts_with ("prima riga\r\n"));
+      CHECK (win_action_enabled ("redo"));
+      CHECK (win_action_enabled ("cut"));
+      open_file (sample_path);
+      CHECK (notepad_window_get_n_documents (window ()) == 2);
+      CHECK (title_starts_with ("sample.txt"));
+      break;
+
+    case 10:    /* another program changes the file: the window notices */
+      CHECK (!gtk_widget_get_visible (info_bar ()));
+      write_as_another_program (sample_path, CHANGED);
+      notepad_window_check_disk (window ());
+      CHECK (gtk_widget_get_visible (info_bar ()));
+      CHECK (text_is (SAMPLE));     /* nothing is reloaded without asking */
+      snapshot ("05-changed-on-disk.png");
+      break;
+
+    case 11:    /* "Ricarica" in the bar */
+      gtk_info_bar_response (GTK_INFO_BAR (info_bar ()), GTK_RESPONSE_ACCEPT);
+      CHECK (text_is (CHANGED));
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      CHECK (!gtk_widget_get_visible (info_bar ()));
+      break;
+
+    case 12:    /* saving over a file changed meanwhile: asked, and refused */
+      type_text ("Modifica mia. ");
+      write_as_another_program (sample_path, OTHER);
+      click_later ("A_nnulla");
+      win_action ("save");
+      CHECK (question_was_about ("modificato da un altro programma"));
+      CHECK (file_contains (sample_path, OTHER));
+      CHECK (gtk_text_buffer_get_modified (buffer ()));
+      break;
+
+    case 13:    /* the same, and this time the user wants their own text */
+      click_later ("_Sovrascrivi");
+      win_action ("save");
+      CHECK (question_was_about ("modificato da un altro programma"));
+      {
+        gchar *text = buffer_text (buffer ());
+
+        CHECK (strstr (text, "Modifica mia. ") != NULL);
+        CHECK (file_contains (sample_path, text));
+        g_free (text);
+      }
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      CHECK (!gtk_widget_get_visible (info_bar ()));
+      break;
+
+    case 14:    /* once more, and the user takes the other program's text */
+      type_text ("Ancora io. ");
+      write_as_another_program (sample_path, OTHER);
+      click_later ("_Ricarica dal disco");
+      win_action ("save");
+      CHECK (file_contains (sample_path, OTHER));
+      CHECK (text_is (OTHER));
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      break;
+
+    case 15:    /* a save with nothing in the way asks nothing */
+      type_text ("In pace. ");
+      win_action ("save");
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      {
+        gchar *text = buffer_text (buffer ());
+
+        CHECK (file_contains (sample_path, text));
+        g_free (text);
+      }
+      break;
+
+    case 16:    /* a binary file: hexadecimal only, and no saving */
+      open_file (binary_path);
+      CHECK (notepad_window_get_n_documents (window ()) == 3);
+      CHECK (shown_text_starts_with ("00000000  7f 45 4c 46 00 01 02 20  "));
+      CHECK (!win_action_enabled ("save"));
+      CHECK (!win_action_enabled ("save-as"));
+      CHECK (!win_action_enabled ("hex-view"));
+      CHECK (window_says ("Binario"));
+      snapshot ("06-binary.png");
+      break;
+
+    case 17:    /* closing tabs: at once if saved, after a question if not */
+      win_action ("close-tab");
+      CHECK (notepad_window_get_n_documents (window ()) == 2);
+      type_text ("da buttare");
+      click_later ("A_nnulla");
+      win_action ("close-tab");
+      CHECK (question_was_about ("Salvare le modifiche"));
+      CHECK (notepad_window_get_n_documents (window ()) == 2);
+      click_later ("_Non salvare");
+      win_action ("close-tab");
+      CHECK (notepad_window_get_n_documents (window ()) == 1);
+      CHECK (!gtk_notebook_get_show_tabs (notebook ()));
+      break;
+
+    case 18:    /* the "Visualizza" toggles */
       app_toggle ("dark-theme", TRUE);
       app_toggle ("wrap", TRUE);
-      snapshot ("4-dark-wrap.png");
+      snapshot ("07-dark-wrap.png");
       break;
 
-    case 7:
+    case 19:
       app_toggle ("line-numbers", FALSE);
       app_toggle ("highlight-line", FALSE);
+      app_toggle ("line-endings", FALSE);
       g_action_group_activate_action (G_ACTION_GROUP (app), "zoom-in", NULL);
       g_action_group_activate_action (G_ACTION_GROUP (app), "zoom-in", NULL);
-      snapshot ("5-plain-zoomed.png");
+      snapshot ("08-plain-zoomed.png");
       break;
 
-    case 8:
+    case 20:
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
@@ -249,7 +601,11 @@ main (int argc, char **argv)
 
   dir = g_dir_make_tmp ("manzolo-notepad-XXXXXX", NULL);
   sample_path = g_build_filename (dir, "sample.txt", NULL);
+  windows_path = g_build_filename (dir, "windows.txt", NULL);
+  binary_path = g_build_filename (dir, "program.bin", NULL);
   g_file_set_contents (sample_path, SAMPLE, -1, NULL);
+  g_file_set_contents (windows_path, WINDOWS, -1, NULL);
+  g_file_set_contents (binary_path, BINARY, sizeof BINARY - 1, NULL);
 
   app = notepad_app_new (G_APPLICATION_NON_UNIQUE);
   g_signal_connect_after (app, "startup", G_CALLBACK (on_startup_done), NULL);
@@ -261,9 +617,14 @@ main (int argc, char **argv)
   g_object_unref (app);
 
   g_remove (sample_path);
+  g_remove (windows_path);
+  g_remove (binary_path);
   g_rmdir (dir);
   g_free (sample_path);
+  g_free (windows_path);
+  g_free (binary_path);
   g_free (dir);
+  g_free (dialog_question);
 
   if (failures > 0)
     g_printerr ("%d check(s) failed\n", failures);

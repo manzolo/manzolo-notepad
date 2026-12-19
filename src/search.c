@@ -74,7 +74,7 @@ run_search (SearchBar *sb, gboolean forward, gboolean from_selection_start)
 
   gtk_style_context_remove_class (context, GTK_STYLE_CLASS_ERROR);
 
-  if (*needle != '\0')
+  if (*needle != '\0' && sb->editor != NULL)
     {
       if (search_find (editor_get_buffer (sb->editor), needle, forward,
                        from_selection_start, &wrapped))
@@ -117,7 +117,8 @@ on_search_mode_changed (GObject *object, GParamSpec *pspec, gpointer user_data)
 {
   SearchBar *sb = user_data;
 
-  if (!gtk_search_bar_get_search_mode (GTK_SEARCH_BAR (sb->bar)))
+  if (!gtk_search_bar_get_search_mode (GTK_SEARCH_BAR (sb->bar)) &&
+      sb->editor != NULL)
     editor_grab_focus (sb->editor);
 }
 
@@ -184,10 +185,20 @@ search_bar_get_widget (SearchBar *sb)
 }
 
 void
+search_bar_set_editor (SearchBar *sb, Editor *editor)
+{
+  sb->editor = editor;
+}
+
+void
 search_bar_open (SearchBar *sb)
 {
-  GtkTextBuffer *buffer = editor_get_buffer (sb->editor);
+  GtkTextBuffer *buffer;
   GtkTextIter    start, end;
+
+  if (sb->editor == NULL)
+    return;
+  buffer = editor_get_buffer (sb->editor);
 
   /* A word selected in the text is what one most likely wants to find. */
   if (gtk_text_buffer_get_selection_bounds (buffer, &start, &end) &&

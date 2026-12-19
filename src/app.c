@@ -42,6 +42,8 @@ toggle_setting (const gchar *action_name)
     return &s->line_numbers;
   if (g_str_equal (action_name, "highlight-line"))
     return &s->highlight_line;
+  if (g_str_equal (action_name, "line-endings"))
+    return &s->line_endings;
   if (g_str_equal (action_name, "dark-theme"))
     return &s->dark_theme;
   return NULL;
@@ -132,6 +134,7 @@ static const GActionEntry app_actions[] = {
   { "wrap", NULL, NULL, "false", on_toggle_changed },
   { "line-numbers", NULL, NULL, "false", on_toggle_changed },
   { "highlight-line", NULL, NULL, "false", on_toggle_changed },
+  { "line-endings", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
 };
 
@@ -182,11 +185,13 @@ setup_menubar (GtkApplication *app)
     { "_Nuovo", "win.new" },
     { "Nuova _finestra", "app.new-window" },
     { "_Apri…", "win.open" },
+    { "_Ricarica dal disco", "win.reload" },
     { NULL },
     { "_Salva", "win.save" },
     { "Salva _come…", "win.save-as" },
     { NULL },
-    { "_Chiudi finestra", "win.close" },
+    { "C_hiudi scheda", "win.close-tab" },
+    { "Chiudi fi_nestra", "win.close" },
     { "_Esci", "app.quit" },
   };
   static const MenuItem edit_items[] = {
@@ -198,6 +203,9 @@ setup_menubar (GtkApplication *app)
     { "_Incolla", "win.paste" },
     { NULL },
     { "_Seleziona tutto", "win.select-all" },
+    { NULL },
+    { "Converti i fine riga in _LF (Unix)", "win.convert-lf" },
+    { "Converti i fine riga in C_RLF (Windows)", "win.convert-crlf" },
   };
   static const MenuItem search_items[] = {
     { "_Trova…", "win.find" },
@@ -208,7 +216,13 @@ setup_menubar (GtkApplication *app)
     { "_A capo automatico", "app.wrap" },
     { "_Numeri di riga", "app.line-numbers" },
     { "_Evidenzia la riga corrente", "app.highlight-line" },
+    { "_Fine riga visibili", "app.line-endings" },
     { "_Tema scuro", "app.dark-theme" },
+    { NULL },
+    { "Vista e_sadecimale (sola lettura)", "win.hex-view" },
+    { NULL },
+    { "Scheda s_uccessiva", "win.next-tab" },
+    { "Scheda _precedente", "win.previous-tab" },
     { NULL },
     { "_Ingrandisci il testo", "app.zoom-in" },
     { "_Riduci il testo", "app.zoom-out" },
@@ -241,7 +255,13 @@ setup_shortcuts (GtkApplication *app)
     { "win.open", { "<Primary>o" } },
     { "win.save", { "<Primary>s" } },
     { "win.save-as", { "<Primary><Shift>s" } },
-    { "win.close", { "<Primary>w" } },
+    { "win.reload", { "F5" } },
+    { "win.close-tab", { "<Primary>w" } },
+    { "win.close", { "<Primary><Shift>w" } },
+    { "win.hex-view", { "<Primary>h" } },
+    { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
+    { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
+                            "<Primary>ISO_Left_Tab" } },
     { "app.quit", { "<Primary>q" } },
     { "win.undo", { "<Primary>z" } },
     { "win.redo", { "<Primary>y", "<Primary><Shift>z" } },
@@ -269,7 +289,7 @@ static void
 on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = {
-    "wrap", "line-numbers", "highlight-line", "dark-theme"
+    "wrap", "line-numbers", "highlight-line", "line-endings", "dark-theme"
   };
   gchar *path = settings_default_path ();
   gsize  i;
@@ -301,30 +321,22 @@ on_activate (GApplication *app, gpointer user_data)
   gtk_window_present (GTK_WINDOW (notepad_window_new (GTK_APPLICATION (app))));
 }
 
-/* Files given on the command line, or by the file manager. */
+/* Files given on the command line, or by the file manager: each in a tab
+ * of the window in front. */
 static void
 on_open (GApplication *app, GFile **files, gint n_files, const gchar *hint,
          gpointer user_data)
 {
-  gint i;
+  GtkWindow *window =
+      gtk_application_get_active_window (GTK_APPLICATION (app));
+  gint       i;
+
+  if (window == NULL)
+    window = GTK_WINDOW (notepad_window_new (GTK_APPLICATION (app)));
+  gtk_window_present (window);
 
   for (i = 0; i < n_files; i++)
-    {
-      GtkWindow *active =
-          gtk_application_get_active_window (GTK_APPLICATION (app));
-      GtkWidget *window;
-      gboolean   reused = active != NULL &&
-                          notepad_window_is_pristine (GTK_WIDGET (active));
-
-      window = reused ? GTK_WIDGET (active)
-                      : notepad_window_new (GTK_APPLICATION (app));
-      gtk_window_present (GTK_WINDOW (window));
-
-      /* An unreadable file leaves an empty window only if one was already
-       * there: do not litter the screen with new empty ones. */
-      if (!notepad_window_open_file (window, files[i]) && !reused)
-        gtk_widget_destroy (window);
-    }
+    notepad_window_open_file (GTK_WIDGET (window), files[i]);
 }
 
 static void

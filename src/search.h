@@ -28,6 +28,9 @@ void       search_bar_free (SearchBar *bar);
 
 GtkWidget *search_bar_get_widget (SearchBar *bar);
 
+/* The editor to search in: the one of the tab now in front. */
+void search_bar_set_editor (SearchBar *bar, Editor *editor);
+
 /* Shows the bar and puts the cursor in it. */
 void search_bar_open (SearchBar *bar);
 /* The next or the previous match of the text in the bar. */

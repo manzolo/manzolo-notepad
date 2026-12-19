@@ -21,6 +21,9 @@ void   editor_set_text (Editor *editor, const gchar *text);
 /* Free with g_free(). */
 gchar *editor_get_text (Editor *editor);
 
+/* Replaces the whole text as an edit: one step that can be undone. */
+void   editor_replace_text (Editor *editor, const gchar *text);
+
 gboolean editor_can_undo (Editor *editor);
 gboolean editor_can_redo (Editor *editor);
 void     editor_undo     (Editor *editor);
@@ -32,6 +35,9 @@ void editor_mark_saved (Editor *editor);
 void editor_set_wrap           (Editor *editor, gboolean wrap);
 void editor_set_line_numbers   (Editor *editor, gboolean show);
 void editor_set_highlight_line (Editor *editor, gboolean highlight);
+/* Marks the end of every line: an arrow, with "CR" before it where the
+ * line ends as in Windows files. */
+void editor_set_show_line_endings (Editor *editor, gboolean show);
 void editor_set_font_size      (Editor *editor, gint points);
 
 /* Line and column of the cursor, counted from 1. */

@@ -1,28 +1,33 @@
-/* window.c - a notepad window: one document, with its menu actions. */
+/* window.c - a notepad window: documents in tabs, with their menu actions. */
 #include "window.h"
 
-#include "editor.h"
+#include "document.h"
 #include "fileio.h"
 #include "search.h"
 #include "settings.h"
 
-#define WINDOW_DATA_KEY "notepad-window"
-#define APP_TITLE       "Manzolo Notepad"
+#define WINDOW_DATA_KEY   "notepad-window"
+#define DOCUMENT_DATA_KEY "notepad-document"
+#define TAB_LABEL_KEY     "notepad-tab-label"
+#define APP_TITLE         "Manzolo Notepad"
 
 enum {
   RESPONSE_SAVE = 1,
-  RESPONSE_DISCARD
+  RESPONSE_DISCARD,
+  RESPONSE_RELOAD,
+  RESPONSE_OVERWRITE
 };
 
 typedef struct {
   GtkWidget *window;
-  Editor    *editor;
+  GtkWidget *notebook;
   SearchBar *search;
   GtkWidget *path_label;
   GtkWidget *position_label;
+  GtkWidget *line_ending_label;
   GtkWidget *encoding_label;
-  GFile     *file;          /* NULL for a document never saved */
-  gchar     *encoding;
+  GPtrArray *documents;       /* Document*, one for each tab */
+  gboolean   closing;         /* the window is going away with its tabs */
 } NotepadWindow;
 
 static NotepadWindow *
@@ -37,57 +42,27 @@ notepad_window_free (gpointer data)
   NotepadWindow *w = data;
 
   search_bar_free (w->search);
-  editor_free (w->editor);
-  g_clear_object (&w->file);
-  g_free (w->encoding);
+  g_ptr_array_unref (w->documents);
   g_free (w);
 }
 
-/* ---- what the window shows about the document -------------------------- */
-
-static gchar *
-document_name (NotepadWindow *w)
+/* The document of the tab in front; NULL only while the window is closing. */
+static Document *
+current_document (NotepadWindow *w)
 {
-  return w->file != NULL ? g_file_get_basename (w->file)
-                         : g_strdup ("Senza titolo");
+  gint       page;
+  GtkWidget *child;
+
+  if (w->closing)
+    return NULL;
+  page = gtk_notebook_get_current_page (GTK_NOTEBOOK (w->notebook));
+  if (page < 0)
+    return NULL;
+  child = gtk_notebook_get_nth_page (GTK_NOTEBOOK (w->notebook), page);
+  return g_object_get_data (G_OBJECT (child), DOCUMENT_DATA_KEY);
 }
 
-static void
-update_title (NotepadWindow *w)
-{
-  gboolean modified =
-      gtk_text_buffer_get_modified (editor_get_buffer (w->editor));
-  gchar   *name = document_name (w);
-  gchar   *title = g_strdup_printf ("%s%s — %s", modified ? "*" : "", name,
-                                    APP_TITLE);
-
-  gtk_window_set_title (GTK_WINDOW (w->window), title);
-  g_free (title);
-  g_free (name);
-}
-
-static void
-update_position (NotepadWindow *w)
-{
-  gint  line, column;
-  gchar text[64];
-
-  editor_get_cursor (w->editor, &line, &column);
-  g_snprintf (text, sizeof text, "Riga %d, Col %d", line, column);
-  gtk_label_set_text (GTK_LABEL (w->position_label), text);
-}
-
-static void
-update_document_info (NotepadWindow *w)
-{
-  gchar *path = w->file != NULL ? g_file_get_parse_name (w->file)
-                                : g_strdup ("Nuovo documento");
-
-  gtk_label_set_text (GTK_LABEL (w->path_label), path);
-  gtk_label_set_text (GTK_LABEL (w->encoding_label), w->encoding);
-  g_free (path);
-  update_title (w);
-}
+/* ---- what the window shows about the current document ------------------- */
 
 static void
 set_action_enabled (NotepadWindow *w, const gchar *name, gboolean enabled)
@@ -99,36 +74,121 @@ set_action_enabled (NotepadWindow *w, const gchar *name, gboolean enabled)
 }
 
 static void
-update_undo_actions (NotepadWindow *w)
+update_position (NotepadWindow *w)
 {
-  set_action_enabled (w, "undo", editor_can_undo (w->editor));
-  set_action_enabled (w, "redo", editor_can_redo (w->editor));
+  Document *d = current_document (w);
+  gint      line, column;
+  gchar     text[64];
+
+  if (d == NULL)
+    return;
+  if (document_get_hex_view (d))
+    g_strlcpy (text, "Esadecimale, sola lettura", sizeof text);
+  else
+    {
+      editor_get_cursor (document_get_editor (d), &line, &column);
+      g_snprintf (text, sizeof text, "Riga %d, Col %d", line, column);
+    }
+  gtk_label_set_text (GTK_LABEL (w->position_label), text);
 }
 
 static void
-on_buffer_changed (GtkTextBuffer *buffer, gpointer user_data)
+update_tab_label (Document *d)
 {
-  update_undo_actions (user_data);
-  update_position (user_data);
+  GtkWidget *label = g_object_get_data (G_OBJECT (document_get_widget (d)),
+                                        TAB_LABEL_KEY);
+  gchar     *name, *path, *text;
+
+  if (label == NULL)
+    return;
+  name = document_get_name (d);
+  path = document_get_path (d);
+  text = g_strdup_printf ("%s%s", document_is_modified (d) ? "*" : "", name);
+  gtk_label_set_text (GTK_LABEL (label), text);
+  gtk_widget_set_tooltip_text (label, path);
+  g_free (text);
+  g_free (path);
+  g_free (name);
+}
+
+/* Title, status bar and the actions that depend on the document in front. */
+static void
+update_window (NotepadWindow *w)
+{
+  Document *d = current_document (w);
+  Editor   *editor;
+  gchar    *name, *path, *title;
+  gboolean  text_shown;
+  GAction  *hex;
+
+  if (d == NULL)
+    return;
+  editor = document_get_editor (d);
+  text_shown = !document_get_hex_view (d);
+
+  name = document_get_name (d);
+  path = document_get_path (d);
+  title = g_strdup_printf ("%s%s — %s", document_is_modified (d) ? "*" : "",
+                           name, APP_TITLE);
+  gtk_window_set_title (GTK_WINDOW (w->window), title);
+  gtk_label_set_text (GTK_LABEL (w->path_label), path);
+  gtk_label_set_text (GTK_LABEL (w->line_ending_label),
+                      document_get_line_ending (d));
+  gtk_label_set_text (GTK_LABEL (w->encoding_label),
+                      document_get_encoding (d));
+  g_free (title);
+  g_free (path);
+  g_free (name);
+  update_position (w);
+
+  /* A binary file can only be looked at; the hexadecimal view of a text
+   * can be left, but not typed in. */
+  set_action_enabled (w, "save", !document_is_binary (d));
+  set_action_enabled (w, "save-as", !document_is_binary (d));
+  set_action_enabled (w, "reload", document_get_file (d) != NULL);
+  set_action_enabled (w, "undo", text_shown && editor_can_undo (editor));
+  set_action_enabled (w, "redo", text_shown && editor_can_redo (editor));
+  set_action_enabled (w, "cut", text_shown);
+  set_action_enabled (w, "paste", text_shown);
+  set_action_enabled (w, "find", text_shown);
+  set_action_enabled (w, "find-next", text_shown);
+  set_action_enabled (w, "find-previous", text_shown);
+  set_action_enabled (w, "convert-lf", text_shown);
+  set_action_enabled (w, "convert-crlf", text_shown);
+  set_action_enabled (w, "hex-view", !document_is_binary (d));
+
+  hex = g_action_map_lookup_action (G_ACTION_MAP (w->window), "hex-view");
+  g_simple_action_set_state (G_SIMPLE_ACTION (hex),
+                             g_variant_new_boolean (!text_shown));
 }
 
 static void
-on_mark_set (GtkTextBuffer *buffer,
-             GtkTextIter   *location,
-             GtkTextMark   *mark,
-             gpointer       user_data)
+on_document_state_changed (Document *d, gpointer user_data)
 {
-  if (mark == gtk_text_buffer_get_insert (buffer))
-    update_position (user_data);
+  NotepadWindow *w = user_data;
+
+  update_tab_label (d);
+  if (d == current_document (w))
+    update_window (w);
 }
 
 static void
-on_modified_changed (GtkTextBuffer *buffer, gpointer user_data)
+on_document_cursor_moved (Document *d, gpointer user_data)
 {
-  update_title (user_data);
+  NotepadWindow *w = user_data;
+  Editor        *editor = document_get_editor (d);
+
+  if (d != current_document (w))
+    return;
+  update_position (w);
+  if (!document_get_hex_view (d))
+    {
+      set_action_enabled (w, "undo", editor_can_undo (editor));
+      set_action_enabled (w, "redo", editor_can_redo (editor));
+    }
 }
 
-/* ---- dialogs ----------------------------------------------------------- */
+/* ---- dialogs ------------------------------------------------------------ */
 
 static void
 show_error (NotepadWindow *w, const gchar *summary, const GError *error)
@@ -144,9 +204,37 @@ show_error (NotepadWindow *w, const gchar *summary, const GError *error)
   gtk_widget_destroy (dialog);
 }
 
+/* A question with named answers: (label, response) pairs, NULL at the end.
+ * The last one is the default. Returns the response chosen. */
+static gint
+ask (NotepadWindow *w, const gchar *question, const gchar *detail, ...)
+{
+  GtkWidget   *dialog = gtk_message_dialog_new (
+      GTK_WINDOW (w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", question);
+  const gchar *label;
+  gint         response = GTK_RESPONSE_CANCEL;
+  va_list      args;
+
+  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+                                            "%s", detail);
+  va_start (args, detail);
+  while ((label = va_arg (args, const gchar *)) != NULL)
+    {
+      response = va_arg (args, gint);
+      gtk_dialog_add_button (GTK_DIALOG (dialog), label, response);
+    }
+  va_end (args);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), response);
+
+  response = gtk_dialog_run (GTK_DIALOG (dialog));
+  gtk_widget_destroy (dialog);
+  return response;
+}
+
 /* Asks where to open from or save to. Returns NULL if cancelled. */
 static GFile *
-choose_file (NotepadWindow *w, gboolean save)
+choose_file (NotepadWindow *w, Document *d, gboolean save)
 {
   GtkFileChooserNative *chooser = gtk_file_chooser_native_new (
       save ? "Salva con nome" : "Apri file", GTK_WINDOW (w->window),
@@ -158,8 +246,9 @@ choose_file (NotepadWindow *w, gboolean save)
     {
       gtk_file_chooser_set_do_overwrite_confirmation (
           GTK_FILE_CHOOSER (chooser), TRUE);
-      if (w->file != NULL)
-        gtk_file_chooser_set_file (GTK_FILE_CHOOSER (chooser), w->file, NULL);
+      if (document_get_file (d) != NULL)
+        gtk_file_chooser_set_file (GTK_FILE_CHOOSER (chooser),
+                                   document_get_file (d), NULL);
       else
         gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (chooser),
                                            "Senza titolo.txt");
@@ -173,148 +262,303 @@ choose_file (NotepadWindow *w, gboolean save)
   return file;
 }
 
-/* ---- saving ------------------------------------------------------------ */
+/* ---- loading and saving ------------------------------------------------- */
 
 static gboolean
-save_to (NotepadWindow *w, GFile *file)
+load_into (NotepadWindow *w, Document *d, GFile *file)
 {
-  gchar   *text = editor_get_text (w->editor);
-  GError  *error = NULL;
-  gboolean ok = fileio_save (file, text, w->encoding, &error);
+  GError *error = NULL;
 
-  /* The text gained characters that the file's old encoding does not have:
-   * never drop them silently. */
-  if (!ok && g_error_matches (error, G_CONVERT_ERROR,
-                              G_CONVERT_ERROR_ILLEGAL_SEQUENCE))
+  if (document_load (d, file, &error))
+    return TRUE;
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) &&
+      document_get_file (d) == NULL)
     {
-      GtkWidget *dialog = gtk_message_dialog_new (
-          GTK_WINDOW (w->window),
-          GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-          GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-          "Il testo contiene caratteri che la codifica %s non ha",
-          w->encoding);
-      gint response;
+      /* "manzolo-notepad new.txt": start the file that is not there yet. */
+      g_error_free (error);
+      document_start_new_file (d, file);
+      return TRUE;
+    }
+  show_error (w, "Non è stato possibile aprire il file", error);
+  g_error_free (error);
+  return FALSE;
+}
 
-      gtk_message_dialog_format_secondary_text (
-          GTK_MESSAGE_DIALOG (dialog),
-          "Si può salvare il file in UTF-8, che li conserva tutti.");
-      gtk_dialog_add_buttons (GTK_DIALOG (dialog),
-                              "A_nnulla", GTK_RESPONSE_CANCEL,
-                              "Salva in _UTF-8", GTK_RESPONSE_ACCEPT, NULL);
-      gtk_dialog_set_default_response (GTK_DIALOG (dialog),
-                                       GTK_RESPONSE_ACCEPT);
-      response = gtk_dialog_run (GTK_DIALOG (dialog));
-      gtk_widget_destroy (dialog);
-      g_clear_error (&error);
+/* Saves `d` to `file`. With `check_disk` the file is not written over if
+ * another program changed it since it was read: the user decides. */
+static gboolean
+save_to (NotepadWindow *w, Document *d, GFile *file, gboolean check_disk)
+{
+  GError *error = NULL;
 
-      if (response != GTK_RESPONSE_ACCEPT)
+  for (;;)
+    {
+      if (document_save (d, file, check_disk, &error))
+        return TRUE;
+
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG))
         {
-          g_free (text);
+          gchar *name = document_get_name (d);
+          gchar *question = g_strdup_printf (
+              "«%s» è stato modificato da un altro programma", name);
+          gint   response = ask (
+              w, question,
+              "Il file su disco non è più quello che avevi aperto. "
+              "Sovrascrivendolo si perdono le modifiche dell'altro "
+              "programma; ricaricandolo si perdono le tue.",
+              "_Sovrascrivi", RESPONSE_OVERWRITE,
+              "_Ricarica dal disco", RESPONSE_RELOAD,
+              "A_nnulla", GTK_RESPONSE_CANCEL, NULL);
+
+          g_free (question);
+          g_free (name);
+          g_clear_error (&error);
+          if (response == RESPONSE_OVERWRITE)
+            {
+              check_disk = FALSE;
+              continue;
+            }
+          if (response == RESPONSE_RELOAD)
+            load_into (w, d, file);
           return FALSE;
         }
-      ok = fileio_save (file, text, FILEIO_UTF8, &error);
-      if (ok)
-        {
-          g_free (w->encoding);
-          w->encoding = g_strdup (FILEIO_UTF8);
-        }
-    }
-  g_free (text);
 
-  if (!ok)
-    {
+      /* The text gained characters that the file's encoding does not have:
+       * never drop them silently. */
+      if (g_error_matches (error, G_CONVERT_ERROR,
+                           G_CONVERT_ERROR_ILLEGAL_SEQUENCE))
+        {
+          gchar *question = g_strdup_printf (
+              "Il testo contiene caratteri che la codifica %s non ha",
+              document_get_encoding (d));
+          gint   response = ask (
+              w, question,
+              "Si può salvare il file in UTF-8, che li conserva tutti.",
+              "A_nnulla", GTK_RESPONSE_CANCEL,
+              "Salva in _UTF-8", GTK_RESPONSE_ACCEPT, NULL);
+
+          g_free (question);
+          g_clear_error (&error);
+          if (response != GTK_RESPONSE_ACCEPT)
+            return FALSE;
+          document_set_encoding (d, FILEIO_UTF8);
+          continue;
+        }
+
       show_error (w, "Non è stato possibile salvare il file", error);
-      g_clear_error (&error);
+      g_error_free (error);
       return FALSE;
     }
-
-  g_set_object (&w->file, file);
-  editor_mark_saved (w->editor);
-  update_document_info (w);
-  return TRUE;
 }
 
 static gboolean
-save_as (NotepadWindow *w)
+save_as (NotepadWindow *w, Document *d)
 {
-  GFile   *file = choose_file (w, TRUE);
+  GFile   *file = choose_file (w, d, TRUE);
   gboolean ok;
 
   if (file == NULL)
     return FALSE;
-  ok = save_to (w, file);
+  /* The file chooser has already asked about writing over another file. */
+  ok = save_to (w, d, file, FALSE);
   g_object_unref (file);
   return ok;
 }
 
 static gboolean
-save (NotepadWindow *w)
+save (NotepadWindow *w, Document *d)
 {
-  return w->file != NULL ? save_to (w, w->file) : save_as (w);
+  gboolean ok;
+  GFile   *file;
+
+  if (document_get_file (d) == NULL)
+    return save_as (w, d);
+
+  /* Saving replaces the document's file object: keep this one alive. */
+  file = g_object_ref (document_get_file (d));
+  ok = save_to (w, d, file, TRUE);
+  g_object_unref (file);
+  return ok;
 }
 
-/* Before throwing the document away (new, open, close). Returns TRUE when it
- * is safe to go on: nothing to lose, saved now, or the user said so. */
+/* Before throwing a document away (close, reload). Returns TRUE when it is
+ * safe to go on: nothing to lose, saved now, or the user said so. */
 static gboolean
-confirm_discard (NotepadWindow *w)
+confirm_discard (NotepadWindow *w, Document *d)
 {
-  GtkWidget *dialog;
-  gchar     *name;
-  gint       response;
+  gchar *name, *question;
+  gint   response;
 
-  if (!gtk_text_buffer_get_modified (editor_get_buffer (w->editor)))
+  if (!document_is_modified (d))
     return TRUE;
 
-  name = document_name (w);
-  dialog = gtk_message_dialog_new (
-      GTK_WINDOW (w->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-      GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-      "Salvare le modifiche a «%s»?", name);
-  g_free (name);
-  gtk_message_dialog_format_secondary_text (
-      GTK_MESSAGE_DIALOG (dialog),
-      "Se non le salvi, le modifiche andranno perse.");
-  gtk_dialog_add_buttons (GTK_DIALOG (dialog),
-                          "_Non salvare", RESPONSE_DISCARD,
-                          "A_nnulla", GTK_RESPONSE_CANCEL,
-                          "_Salva", RESPONSE_SAVE, NULL);
-  gtk_dialog_set_default_response (GTK_DIALOG (dialog), RESPONSE_SAVE);
+  /* Show what the question is about. */
+  gtk_notebook_set_current_page (
+      GTK_NOTEBOOK (w->notebook),
+      gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                             document_get_widget (d)));
 
-  response = gtk_dialog_run (GTK_DIALOG (dialog));
-  gtk_widget_destroy (dialog);
+  name = document_get_name (d);
+  question = g_strdup_printf ("Salvare le modifiche a «%s»?", name);
+  response = ask (w, question,
+                  "Se non le salvi, le modifiche andranno perse.",
+                  "_Non salvare", RESPONSE_DISCARD,
+                  "A_nnulla", GTK_RESPONSE_CANCEL,
+                  "_Salva", RESPONSE_SAVE, NULL);
+  g_free (question);
+  g_free (name);
 
   if (response == RESPONSE_SAVE)
-    return save (w);
+    return save (w, d);
   return response == RESPONSE_DISCARD;
 }
 
-/* ---- actions ----------------------------------------------------------- */
+/* ---- tabs --------------------------------------------------------------- */
+
+static void
+destroy_window (NotepadWindow *w)
+{
+  Settings *settings = settings_get ();
+
+  if (!gtk_window_is_maximized (GTK_WINDOW (w->window)))
+    gtk_window_get_size (GTK_WINDOW (w->window), &settings->width,
+                         &settings->height);
+  w->closing = TRUE;
+  gtk_widget_destroy (w->window);
+}
+
+/* Removes the tab of `d`, without asking. The window goes with its last
+ * tab. */
+static void
+remove_document (NotepadWindow *w, Document *d)
+{
+  if (w->documents->len == 1)
+    {
+      destroy_window (w);
+      return;
+    }
+  gtk_notebook_remove_page (
+      GTK_NOTEBOOK (w->notebook),
+      gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                             document_get_widget (d)));
+  g_ptr_array_remove (w->documents, d);       /* which frees it */
+}
+
+static void
+close_document (NotepadWindow *w, Document *d)
+{
+  if (confirm_discard (w, d))
+    remove_document (w, d);
+}
+
+static void
+on_tab_close_clicked (GtkButton *button, gpointer user_data)
+{
+  Document      *d = user_data;
+  GtkWidget     *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (button));
+  NotepadWindow *w = get_data (toplevel);
+
+  if (w != NULL)
+    close_document (w, d);
+}
+
+static GtkWidget *
+build_tab_label (Document *d)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+  GtkWidget *label = gtk_label_new ("");
+  GtkWidget *button = gtk_button_new_from_icon_name ("window-close-symbolic",
+                                                     GTK_ICON_SIZE_MENU);
+
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_MIDDLE);
+  gtk_label_set_width_chars (GTK_LABEL (label), 12);
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_focus_on_click (button, FALSE);
+  gtk_widget_set_tooltip_text (button, "Chiudi la scheda");
+  g_signal_connect (button, "clicked", G_CALLBACK (on_tab_close_clicked), d);
+
+  gtk_box_pack_start (GTK_BOX (box), label, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
+  gtk_widget_show_all (box);
+
+  g_object_set_data (G_OBJECT (document_get_widget (d)), TAB_LABEL_KEY, label);
+  return box;
+}
+
+/* "Ricarica" in the bar of a document: the click is the confirmation. */
+static void
+on_document_reload_requested (Document *d, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  GFile         *file = g_object_ref (document_get_file (d));
+
+  load_into (w, d, file);
+  g_object_unref (file);
+}
+
+/* A new tab with an empty document, brought to the front. */
+static Document *
+add_document (NotepadWindow *w)
+{
+  DocumentCallbacks callbacks = {
+    on_document_state_changed, on_document_cursor_moved,
+    on_document_reload_requested, w
+  };
+  Document  *d = document_new (&callbacks);
+  GtkWidget *child = document_get_widget (d);
+  gint       page;
+
+  g_ptr_array_add (w->documents, d);
+  g_object_set_data (G_OBJECT (child), DOCUMENT_DATA_KEY, d);
+  page = gtk_notebook_append_page (GTK_NOTEBOOK (w->notebook), child,
+                                   build_tab_label (d));
+  gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (w->notebook), child, TRUE);
+  update_tab_label (d);
+  gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook), page);
+  document_grab_focus (d);
+  return d;
+}
+
+/* Connected "after": the notebook has already changed its current page. */
+static void
+on_page_switched (GtkNotebook *notebook, GtkWidget *child, guint page_num,
+                  gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+
+  if (d == NULL)
+    return;
+  search_bar_set_editor (w->search, document_get_editor (d));
+  update_window (w);
+  document_check_disk (d);
+}
+
+/* One document needs no tab bar: the window stays a plain notepad until a
+ * second one is opened. */
+static void
+on_pages_changed (GtkNotebook *notebook, GtkWidget *child, guint page_num,
+                  gpointer user_data)
+{
+  gtk_notebook_set_show_tabs (notebook,
+                              gtk_notebook_get_n_pages (notebook) > 1);
+}
+
+/* ---- actions ------------------------------------------------------------ */
 
 static void
 on_new (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  NotepadWindow *w = user_data;
-
-  if (!confirm_discard (w))
-    return;
-
-  g_clear_object (&w->file);
-  g_free (w->encoding);
-  w->encoding = g_strdup (FILEIO_UTF8);
-  editor_set_text (w->editor, "");
-  update_document_info (w);
-  editor_grab_focus (w->editor);
+  add_document (user_data);
 }
 
 static void
 on_open (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
-  GFile         *file;
+  GFile         *file = choose_file (w, current_document (w), FALSE);
 
-  if (!confirm_discard (w))
-    return;
-  file = choose_file (w, FALSE);
   if (file != NULL)
     {
       notepad_window_open_file (w->window, file);
@@ -325,17 +569,55 @@ on_open (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 static void
 on_save (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  save (user_data);
+  NotepadWindow *w = user_data;
+
+  save (w, current_document (w));
 }
 
 static void
 on_save_as (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  save_as (user_data);
+  NotepadWindow *w = user_data;
+
+  save_as (w, current_document (w));
 }
 
 static void
-on_close (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+on_reload (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+
+  if (document_get_file (d) == NULL)
+    return;
+  if (document_is_modified (d))
+    {
+      gchar *name = document_get_name (d);
+      gchar *question = g_strdup_printf ("Ricaricare «%s» dal disco?", name);
+      gint   response = ask (w, question,
+                             "Le modifiche non salvate andranno perse.",
+                             "A_nnulla", GTK_RESPONSE_CANCEL,
+                             "_Ricarica", RESPONSE_RELOAD, NULL);
+
+      g_free (question);
+      g_free (name);
+      if (response != RESPONSE_RELOAD)
+        return;
+    }
+  on_document_reload_requested (d, w);
+}
+
+static void
+on_close_tab (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  close_document (w, current_document (w));
+}
+
+static void
+on_close_window (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
 {
   NotepadWindow *w = user_data;
 
@@ -344,13 +626,27 @@ on_close (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
 /* The shortcuts of the menu win over the widget that has the focus, so
  * Ctrl+C in the search box would copy from the document. The clipboard
- * actions go to whichever of the two is being used. */
+ * actions go to whichever is being used: the search box, the hexadecimal
+ * view or the text. */
 static GtkEditable *
 focused_entry (NotepadWindow *w)
 {
   GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (w->window));
 
   return GTK_IS_EDITABLE (focus) ? GTK_EDITABLE (focus) : NULL;
+}
+
+/* The text view the clipboard actions are for when no entry has the focus:
+ * the one with the focus (text or hexadecimal), else the editor's. */
+static GtkWidget *
+target_view (NotepadWindow *w)
+{
+  GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (w->window));
+
+  if (GTK_IS_TEXT_VIEW (focus))
+    return focus;
+  return GTK_WIDGET (editor_get_view (
+      document_get_editor (current_document (w))));
 }
 
 static void
@@ -360,9 +656,10 @@ on_undo (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
   /* Ctrl+Z typed in the search box is not meant for the document. */
   if (focused_entry (w) == NULL)
-    editor_undo (w->editor);
-  /* The history changes after the text does: "changed" came too early. */
-  update_undo_actions (w);
+    editor_undo (document_get_editor (current_document (w)));
+  /* The history changes after the text does: "changed" came too early.
+   * And the step undone may have been a change of line endings. */
+  document_update_line_ending (current_document (w));
 }
 
 static void
@@ -371,9 +668,8 @@ on_redo (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   NotepadWindow *w = user_data;
 
   if (focused_entry (w) == NULL)
-    editor_redo (w->editor);
-  /* The history changes after the text does: "changed" came too early. */
-  update_undo_actions (w);
+    editor_redo (document_get_editor (current_document (w)));
+  document_update_line_ending (current_document (w));
 }
 
 static void
@@ -385,7 +681,7 @@ on_cut (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (entry != NULL)
     gtk_editable_cut_clipboard (entry);
   else
-    g_signal_emit_by_name (editor_get_view (w->editor), "cut-clipboard");
+    g_signal_emit_by_name (target_view (w), "cut-clipboard");
 }
 
 static void
@@ -397,7 +693,7 @@ on_copy (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (entry != NULL)
     gtk_editable_copy_clipboard (entry);
   else
-    g_signal_emit_by_name (editor_get_view (w->editor), "copy-clipboard");
+    g_signal_emit_by_name (target_view (w), "copy-clipboard");
 }
 
 static void
@@ -409,7 +705,7 @@ on_paste (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (entry != NULL)
     gtk_editable_paste_clipboard (entry);
   else
-    g_signal_emit_by_name (editor_get_view (w->editor), "paste-clipboard");
+    g_signal_emit_by_name (target_view (w), "paste-clipboard");
 }
 
 static void
@@ -421,7 +717,7 @@ on_select_all (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   if (entry != NULL)
     gtk_editable_select_region (entry, 0, -1);
   else
-    g_signal_emit_by_name (editor_get_view (w->editor), "select-all", TRUE);
+    g_signal_emit_by_name (target_view (w), "select-all", TRUE);
 }
 
 static void
@@ -449,12 +745,64 @@ on_find_previous (GSimpleAction *action, GVariant *parameter,
   search_bar_find (w->search, FALSE);
 }
 
+static void
+on_hex_view_changed (GSimpleAction *action, GVariant *state,
+                     gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  /* The document answers with "state changed", which sets the action. */
+  document_set_hex_view (current_document (w), g_variant_get_boolean (state));
+}
+
+static void
+on_convert_lf (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  document_convert_line_endings (current_document (w), FILEIO_EOL_LF);
+}
+
+static void
+on_convert_crlf (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  document_convert_line_endings (current_document (w), FILEIO_EOL_CRLF);
+}
+
+static void
+switch_tab (NotepadWindow *w, gint step)
+{
+  GtkNotebook *notebook = GTK_NOTEBOOK (w->notebook);
+  gint         n = gtk_notebook_get_n_pages (notebook);
+
+  gtk_notebook_set_current_page (
+      notebook, (gtk_notebook_get_current_page (notebook) + n + step) % n);
+}
+
+static void
+on_next_tab (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  switch_tab (user_data, 1);
+}
+
+static void
+on_previous_tab (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  switch_tab (user_data, -1);
+}
+
 static const GActionEntry window_actions[] = {
   { "new", on_new },
   { "open", on_open },
   { "save", on_save },
   { "save-as", on_save_as },
-  { "close", on_close },
+  { "reload", on_reload },
+  { "close-tab", on_close_tab },
+  { "close", on_close_window },
   { "undo", on_undo },
   { "redo", on_redo },
   { "cut", on_cut },
@@ -464,29 +812,41 @@ static const GActionEntry window_actions[] = {
   { "find", on_find },
   { "find-next", on_find_next },
   { "find-previous", on_find_previous },
+  { "hex-view", NULL, NULL, "false", on_hex_view_changed },
+  { "convert-lf", on_convert_lf },
+  { "convert-crlf", on_convert_crlf },
+  { "next-tab", on_next_tab },
+  { "previous-tab", on_previous_tab },
 };
 
-/* ---- the window -------------------------------------------------------- */
+/* ---- the window --------------------------------------------------------- */
 
-static void
-remember_size (NotepadWindow *w)
+/* Asks about every document with unsaved changes. FALSE at the first
+ * "cancel". */
+static gboolean
+confirm_discard_all (NotepadWindow *w)
 {
-  Settings *settings = settings_get ();
+  guint i;
 
-  if (!gtk_window_is_maximized (GTK_WINDOW (w->window)))
-    gtk_window_get_size (GTK_WINDOW (w->window), &settings->width,
-                         &settings->height);
+  for (i = 0; i < w->documents->len; i++)
+    if (!confirm_discard (w, g_ptr_array_index (w->documents, i)))
+      return FALSE;
+  return TRUE;
 }
 
 /* The window manager's close button. */
 static gboolean
 on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
 {
-  NotepadWindow *w = user_data;
+  notepad_window_try_close (widget);
+  return TRUE;      /* closed by hand, or kept open */
+}
 
-  if (!confirm_discard (w))
-    return TRUE;      /* stay open */
-  remember_size (w);
+/* Coming back to the window is when a file changed elsewhere matters. */
+static gboolean
+on_focus_in (GtkWidget *widget, GdkEvent *event, gpointer user_data)
+{
+  notepad_window_check_disk (widget);
   return FALSE;
 }
 
@@ -497,16 +857,21 @@ build_statusbar (NotepadWindow *w)
 
   w->path_label = gtk_label_new ("");
   w->position_label = gtk_label_new ("");
+  w->line_ending_label = gtk_label_new ("");
   w->encoding_label = gtk_label_new ("");
 
   gtk_label_set_xalign (GTK_LABEL (w->path_label), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (w->path_label),
                            PANGO_ELLIPSIZE_START);
+  gtk_widget_set_tooltip_text (w->line_ending_label,
+                               "Come finiscono le righe del file");
+  gtk_widget_set_tooltip_text (w->encoding_label, "Codifica del file");
 
   g_object_set (box, "margin-start", 8, "margin-end", 8, "margin-top", 3,
                 "margin-bottom", 3, NULL);
   gtk_box_pack_start (GTK_BOX (box), w->path_label, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->position_label, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), w->line_ending_label, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->encoding_label, FALSE, FALSE, 0);
   return box;
 }
@@ -516,7 +881,6 @@ notepad_window_new (GtkApplication *app)
 {
   NotepadWindow *w = g_new0 (NotepadWindow, 1);
   Settings      *settings = settings_get ();
-  GtkTextBuffer *buffer;
   GtkWidget     *box;
 
   w->window = gtk_application_window_new (app);
@@ -525,39 +889,42 @@ notepad_window_new (GtkApplication *app)
   gtk_window_set_default_size (GTK_WINDOW (w->window), settings->width,
                                settings->height);
 
-  w->editor = editor_new ();
-  w->search = search_bar_new (w->editor);
-  w->encoding = g_strdup (FILEIO_UTF8);
+  w->documents = g_ptr_array_new_with_free_func (
+      (GDestroyNotify) document_free);
+  w->search = search_bar_new (NULL);
+
+  w->notebook = gtk_notebook_new ();
+  gtk_notebook_set_scrollable (GTK_NOTEBOOK (w->notebook), TRUE);
+  gtk_notebook_set_show_border (GTK_NOTEBOOK (w->notebook), FALSE);
+  gtk_notebook_set_show_tabs (GTK_NOTEBOOK (w->notebook), FALSE);
 
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_box_pack_start (GTK_BOX (box), search_bar_get_widget (w->search),
                       FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), editor_get_widget (w->editor),
-                      TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), w->notebook, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_statusbar (w), FALSE, FALSE, 0);
   gtk_container_add (GTK_CONTAINER (w->window), box);
+  gtk_widget_show_all (box);
 
   g_action_map_add_action_entries (G_ACTION_MAP (w->window), window_actions,
                                    G_N_ELEMENTS (window_actions), w);
 
-  buffer = editor_get_buffer (w->editor);
-  g_signal_connect (buffer, "changed", G_CALLBACK (on_buffer_changed), w);
-  g_signal_connect (buffer, "mark-set", G_CALLBACK (on_mark_set), w);
-  g_signal_connect (buffer, "modified-changed",
-                    G_CALLBACK (on_modified_changed), w);
+  g_signal_connect_after (w->notebook, "switch-page",
+                          G_CALLBACK (on_page_switched), w);
+  g_signal_connect (w->notebook, "page-added", G_CALLBACK (on_pages_changed),
+                    w);
+  g_signal_connect (w->notebook, "page-removed",
+                    G_CALLBACK (on_pages_changed), w);
   g_signal_connect (w->window, "delete-event",
                     G_CALLBACK (on_delete_event), w);
+  g_signal_connect (w->window, "focus-in-event", G_CALLBACK (on_focus_in),
+                    w);
 
-  notepad_window_apply_settings (w->window);
-  update_document_info (w);
-  update_undo_actions (w);
-  update_position (w);
-
-  gtk_widget_show_all (box);
-  editor_grab_focus (w->editor);
+  add_document (w);
+  update_window (w);
   return w->window;
 }
 
@@ -565,47 +932,41 @@ gboolean
 notepad_window_open_file (GtkWidget *window, GFile *file)
 {
   NotepadWindow *w = get_data (window);
-  gchar         *text = NULL;
-  gchar         *encoding = NULL;
-  GError        *error = NULL;
+  Document      *d = current_document (w);
+  gboolean       added = FALSE;
+  guint          i;
 
-  if (!fileio_load (file, &text, &encoding, &error))
+  /* Already open: show it, do not open it twice. */
+  for (i = 0; i < w->documents->len; i++)
     {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+      Document *open = g_ptr_array_index (w->documents, i);
+
+      if (document_get_file (open) != NULL &&
+          g_file_equal (document_get_file (open), file))
         {
-          show_error (w, "Non è stato possibile aprire il file", error);
-          g_clear_error (&error);
-          return FALSE;
+          gtk_notebook_set_current_page (
+              GTK_NOTEBOOK (w->notebook),
+              gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                                     document_get_widget (open)));
+          document_grab_focus (open);
+          return TRUE;
         }
-      /* "manzolo-notepad new.txt": start the file that is not there yet. */
-      g_clear_error (&error);
-      text = g_strdup ("");
-      encoding = g_strdup (FILEIO_UTF8);
     }
 
-  editor_set_text (w->editor, text);
-  g_free (text);
-
-  g_set_object (&w->file, file);
-  g_free (w->encoding);
-  w->encoding = encoding;
-
-  update_document_info (w);
-  editor_grab_focus (w->editor);
+  if (d == NULL || !document_is_pristine (d))
+    {
+      d = add_document (w);
+      added = TRUE;
+    }
+  if (!load_into (w, d, file))
+    {
+      /* Do not leave behind the empty tab made for it. */
+      if (added)
+        remove_document (w, d);
+      return FALSE;
+    }
+  document_grab_focus (d);
   return TRUE;
-}
-
-gboolean
-notepad_window_is_pristine (GtkWidget *window)
-{
-  NotepadWindow *w = get_data (window);
-  GtkTextBuffer *buffer;
-
-  if (w == NULL || w->file != NULL)
-    return FALSE;
-  buffer = editor_get_buffer (w->editor);
-  return !gtk_text_buffer_get_modified (buffer) &&
-         gtk_text_buffer_get_char_count (buffer) == 0;
 }
 
 gboolean
@@ -613,10 +974,9 @@ notepad_window_try_close (GtkWidget *window)
 {
   NotepadWindow *w = get_data (window);
 
-  if (!confirm_discard (w))
+  if (!confirm_discard_all (w))
     return FALSE;
-  remember_size (w);
-  gtk_widget_destroy (window);
+  destroy_window (w);
   return TRUE;
 }
 
@@ -624,12 +984,28 @@ void
 notepad_window_apply_settings (GtkWidget *window)
 {
   NotepadWindow *w = get_data (window);
-  Settings      *settings = settings_get ();
+  guint          i;
 
   if (w == NULL)
     return;
-  editor_set_wrap (w->editor, settings->wrap);
-  editor_set_line_numbers (w->editor, settings->line_numbers);
-  editor_set_highlight_line (w->editor, settings->highlight_line);
-  editor_set_font_size (w->editor, settings->font_size);
+  for (i = 0; i < w->documents->len; i++)
+    document_apply_settings (g_ptr_array_index (w->documents, i));
+}
+
+void
+notepad_window_check_disk (GtkWidget *window)
+{
+  NotepadWindow *w = get_data (window);
+  Document      *d = w != NULL ? current_document (w) : NULL;
+
+  if (d != NULL)
+    document_check_disk (d);
+}
+
+gint
+notepad_window_get_n_documents (GtkWidget *window)
+{
+  NotepadWindow *w = get_data (window);
+
+  return w != NULL ? (gint) w->documents->len : 0;
 }
