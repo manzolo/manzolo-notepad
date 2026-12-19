@@ -29,8 +29,20 @@ fileio_decode (const gchar  *data,
 
   if (has_utf16_bom (data, length))
     {
+      gsize text_length = 0;
+
       /* The converter reads the byte order mark and drops it. */
-      text = g_convert (data, length, "UTF-8", "UTF-16", NULL, NULL, error);
+      text = g_convert (data, length, "UTF-8", "UTF-16", NULL, &text_length,
+                        error);
+      /* A NUL character is valid UTF-16, but a text buffer would stop at
+       * it and the rest would be lost at the next save. */
+      if (text != NULL && memchr (text, '\0', text_length) != NULL)
+        {
+          g_free (text);
+          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                               "Il file contiene dati binari, non testo");
+          return NULL;
+        }
       if (text != NULL && encoding != NULL)
         *encoding = g_strdup (FILEIO_UTF16);
       return text;

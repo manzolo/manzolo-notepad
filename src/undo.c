@@ -21,6 +21,7 @@ struct _UndoStack {
   GPtrArray     *redo;    /* UndoOp*, the next to redo last */
   guint          group;
   gint           user_depth;
+  gint           ops_in_action;   /* changes recorded in this user action */
   gint           frozen;
   gint           saved_len;   /* length of `undo` at the saved point, or -1 */
 };
@@ -97,7 +98,7 @@ static void
 record (UndoStack *us, gboolean is_insert, gint offset, gchar *text)
 {
   gint    n_chars = g_utf8_strlen (text, -1);
-  UndoOp *top, *op;
+  UndoOp *op;
 
   if (us->frozen > 0 || n_chars == 0)
     {
@@ -114,15 +115,6 @@ record (UndoStack *us, gboolean is_insert, gint offset, gchar *text)
       g_ptr_array_set_size (us->redo, 0);
     }
 
-  top = stack_top (us->undo);
-  if (top != NULL && !top->sealed && n_chars == 1 && us->user_depth > 0 &&
-      (is_insert ? try_merge_insert (top, offset, text)
-                 : try_merge_delete (top, offset, text)))
-    {
-      g_free (text);
-      return;
-    }
-
   op = g_new0 (UndoOp, 1);
   op->is_insert = is_insert;
   op->offset = offset;
@@ -131,6 +123,32 @@ record (UndoStack *us, gboolean is_insert, gint offset, gchar *text)
   /* A change made outside a user action stands on its own. */
   op->group = us->user_depth > 0 ? us->group : ++us->group;
   g_ptr_array_add (us->undo, op);
+  if (us->user_depth > 0)
+    us->ops_in_action++;
+}
+
+/* A key press that typed or deleted one character joins the run before it,
+ * so that undo goes back a word and not a letter.
+ *
+ * Decided when the user action ends, not when the change arrives: only
+ * then is it known that the change was the whole action. The deletion that
+ * opens "type over the selection" must stay with the insertion that
+ * follows it, and not go to the run of deletions before. */
+static void
+merge_key_press (UndoStack *us)
+{
+  UndoOp *op, *below;
+
+  if (us->ops_in_action != 1 || us->undo->len < 2)
+    return;
+  op = g_ptr_array_index (us->undo, us->undo->len - 1);
+  below = g_ptr_array_index (us->undo, us->undo->len - 2);
+  if (below->sealed || op->n_chars != 1)
+    return;
+
+  if (op->is_insert ? try_merge_insert (below, op->offset, op->text)
+                    : try_merge_delete (below, op->offset, op->text))
+    g_ptr_array_set_size (us->undo, us->undo->len - 1);
 }
 
 static void
@@ -160,7 +178,10 @@ on_begin_user_action (GtkTextBuffer *buffer, gpointer user_data)
   UndoStack *us = user_data;
 
   if (us->user_depth++ == 0)
-    us->group++;
+    {
+      us->group++;
+      us->ops_in_action = 0;
+    }
 }
 
 static void
@@ -168,8 +189,11 @@ on_end_user_action (GtkTextBuffer *buffer, gpointer user_data)
 {
   UndoStack *us = user_data;
 
-  if (us->user_depth > 0)
-    us->user_depth--;
+  if (us->user_depth > 0 && --us->user_depth == 0)
+    {
+      merge_key_press (us);
+      us->ops_in_action = 0;
+    }
 }
 
 UndoStack *

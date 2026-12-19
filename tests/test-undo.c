@@ -169,6 +169,40 @@ test_replaced_selection_is_one_step (Fixture *f, gconstpointer data)
   assert_text (f, "uno DUE tre");
 }
 
+/* Backspace, then typing over a selection right before it: the deletion
+ * that opens the second action belongs to it, not to the run of
+ * Backspaces. Undo must never show a text that was never there. */
+static void
+test_replacement_after_backspace (Fixture *f, gconstpointer data)
+{
+  GtkTextIter start, end;
+
+  gtk_text_buffer_set_text (f->buffer, "abc", -1);
+  undo_stack_clear (f->undo);
+
+  delete_chars (f, 2, 3);                       /* Backspace on "c" */
+  assert_text (f, "ab");
+
+  gtk_text_buffer_get_iter_at_offset (f->buffer, &start, 1);
+  gtk_text_buffer_get_iter_at_offset (f->buffer, &end, 2);
+  gtk_text_buffer_begin_user_action (f->buffer);
+  gtk_text_buffer_delete (f->buffer, &start, &end);
+  gtk_text_buffer_insert (f->buffer, &start, "X", -1);
+  gtk_text_buffer_end_user_action (f->buffer);
+  assert_text (f, "aX");
+
+  undo_stack_undo (f->undo);
+  assert_text (f, "ab");
+  undo_stack_undo (f->undo);
+  assert_text (f, "abc");
+  g_assert_false (undo_stack_can_undo (f->undo));
+
+  undo_stack_redo (f->undo);
+  assert_text (f, "ab");
+  undo_stack_redo (f->undo);
+  assert_text (f, "aX");
+}
+
 static void
 test_new_edit_drops_redo (Fixture *f, gconstpointer data)
 {
@@ -262,6 +296,7 @@ main (int argc, char **argv)
   ADD ("new-edit-drops-redo", test_new_edit_drops_redo);
   ADD ("frozen-changes-are-not-recorded",
        test_frozen_changes_are_not_recorded);
+  ADD ("replacement-after-backspace", test_replacement_after_backspace);
   ADD ("multibyte-characters", test_multibyte_characters);
   ADD ("saved-point", test_saved_point);
   ADD ("saved-point-lost", test_saved_point_lost);

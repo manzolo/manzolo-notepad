@@ -28,6 +28,7 @@ struct _Document {
   gchar  *line_ending;
   gchar  *etag;             /* the version of the file read or written */
   gchar  *dismissed_etag;   /* a later version the user chose to ignore */
+  gboolean not_on_disk;     /* named, but the file did not exist yet */
   GBytes *binary;           /* the bytes of a binary file, else NULL */
   gboolean hex;
 };
@@ -214,6 +215,7 @@ document_load (Document *d, GFile *file, GError **error)
     }
 
   g_set_object (&d->file, file);
+  d->not_on_disk = FALSE;
   forget_disk_state (d, etag);
   document_set_hex_view (d, FALSE);     /* which also tells the window */
   return TRUE;
@@ -227,6 +229,7 @@ document_start_new_file (Document *d, GFile *file)
   set_string (&d->line_ending, FILEIO_EOL_LF);
   set_string (&d->encoding, FILEIO_UTF8);
   g_set_object (&d->file, file);
+  d->not_on_disk = TRUE;
   forget_disk_state (d, NULL);
   document_set_hex_view (d, FALSE);
 }
@@ -244,6 +247,16 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
       return FALSE;
     }
 
+  /* The file was not there when the document was started: if it is there
+   * now, another program made it, and it is not ours to write over. */
+  if (check_disk && same_file && d->not_on_disk &&
+      g_file_query_exists (file, NULL))
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG,
+                           "Il file è stato creato da un altro programma");
+      return FALSE;
+    }
+
   text = editor_get_text (d->editor);
   if (!fileio_save (file, text, d->encoding,
                     check_disk && same_file ? d->etag : NULL, &etag, error))
@@ -256,6 +269,7 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
   g_free (text);
 
   g_set_object (&d->file, file);
+  d->not_on_disk = FALSE;
   forget_disk_state (d, etag);
   editor_mark_saved (d->editor);
   if (d->hex)

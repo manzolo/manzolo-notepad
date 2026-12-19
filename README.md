@@ -29,7 +29,9 @@ GTK itself. The interface is in Italian.
   saved as, sixteen a line with the text beside them
 - A file changed by another program is noticed when the window comes back
   to the front: a bar offers to read it again. And saving never writes over
-  such a change without asking: overwrite, reload from disk, or cancel
+  such a change without asking: overwrite, reload from disk, or cancel.
+  The same for a file that did not exist when its document was started and
+  that another program has created since
 - A status bar with the path of the file, line and column, the kind of line
   endings and the encoding
 - Reads UTF-8 (with or without a byte order mark), UTF-16 with a byte order

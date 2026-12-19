@@ -113,6 +113,23 @@ test_binary_is_refused (void)
   g_error_free (error);
 }
 
+/* A NUL character is valid UTF-16 and still not text: the editor would
+ * show what comes before it and lose the rest at the next save. */
+static void
+test_utf16_with_nul_is_refused (void)
+{
+  const gchar bytes[] = "\xFF\xFE" "a\0" "\0\0" "b\0";
+  GError     *error = NULL;
+  gchar      *encoding = NULL;
+  gchar      *text = fileio_decode (bytes, sizeof bytes - 1, &encoding,
+                                    &error);
+
+  g_assert_null (text);
+  g_assert_null (encoding);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+  g_error_free (error);
+}
+
 static void
 test_unrepresentable_is_refused (void)
 {
@@ -338,6 +355,8 @@ main (int argc, char **argv)
   g_test_add_func ("/fileio/iso-8859-15-fallback", test_iso_8859_15_fallback);
   g_test_add_func ("/fileio/utf16", test_utf16);
   g_test_add_func ("/fileio/binary-is-refused", test_binary_is_refused);
+  g_test_add_func ("/fileio/utf16-with-nul-is-refused",
+                   test_utf16_with_nul_is_refused);
   g_test_add_func ("/fileio/unrepresentable-is-refused",
                    test_unrepresentable_is_refused);
   g_test_add_func ("/fileio/save-and-load", test_save_and_load);

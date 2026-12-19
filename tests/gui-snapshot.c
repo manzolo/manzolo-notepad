@@ -40,7 +40,7 @@ static const gchar BINARY[] = "\x7f" "ELF\x00\x01\x02 non è testo";
 
 static GtkApplication *app;
 static const gchar    *out_dir;
-static gchar          *sample_path, *windows_path, *binary_path;
+static gchar          *sample_path, *windows_path, *binary_path, *new_path;
 static gint            failures;
 static guint           step;
 
@@ -528,7 +528,23 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 16:    /* a binary file: hexadecimal only, and no saving */
+    case 16:    /* a file that did not exist, and now does: not ours */
+      open_file (new_path);
+      CHECK (notepad_window_get_n_documents (window ()) == 3);
+      CHECK (title_starts_with ("nuovo.txt"));
+      type_text ("Il mio file nuovo.");
+      write_as_another_program (new_path, OTHER);
+      click_later ("A_nnulla");
+      win_action ("save");
+      CHECK (question_was_about ("modificato da un altro programma"));
+      CHECK (file_contains (new_path, OTHER));
+      CHECK (gtk_text_buffer_get_modified (buffer ()));
+      click_later ("_Non salvare");
+      win_action ("close-tab");
+      CHECK (notepad_window_get_n_documents (window ()) == 2);
+      break;
+
+    case 17:    /* a binary file: hexadecimal only, and no saving */
       open_file (binary_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (shown_text_starts_with ("00000000  7f 45 4c 46 00 01 02 20  "));
@@ -539,7 +555,7 @@ next_step (gpointer user_data)
       snapshot ("06-binary.png");
       break;
 
-    case 17:    /* closing tabs: at once if saved, after a question if not */
+    case 18:    /* closing tabs: at once if saved, after a question if not */
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       type_text ("da buttare");
@@ -553,13 +569,13 @@ next_step (gpointer user_data)
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       break;
 
-    case 18:    /* the "Visualizza" toggles */
+    case 19:    /* the "Visualizza" toggles */
       app_toggle ("dark-theme", TRUE);
       app_toggle ("wrap", TRUE);
       snapshot ("07-dark-wrap.png");
       break;
 
-    case 19:
+    case 20:
       app_toggle ("line-numbers", FALSE);
       app_toggle ("highlight-line", FALSE);
       app_toggle ("line-endings", FALSE);
@@ -568,7 +584,7 @@ next_step (gpointer user_data)
       snapshot ("08-plain-zoomed.png");
       break;
 
-    case 20:
+    case 21:
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
@@ -603,6 +619,7 @@ main (int argc, char **argv)
   sample_path = g_build_filename (dir, "sample.txt", NULL);
   windows_path = g_build_filename (dir, "windows.txt", NULL);
   binary_path = g_build_filename (dir, "program.bin", NULL);
+  new_path = g_build_filename (dir, "nuovo.txt", NULL);
   g_file_set_contents (sample_path, SAMPLE, -1, NULL);
   g_file_set_contents (windows_path, WINDOWS, -1, NULL);
   g_file_set_contents (binary_path, BINARY, sizeof BINARY - 1, NULL);
@@ -619,10 +636,12 @@ main (int argc, char **argv)
   g_remove (sample_path);
   g_remove (windows_path);
   g_remove (binary_path);
+  g_remove (new_path);
   g_rmdir (dir);
   g_free (sample_path);
   g_free (windows_path);
   g_free (binary_path);
+  g_free (new_path);
   g_free (dir);
   g_free (dialog_question);
 
