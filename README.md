@@ -48,6 +48,9 @@ GTK itself. The interface is in English.
 - English throughout, GTK's own words too (the About window, the file
   chooser), whatever the language of the system; *Help › Keyboard
   Shortcuts* lists every key, read from the menus themselves
+- Offered in *Open With* for text files of many kinds: logs, Markdown,
+  CSV, JSON, YAML, source code, scripts. *File › Make Default Text
+  Editor…* makes it the program those files open in, after asking
 - A soft page: cream instead of white, line numbers on a grey column of
   their own, a light selection that keeps the text dark and readable, the
   column block in a colour of its own. Every colour can be changed in

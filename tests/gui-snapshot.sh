@@ -24,6 +24,10 @@ config=$(mktemp -d)
 broadwayd "$display" >/dev/null 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
+# Our .desktop file, ahead of any installed one: the test makes it the
+# default for its kinds of files, in this config only.
+mkdir -p "$config/data/applications"
+cp "$root/data/it.manzolo.Notepad.desktop" "$config/data/applications/"
 sleep 1
 
 # A GTK critical is a bug: it stops the run.

@@ -456,6 +456,41 @@ rgba_hex (const GdkRGBA *rgba)
          (guint32) (rgba->blue * 255 + 0.5);
 }
 
+static gboolean
+default_is_ours (const gchar *type)
+{
+  GAppInfo *info = g_app_info_get_default_for_type (type, FALSE);
+  gboolean  ours = info != NULL &&
+                  g_strcmp0 (g_app_info_get_id (info),
+                             "it.manzolo.Notepad.desktop") == 0;
+
+  if (info != NULL)
+    g_object_unref (info);
+  return ours;
+}
+
+/* The message dialog whose first line starts so, if one is open. */
+static GtkWidget *
+message_saying (const gchar *start)
+{
+  GList     *tops = gtk_window_list_toplevels (), *l;
+  GtkWidget *found = NULL;
+
+  for (l = tops; l != NULL; l = l->next)
+    {
+      gchar *text = NULL;
+
+      if (!GTK_IS_MESSAGE_DIALOG (l->data) || !gtk_widget_get_visible (l->data))
+        continue;
+      g_object_get (l->data, "text", &text, NULL);
+      if (text != NULL && g_str_has_prefix (text, start))
+        found = l->data;
+      g_free (text);
+    }
+  g_list_free (tops);
+  return found;
+}
+
 static gboolean tab_menu_seen;
 
 /* The right button on the label of a tab. With `close_menu` the menu it
@@ -1610,6 +1645,36 @@ next_step (gpointer user_data)
         g_list_free (buttons);
         g_free (path);
         gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+      }
+      break;
+
+    case 34:    /* File > Make Default Text Editor: asked first, then done */
+      {
+        GtkWidget *dialog;
+
+        CHECK (!default_is_ours ("text/plain"));
+        g_action_group_activate_action (G_ACTION_GROUP (app), "make-default",
+                                        NULL);
+        dialog = message_saying ("Make Manzolo Notepad the default");
+        CHECK (dialog != NULL);
+        if (dialog != NULL)
+          gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+        CHECK (!default_is_ours ("text/plain"));     /* "Cancel" changes none */
+
+        g_action_group_activate_action (G_ACTION_GROUP (app), "make-default",
+                                        NULL);
+        dialog = message_saying ("Make Manzolo Notepad the default");
+        CHECK (dialog != NULL);
+        if (dialog != NULL)
+          gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_ACCEPT);
+        CHECK (default_is_ours ("text/plain"));
+        CHECK (default_is_ours ("text/x-python"));
+        CHECK (default_is_ours ("application/json"));
+        CHECK (default_is_ours ("text/markdown"));
+        dialog = message_saying ("Manzolo Notepad is the default");
+        CHECK (dialog != NULL);
+        if (dialog != NULL)
+          gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
       }
       break;
 

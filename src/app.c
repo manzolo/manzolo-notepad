@@ -3,6 +3,7 @@
 
 #include <glib-unix.h>
 #include <signal.h>
+#include <gio/gdesktopappinfo.h>
 #include <string.h>
 
 #include "settings.h"
@@ -492,7 +493,112 @@ on_colors (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   gtk_widget_show_all (dialog);
 }
 
+/* ---- the default text editor ------------------------------------------- */
+
+#define DESKTOP_ID "it.manzolo.Notepad.desktop"
+
+/* Every kind of file our .desktop file says we open; the number done, or
+ * -1 with `error` set. */
+static gint
+make_default_editor (GError **error)
+{
+  GDesktopAppInfo   *info = g_desktop_app_info_new (DESKTOP_ID);
+  const gchar      **types;
+  gint               done = 0;
+
+  if (info == NULL)
+    {
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "%s is not installed: the system cannot find it.",
+                   DESKTOP_ID);
+      return -1;
+    }
+  for (types = g_app_info_get_supported_types (G_APP_INFO (info));
+       types != NULL && *types != NULL; types++)
+    {
+      if (!g_app_info_set_as_default_for_type (G_APP_INFO (info), *types,
+                                               error))
+        {
+          g_object_unref (info);
+          return -1;
+        }
+      done++;
+    }
+  g_object_unref (info);
+  return done;
+}
+
+static void
+tell (GtkWindow *parent, GtkMessageType type, const gchar *what,
+      const gchar *detail)
+{
+  GtkWidget *dialog = gtk_message_dialog_new (
+      parent, GTK_DIALOG_DESTROY_WITH_PARENT, type, GTK_BUTTONS_CLOSE, "%s",
+      what);
+
+  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog), "%s",
+                                            detail);
+  g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy), NULL);
+  gtk_widget_show (dialog);
+}
+
+static void
+on_make_default_response (GtkDialog *dialog, gint response,
+                          gpointer user_data)
+{
+  GtkWindow *parent = gtk_window_get_transient_for (GTK_WINDOW (dialog));
+  GError    *error = NULL;
+  gint       done;
+  gchar     *detail;
+
+  gtk_widget_destroy (GTK_WIDGET (dialog));
+  if (response != GTK_RESPONSE_ACCEPT)
+    return;
+  done = make_default_editor (&error);
+  if (done < 0)
+    {
+      tell (parent, GTK_MESSAGE_ERROR, "Could not make it the default",
+            error->message);
+      g_error_free (error);
+      return;
+    }
+  detail = g_strdup_printf ("Text files of %d kinds now open in Manzolo "
+                            "Notepad. Any other program can take them back "
+                            "from its own settings, or from your file "
+                            "manager's “Open With”.", done);
+  tell (parent, GTK_MESSAGE_INFO, "Manzolo Notepad is the default", detail);
+  g_free (detail);
+}
+
+static void
+on_make_default (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  GAppInfo  *now = g_app_info_get_default_for_type ("text/plain", FALSE);
+  GtkWidget *dialog = gtk_message_dialog_new (
+      gtk_application_get_active_window (user_data),
+      GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+      "Make Manzolo Notepad the default text editor?");
+  gchar     *detail = g_strdup_printf (
+      "Plain text, logs, Markdown, JSON, source code and the like will open "
+      "here when you double-click them. Now they open in %s.",
+      now != NULL ? g_app_info_get_display_name (now) : "no program");
+
+  gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog), "%s",
+                                            detail);
+  gtk_dialog_add_buttons (GTK_DIALOG (dialog), "_Cancel", GTK_RESPONSE_CANCEL,
+                          "_Make Default", GTK_RESPONSE_ACCEPT, NULL);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_ACCEPT);
+  g_signal_connect (dialog, "response",
+                    G_CALLBACK (on_make_default_response), user_data);
+  gtk_widget_show (dialog);
+  g_free (detail);
+  if (now != NULL)
+    g_object_unref (now);
+}
+
 static const GActionEntry app_actions[] = {
+  { "make-default", on_make_default },
   { "colors", on_colors },
   { "new-window", on_new_window },
   { "quit", on_quit },
@@ -560,6 +666,8 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "_Save", "win.save" },
     { "Save _As…", "win.save-as" },
+    { NULL },
+    { "Make _Default Text Editor…", "app.make-default" },
     { NULL },
     { "_Close Tab", "win.close-tab" },
     { "Close Win_dow", "win.close" },
