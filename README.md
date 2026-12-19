@@ -54,6 +54,10 @@ GTK itself. The interface is in English.
 - *View › Font…* picks the font and its size among the monospaced ones
   (column selection and the invisible characters count on letters all as
   wide); *Default* goes back to the desktop's monospace font
+- Every file opens again where it was left: line and column, with the
+  page scrolled there. Kept for the last 500 files, in
+  `~/.local/share/manzolo-notepad/positions.ini`, under a checksum of the
+  path rather than the path itself
 - Large files stay quick: above 50 MB a file opens read-only (*Edit
   Anyway* lifts it); above 200 MB it is read 4 MB at a time, on whole
   lines, and a slider moves along the file. A 500 MB log opens in under a

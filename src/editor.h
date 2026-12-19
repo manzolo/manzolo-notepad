@@ -62,6 +62,8 @@ void editor_get_cursor (Editor *editor, gint *line, gint *column);
 /* The cursor as a character offset from the start of the text. */
 gint editor_get_cursor_offset (Editor *editor);
 void editor_set_cursor_offset (Editor *editor, gint offset);
+/* Line and column from 1; brought back inside the text if beyond it. */
+void editor_set_cursor (Editor *editor, gint line, gint column);
 /* How much is selected, in characters and lines; 0 and 0 if nothing. A
  * column block counts its characters and all its lines. */
 void editor_get_selection_size (Editor *editor, gint *chars, gint *lines);

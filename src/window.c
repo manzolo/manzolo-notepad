@@ -2,6 +2,7 @@
 #include "window.h"
 
 #include "app.h"
+#include "positions.h"
 #include "document.h"
 #include "fileio.h"
 #include "search.h"
@@ -404,6 +405,41 @@ choose_file (NotepadWindow *w, Document *d, gboolean save)
   return file;
 }
 
+/* ---- where the cursor was, file by file ---------------------------------- */
+
+static void
+remember_position (Document *d)
+{
+  GFile *file = document_get_file (d);
+  gchar *path;
+  gint   line, column;
+
+  /* A file read a part at a time has no single position to keep. */
+  if (file == NULL || document_is_windowed (d) || document_is_binary (d))
+    return;
+  path = g_file_get_path (file);
+  if (path == NULL)
+    return;
+  editor_get_cursor (document_get_editor (d), &line, &column);
+  positions_remember (NULL, path, line, column);
+  g_free (path);
+}
+
+static void
+recall_position (Document *d)
+{
+  GFile *file = document_get_file (d);
+  gchar *path;
+  gint   line, column;
+
+  if (file == NULL || document_is_windowed (d) || document_is_binary (d))
+    return;
+  path = g_file_get_path (file);
+  if (path != NULL && positions_recall (NULL, path, &line, &column))
+    editor_set_cursor (document_get_editor (d), line, column);
+  g_free (path);
+}
+
 /* ---- loading and saving ------------------------------------------------- */
 
 static gboolean
@@ -563,9 +599,13 @@ destroy_window (NotepadWindow *w)
 {
   Settings *settings = settings_get ();
 
+  guint     i;
+
   if (!gtk_window_is_maximized (GTK_WINDOW (w->window)))
     gtk_window_get_size (GTK_WINDOW (w->window), &settings->width,
                          &settings->height);
+  for (i = 0; i < w->documents->len; i++)
+    remember_position (g_ptr_array_index (w->documents, i));
   w->closing = TRUE;
   gtk_widget_destroy (w->window);
 }
@@ -584,6 +624,7 @@ remove_document (NotepadWindow *w, Document *d)
         notepad_session_save_now (app);
       return;
     }
+  remember_position (d);
   gtk_notebook_remove_page (
       GTK_NOTEBOOK (w->notebook),
       gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
@@ -1477,6 +1518,7 @@ notepad_window_open_file (GtkWidget *window, GFile *file)
         remove_document (w, d);
       return FALSE;
     }
+  recall_position (d);
   document_grab_focus (d);
   return TRUE;
 }

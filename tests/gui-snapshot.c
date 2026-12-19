@@ -16,6 +16,7 @@
 
 #include "app.h"
 #include "document.h"
+#include "positions.h"
 #include "editor.h"
 #include "session.h"
 #include "settings.h"
@@ -46,7 +47,7 @@ static const gchar BINARY[] = "\x7f" "ELF\x00\x01\x02 non è testo";
 static GtkApplication *app;
 static const gchar    *out_dir;
 static gchar          *sample_path, *windows_path, *binary_path, *new_path;
-static gchar          *medium_path, *large_path;
+static gchar          *medium_path, *large_path, *wide_path;
 static gint            failures;
 static guint           step;
 
@@ -573,6 +574,61 @@ wait_ms (guint ms)
   g_timeout_add (ms, stop_waiting, loop);
   g_main_loop_run (loop);
   g_main_loop_unref (loop);
+}
+
+static void win_action (const gchar *name);
+
+static Editor *
+editor (void)
+{
+  return document_get_editor (notepad_window_get_current_document (window ()));
+}
+
+/* Whether the tab in front holds that file. */
+static gboolean
+tab_shows (const gchar *path)
+{
+  GFile *file = document_get_file (
+      notepad_window_get_current_document (window ()));
+  gchar *its = file != NULL ? g_file_get_path (file) : NULL;
+  gboolean same = g_strcmp0 (its, path) == 0;
+
+  g_free (its);
+  return same;
+}
+
+static gboolean
+close_tab_of (const gchar *path)
+{
+  gint i, n = gtk_notebook_get_n_pages (notebook ());
+
+  for (i = 0; i < n; i++)
+    {
+      gtk_notebook_set_current_page (notebook (), i);
+      if (tab_shows (path))
+        {
+          win_action ("close-tab");
+          return TRUE;
+        }
+    }
+  return FALSE;
+}
+
+static gboolean
+cursor_in_sight (void)
+{
+  GtkTextView *view = GTK_TEXT_VIEW (find_descendant (page (),
+                                                      GTK_TYPE_TEXT_VIEW));
+  GtkTextIter  iter;
+  GdkRectangle where, seen;
+
+  gtk_text_buffer_get_iter_at_mark (buffer (), &iter,
+                                    gtk_text_buffer_get_insert (buffer ()));
+  gtk_text_view_get_iter_location (view, &iter, &where);
+  gtk_text_view_get_visible_rect (view, &seen);
+  return where.y >= seen.y && where.y + where.height <= seen.y + seen.height &&
+         where.x >= seen.x && where.x <= seen.x + seen.width &&
+         seen.y > 0 && seen.x == 0;
 }
 
 static gboolean tab_menu_seen;
@@ -1885,6 +1941,62 @@ next_step (gpointer user_data)
       }
       break;
 
+    case 38:    /* a file opened again: the cursor where it was left */
+      {
+        gint line, column;
+
+        open_file (windows_path);
+        editor_set_cursor (editor (), 2, 3);
+        win_action ("close-tab");
+        CHECK (!tab_shows (windows_path));
+        open_file (windows_path);
+        editor_get_cursor (editor (), &line, &column);
+        CHECK (line == 2 && column == 3);
+        /* A column past the end of its line: the end of that line. */
+        editor_set_cursor (editor (), 2, 99);
+        editor_get_cursor (editor (), &line, &column);
+        CHECK (line == 2 && column == 13);
+
+        /* Beyond the text (the file got shorter): its last line. */
+        win_action ("close-tab");
+        positions_remember (NULL, windows_path, 999, 40);
+        open_file (windows_path);
+        editor_get_cursor (editor (), &line, &column);
+        CHECK (line == 4 && column == 1);
+
+        /* Far down a file of long lines: there, in sight, the page not
+         * moved sideways. */
+        {
+          gboolean wrap = settings_get ()->wrap;
+          gint     pass;
+
+          /* With the lines wrapped (their heights guessed wrong at first)
+           * and without (the page could move sideways). */
+          for (pass = 0; pass < 2; pass++)
+            {
+              g_action_group_change_action_state (
+                  G_ACTION_GROUP (app), "wrap",
+                  g_variant_new_boolean (pass == 0));
+              close_tab_of (wide_path);
+              positions_remember (NULL, wide_path, 180, 3);
+              open_file (wide_path);
+              wait_ms (1000);
+              editor_get_cursor (editor (), &line, &column);
+              CHECK (line == 180 && column == 3);
+              CHECK (cursor_in_sight ());
+            }
+          g_action_group_change_action_state (G_ACTION_GROUP (app), "wrap",
+                                              g_variant_new_boolean (wrap));
+        }
+
+        /* Where the windows file is left when the window closes (the last
+         * step types there): main() looks for it once the program is over. */
+        close_tab_of (windows_path);
+        open_file (windows_path);
+        editor_set_cursor (editor (), 2, 5);
+      }
+      break;
+
     case 34:    /* File > Make Default Text Editor: asked first, then done */
       {
         GtkWidget *dialog;
@@ -1966,6 +2078,18 @@ main (int argc, char **argv)
       g_string_append_printf (lines, "line %04d\n", i);
     g_file_set_contents (large_path, lines->str, lines->len, NULL);
     g_file_set_contents (medium_path, lines->str, 2000, NULL);
+    /* Lines wider than the window. */
+    g_string_truncate (lines, 0);
+    for (i = 0; i < 300; i++)
+      {
+        g_string_append_printf (lines, "%04d ", i);
+        g_string_append (lines, "wide ");
+        while (lines->len % 400 != 399)
+          g_string_append_c (lines, '.');
+        g_string_append_c (lines, '\n');
+      }
+    wide_path = g_build_filename (dir, "wide.txt", NULL);
+    g_file_set_contents (wide_path, lines->str, lines->len, NULL);
     g_string_free (lines, TRUE);
   }
 
@@ -1983,12 +2107,26 @@ main (int argc, char **argv)
   g_application_run (G_APPLICATION (app), 2, app_argv);
   g_object_unref (app);
 
+  /* Closing the window kept where the cursor was in each file. */
+  {
+    gint line = 0, column = 0;
+
+    if (!positions_recall (NULL, windows_path, &line, &column) ||
+        line != 2 || column != 5 + (gint) strlen ("typed before quitting"))
+      {
+        g_printerr ("FAILED: closing the window did not keep the position "
+                    "in the file (%d, %d)\n", line, column);
+        failures++;
+      }
+  }
+
   g_remove (sample_path);
   g_remove (windows_path);
   g_remove (binary_path);
   g_remove (new_path);
   g_remove (medium_path);
   g_remove (large_path);
+  g_remove (wide_path);
   g_rmdir (dir);
   g_free (sample_path);
   g_free (windows_path);

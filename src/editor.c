@@ -30,6 +30,8 @@ struct _Editor {
   gboolean        column_dragging;
   gboolean        column_editing;   /* our own change: keep the selection */
   gboolean        column_mode;      /* drag and Shift+arrows select columns */
+  guint           scroll_idle;      /* the view to the cursor, once sized */
+  gulong          scroll_on_size;
   gint            anchor_line, anchor_col;
   gint            moving_line, moving_col;
 };
@@ -929,6 +931,8 @@ editor_free (Editor *e)
   if (e == NULL)
     return;
 
+  if (e->scroll_idle != 0)
+    g_source_remove (e->scroll_idle);
   g_signal_handlers_disconnect_by_data (e->buffer, e);
   g_signal_handlers_disconnect_by_data (e->view, e);
   g_object_set_data (G_OBJECT (e->view), "manzolo-editor", NULL);
@@ -1145,6 +1149,79 @@ editor_get_cursor_offset (Editor *e)
   return gtk_text_iter_get_offset (&iter);
 }
 
+/* The cursor a third of the way down: done when the view has its size and
+ * its lines measured, or it lands where their first guess put them. */
+static gboolean scroll_now (gpointer user_data);
+
+
+static void
+on_sized (GtkWidget *view, GdkRectangle *allocation, gpointer user_data)
+{
+  Editor *e = user_data;
+
+  if (gtk_widget_get_allocated_height (view) <= 1)
+    return;
+  if (e->scroll_on_size != 0)
+    {
+      g_signal_handler_disconnect (view, e->scroll_on_size);
+      e->scroll_on_size = 0;
+    }
+  /* A newer position: the one to go to. */
+  if (e->scroll_idle != 0)
+    g_source_remove (e->scroll_idle);
+  e->scroll_idle = g_idle_add_full (G_PRIORITY_LOW, scroll_now, e, NULL);
+}
+
+/* The cursor a third of the way down, then, after that frame, the page
+ * back to its left edge if the cursor is in sight from there: the
+ * alignment moves it sideways too. */
+#define SCROLL_PAUSE_MS 40
+
+static gboolean
+back_to_left_edge (gpointer user_data)
+{
+  Editor        *e = user_data;
+  GtkAdjustment *across = gtk_scrollable_get_hadjustment (
+      GTK_SCROLLABLE (e->view));
+  GtkTextIter    iter;
+  GdkRectangle   where;
+
+  e->scroll_idle = 0;
+  gtk_text_buffer_get_iter_at_mark (e->buffer, &iter,
+                                    gtk_text_buffer_get_insert (e->buffer));
+  gtk_text_view_get_iter_location (e->view, &iter, &where);
+  if (across != NULL &&
+      where.x + where.width < gtk_adjustment_get_page_size (across) - 20)
+    gtk_adjustment_set_value (across, 0);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+scroll_now (gpointer user_data)
+{
+  Editor *e = user_data;
+
+  gtk_text_view_scroll_to_mark (e->view,
+                                gtk_text_buffer_get_insert (e->buffer), 0.0,
+                                TRUE, 0.0, 0.3);
+  e->scroll_idle = g_timeout_add (SCROLL_PAUSE_MS, back_to_left_edge, e);
+  return G_SOURCE_REMOVE;
+}
+
+void
+editor_set_cursor (Editor *e, gint line, gint column)
+{
+  GtkTextIter iter;
+
+  gtk_text_buffer_get_iter_at_line (e->buffer, &iter, MAX (line, 1) - 1);
+  while (column > 1 && !gtk_text_iter_ends_line (&iter))
+    {
+      gtk_text_iter_forward_char (&iter);
+      column--;
+    }
+  editor_set_cursor_offset (e, gtk_text_iter_get_offset (&iter));
+}
+
 void
 editor_set_cursor_offset (Editor *e, gint offset)
 {
@@ -1152,7 +1229,12 @@ editor_set_cursor_offset (Editor *e, gint offset)
 
   gtk_text_buffer_get_iter_at_offset (e->buffer, &iter, offset);
   gtk_text_buffer_place_cursor (e->buffer, &iter);
-  editor_scroll_to_cursor (e);
+  if (gtk_widget_get_allocated_height (GTK_WIDGET (e->view)) > 1)
+    on_sized (GTK_WIDGET (e->view), NULL, e);
+  else if (e->scroll_on_size == 0)
+    /* A tab behind the others gets its size when it comes in front. */
+    e->scroll_on_size = g_signal_connect (e->view, "size-allocate",
+                                          G_CALLBACK (on_sized), e);
 }
 
 void
