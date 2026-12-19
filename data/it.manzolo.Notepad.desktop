@@ -11,3 +11,4 @@ Terminal=false
 Categories=Utility;TextEditor;GTK;
 MimeType=text/plain;
 StartupNotify=true
+StartupWMClass=it.manzolo.Notepad
