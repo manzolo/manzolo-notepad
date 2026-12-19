@@ -7,6 +7,8 @@
 #define GUTTER_PADDING 6    /* pixels on each side of the line numbers */
 
 struct _Editor {
+  void          (*on_selection) (gpointer user_data);
+  gpointer        on_selection_data;
   GtkWidget      *scroller;
   GtkTextView    *view;
   GtkTextBuffer  *buffer;
@@ -150,9 +152,9 @@ on_scrolled (GtkAdjustment *adjustment, gpointer user_data)
 }
 
 /* Marks where each line ends, and how: an arrow for a plain line feed,
- * "CR" before it for the carriage return of Windows files. Drawn over the
- * text, only for the lines that are on screen: the text itself is not
- * touched. */
+ * "CR" before it for the carriage return of Windows files; and tabs (⇥)
+ * and spaces (·). Drawn over the text, only for the lines that are on
+ * screen: the text itself is not touched. */
 static void
 draw_line_endings (Editor *e, GtkWidget *widget, cairo_t *cr)
 {
@@ -216,6 +218,32 @@ draw_line_endings (Editor *e, GtkWidget *widget, cairo_t *cr)
           cairo_move_to (cr, x + 2, y);
           pango_cairo_show_layout (cr, layout);
         }
+      /* Tabs as an arrow at their start, spaces as a dot in their middle. */
+      {
+        GtkTextIter c = iter;
+
+        while (gtk_text_iter_compare (&c, &end) < 0)
+          {
+            gunichar     here = gtk_text_iter_get_char (&c);
+            GdkRectangle cell;
+            gint         width;
+
+            if (here == '\t' || here == ' ')
+              {
+                gtk_text_view_get_iter_location (e->view, &c, &cell);
+                gtk_text_view_buffer_to_window_coords (
+                    e->view, GTK_TEXT_WINDOW_TEXT, cell.x, cell.y, &x, &y);
+                pango_layout_set_text (layout, here == '\t' ? "⇥" : "·", -1);
+                pango_layout_get_pixel_size (layout, &width, NULL);
+                cairo_move_to (cr,
+                               here == '\t' ? x + 1
+                                            : x + (cell.width - width) / 2,
+                               y);
+                pango_cairo_show_layout (cr, layout);
+              }
+            gtk_text_iter_forward_char (&c);
+          }
+      }
     }
   while (gtk_text_iter_forward_line (&iter));
 
@@ -383,6 +411,8 @@ column_show (Editor *e)
         gtk_text_buffer_apply_tag (e->buffer, e->column_tag, &start, &end);
       }
   gtk_widget_queue_draw (GTK_WIDGET (e->view));
+  if (e->on_selection != NULL)
+    e->on_selection (e->on_selection_data);
 }
 
 static void
@@ -1025,6 +1055,67 @@ editor_get_cursor (Editor *e, gint *line, gint *column)
                                     gtk_text_buffer_get_insert (e->buffer));
   *line = gtk_text_iter_get_line (&iter) + 1;
   *column = gtk_text_iter_get_line_offset (&iter) + 1;
+}
+
+gint
+editor_get_cursor_offset (Editor *e)
+{
+  GtkTextIter iter;
+
+  gtk_text_buffer_get_iter_at_mark (e->buffer, &iter,
+                                    gtk_text_buffer_get_insert (e->buffer));
+  return gtk_text_iter_get_offset (&iter);
+}
+
+void
+editor_set_cursor_offset (Editor *e, gint offset)
+{
+  GtkTextIter iter;
+
+  gtk_text_buffer_get_iter_at_offset (e->buffer, &iter, offset);
+  gtk_text_buffer_place_cursor (e->buffer, &iter);
+  editor_scroll_to_cursor (e);
+}
+
+void
+editor_on_selection_changed (Editor *e, void (*callback) (gpointer),
+                             gpointer user_data)
+{
+  e->on_selection = callback;
+  e->on_selection_data = user_data;
+}
+
+void
+editor_get_selection_size (Editor *e, gint *chars, gint *lines)
+{
+  GtkTextIter start, end;
+
+  *chars = *lines = 0;
+  if (e->column_active)
+    {
+      gchar       *text = editor_column_get_text (e);
+      const gchar *p;
+
+      if (text == NULL)
+        return;
+      /* Every line of the block counts, the short ones too; the line
+       * breaks between them are not characters of the block. */
+      *lines = 1;
+      for (p = text; *p != '\0'; p = g_utf8_next_char (p))
+        if (*p == '\n')
+          (*lines)++;
+        else
+          (*chars)++;
+      g_free (text);
+      return;
+    }
+  if (!gtk_text_buffer_get_selection_bounds (e->buffer, &start, &end))
+    return;
+  *chars = gtk_text_iter_get_offset (&end) - gtk_text_iter_get_offset (&start);
+  *lines = gtk_text_iter_get_line (&end) - gtk_text_iter_get_line (&start) + 1;
+  /* A selection that ends at the very start of a line does not take it. */
+  if (*lines > 1 && gtk_text_iter_starts_line (&end))
+    (*lines)--;
 }
 
 void

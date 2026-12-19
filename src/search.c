@@ -13,59 +13,116 @@ struct _SearchBar {
   GtkWidget *status;
   GtkWidget *replace_row;
   GtkWidget *replace_entry;
-  GtkWidget *escapes;   /* GtkToggleButton: read \n, \t... in the boxes */
 };
+
+static gchar *
+swap_all (const gchar *text, const gchar *const *from, const gchar *const *to)
+{
+  GString *out = g_string_new (NULL);
+
+  while (*text != '\0')
+    {
+      gsize i;
+      gboolean swapped = FALSE;
+
+      for (i = 0; from[i] != NULL && !swapped; i++)
+        if (g_str_has_prefix (text, from[i]))
+          {
+            g_string_append (out, to[i]);
+            text += strlen (from[i]);
+            swapped = TRUE;
+          }
+      if (!swapped)
+        g_string_append_c (out, *text++);
+    }
+  return g_string_free (out, FALSE);
+}
+
+static const gchar *const signs[] = {
+  SEARCH_SIGN_LINE_BREAK, SEARCH_SIGN_TAB, SEARCH_SIGN_RETURN, NULL
+};
+static const gchar *const meanings[] = { "\n", "\t", "\r", NULL };
 
 gchar *
 search_unescape (const gchar *text)
 {
-  GString *out = g_string_new (NULL);
-
-  for (; *text != '\0'; text++)
-    {
-      if (*text == '\\' && text[1] != '\0')
-        {
-          switch (text[1])
-            {
-            case 'n': g_string_append_c (out, '\n'); text++; continue;
-            case 'r': g_string_append_c (out, '\r'); text++; continue;
-            case 't': g_string_append_c (out, '\t'); text++; continue;
-            case '\\': g_string_append_c (out, '\\'); text++; continue;
-            default: break;
-            }
-        }
-      g_string_append_c (out, *text);
-    }
-  return g_string_free (out, FALSE);
+  return swap_all (text, signs, meanings);
 }
 
 gchar *
 search_escape (const gchar *text)
 {
-  GString *out = g_string_new (NULL);
-
-  for (; *text != '\0'; text++)
-    switch (*text)
-      {
-      case '\n': g_string_append (out, "\\n"); break;
-      case '\r': g_string_append (out, "\\r"); break;
-      case '\t': g_string_append (out, "\\t"); break;
-      case '\\': g_string_append (out, "\\\\"); break;
-      default: g_string_append_c (out, *text); break;
-      }
-  return g_string_free (out, FALSE);
+  return swap_all (text, meanings, signs);
 }
 
-/* What a box of the bar asks for: its text, with the escapes read if they
- * are on. Free with g_free(). */
+/* What a box of the bar asks for: its text, with the signs read. Free
+ * with g_free(). */
 static gchar *
 box_text (SearchBar *sb, GtkWidget *entry)
 {
-  const gchar *text = gtk_entry_get_text (GTK_ENTRY (entry));
+  return search_unescape (gtk_entry_get_text (GTK_ENTRY (entry)));
+}
 
-  return gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (sb->escapes))
-             ? search_unescape (text)
-             : g_strdup (text);
+static void
+insert_sign (GtkWidget *entry, const gchar *sign)
+{
+  gint position = gtk_editable_get_position (GTK_EDITABLE (entry));
+
+  gtk_editable_delete_selection (GTK_EDITABLE (entry));
+  position = gtk_editable_get_position (GTK_EDITABLE (entry));
+  gtk_editable_insert_text (GTK_EDITABLE (entry), sign, -1, &position);
+  gtk_editable_set_position (GTK_EDITABLE (entry), position);
+}
+
+/* Ctrl+Enter puts a line break in a box, Ctrl+Shift+Enter a tab. */
+static gboolean
+on_box_key_press (GtkWidget *entry, GdkEventKey *event, gpointer user_data)
+{
+  GdkModifierType mods = event->state & gtk_accelerator_get_default_mod_mask ();
+
+  if (event->keyval != GDK_KEY_Return && event->keyval != GDK_KEY_KP_Enter)
+    return FALSE;
+  if (mods == GDK_CONTROL_MASK)
+    insert_sign (entry, SEARCH_SIGN_LINE_BREAK);
+  else if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK))
+    insert_sign (entry, SEARCH_SIGN_TAB);
+  else
+    return FALSE;
+  return TRUE;
+}
+
+static void
+on_insert_line_break (GtkMenuItem *item, gpointer entry)
+{
+  insert_sign (entry, SEARCH_SIGN_LINE_BREAK);
+}
+
+static void
+on_insert_tab (GtkMenuItem *item, gpointer entry)
+{
+  insert_sign (entry, SEARCH_SIGN_TAB);
+}
+
+/* The same from the right button. */
+static void
+on_box_popup (GtkEntry *entry, GtkWidget *popup, gpointer user_data)
+{
+  GtkWidget *item;
+
+  if (!GTK_IS_MENU_SHELL (popup))
+    return;
+  item = gtk_separator_menu_item_new ();
+  gtk_widget_show (item);
+  gtk_menu_shell_append (GTK_MENU_SHELL (popup), item);
+  item = gtk_menu_item_new_with_label ("Insert Line Break  ↵  (Ctrl+Enter)");
+  g_signal_connect (item, "activate", G_CALLBACK (on_insert_line_break),
+                    entry);
+  gtk_widget_show (item);
+  gtk_menu_shell_append (GTK_MENU_SHELL (popup), item);
+  item = gtk_menu_item_new_with_label ("Insert Tab  ⇥  (Ctrl+Shift+Enter)");
+  g_signal_connect (item, "activate", G_CALLBACK (on_insert_tab), entry);
+  gtk_widget_show (item);
+  gtk_menu_shell_append (GTK_MENU_SHELL (popup), item);
 }
 
 gboolean
@@ -235,12 +292,6 @@ run_search (SearchBar *sb, gboolean forward, gboolean from_selection_start)
 }
 
 static void
-run_search_again (SearchBar *sb)
-{
-  run_search (sb, TRUE, TRUE);
-}
-
-static void
 on_search_changed (GtkSearchEntry *entry, gpointer user_data)
 {
   run_search (user_data, TRUE, TRUE);
@@ -360,13 +411,6 @@ search_bar_new (Editor *editor)
   gtk_box_pack_start (GTK_BOX (box), sb->entry, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), previous, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), next, FALSE, FALSE, 0);
-  /* \n and \t: line breaks and tabs, which a one-line box cannot hold. */
-  sb->escapes = gtk_toggle_button_new_with_label ("\\n \\t");
-  gtk_widget_set_focus_on_click (sb->escapes, FALSE);
-  gtk_widget_set_tooltip_text (
-      sb->escapes, "Read \\n as a line break, \\t as a tab, \\r as a carriage "
-                   "return and \\\\ as a backslash");
-  gtk_box_pack_start (GTK_BOX (box), sb->escapes, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), sb->status, FALSE, FALSE, 6);
 
   /* The row to replace, under the one to find: shown by Ctrl+H only. */
@@ -405,8 +449,19 @@ search_bar_new (Editor *editor)
                     G_CALLBACK (on_search_mode_changed), sb);
   g_signal_connect (sb->replace_entry, "activate", G_CALLBACK (on_replace),
                     sb);
-  g_signal_connect_swapped (sb->escapes, "toggled", G_CALLBACK (run_search_again),
-                            sb);
+  g_signal_connect (sb->entry, "key-press-event",
+                    G_CALLBACK (on_box_key_press), sb);
+  g_signal_connect (sb->replace_entry, "key-press-event",
+                    G_CALLBACK (on_box_key_press), sb);
+  g_signal_connect (sb->entry, "populate-popup", G_CALLBACK (on_box_popup),
+                    sb);
+  g_signal_connect (sb->replace_entry, "populate-popup",
+                    G_CALLBACK (on_box_popup), sb);
+  gtk_widget_set_tooltip_text (
+      sb->entry, "↵ is a line break (Ctrl+Enter), ⇥ a tab (Ctrl+Shift+Enter)");
+  gtk_widget_set_tooltip_text (
+      sb->replace_entry,
+      "↵ is a line break (Ctrl+Enter), ⇥ a tab (Ctrl+Shift+Enter)");
   g_signal_connect (replace, "clicked", G_CALLBACK (on_replace), sb);
   g_signal_connect (replace_all, "clicked", G_CALLBACK (on_replace_all), sb);
 
@@ -444,27 +499,17 @@ search_bar_open (SearchBar *sb, gboolean replace)
     return;
   buffer = editor_get_buffer (sb->editor);
 
-  /* What is selected in the text is what one most likely wants to find.
-   * With a line break or a tab in it, it goes in the box with escapes, and
-   * the escapes are turned on. */
+  /* What is selected in the text is what one most likely wants to find;
+   * its line breaks and tabs go in the box as signs. */
   if (gtk_text_buffer_get_selection_bounds (buffer, &start, &end) &&
       gtk_text_iter_get_offset (&end) - gtk_text_iter_get_offset (&start) <=
           SEARCH_SELECTION_MAX)
     {
-      gchar   *selected = gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
-      gboolean special = strpbrk (selected, "\n\r\t") != NULL;
+      gchar *selected = gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+      gchar *signed_text = search_escape (selected);
 
-      if (special)
-        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (sb->escapes), TRUE);
-      if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (sb->escapes)))
-        {
-          gchar *escaped = search_escape (selected);
-
-          gtk_entry_set_text (GTK_ENTRY (sb->entry), escaped);
-          g_free (escaped);
-        }
-      else
-        gtk_entry_set_text (GTK_ENTRY (sb->entry), selected);
+      gtk_entry_set_text (GTK_ENTRY (sb->entry), signed_text);
+      g_free (signed_text);
       g_free (selected);
     }
 

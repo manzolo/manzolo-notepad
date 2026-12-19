@@ -1,5 +1,5 @@
 project('manzolo-notepad', 'c',
-  version: '0.7.0',
+  version: '0.8.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -32,6 +32,7 @@ core = static_library('notepad-core',
   'src/editor.c',
   'src/fileio.c',
   'src/search.c',
+  'src/session.c',
   'src/settings.c',
   'src/undo.c',
   'src/window.c',
@@ -56,7 +57,7 @@ install_data('data' / app_id + '.svg',
 )
 
 # None of the tests needs a display.
-foreach name : ['undo', 'fileio', 'search', 'settings', 'column']
+foreach name : ['undo', 'fileio', 'search', 'settings', 'column', 'session']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

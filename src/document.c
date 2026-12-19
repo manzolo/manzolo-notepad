@@ -490,8 +490,15 @@ static void
 on_mark_set (GtkTextBuffer *buffer, GtkTextIter *location, GtkTextMark *mark,
              gpointer user_data)
 {
+  /* GTK moves the other end of a selection with the cursor, never alone. */
   if (mark == gtk_text_buffer_get_insert (buffer))
     on_buffer_changed (buffer, user_data);
+}
+
+static void
+on_selection_changed (gpointer user_data)
+{
+  on_buffer_changed (NULL, user_data);
 }
 
 GtkWidget *
@@ -571,6 +578,7 @@ document_new (const DocumentCallbacks *callbacks)
                     G_CALLBACK (on_modified_changed), d);
   g_signal_connect (buffer, "changed", G_CALLBACK (on_buffer_changed), d);
   g_signal_connect (buffer, "mark-set", G_CALLBACK (on_mark_set), d);
+  editor_on_selection_changed (d->editor, on_selection_changed, d);
   g_signal_connect (d->info_bar, "response",
                     G_CALLBACK (on_info_bar_response), d);
   g_object_ref (d->info_bar);

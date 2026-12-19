@@ -15,6 +15,7 @@
 
 #include "app.h"
 #include "editor.h"
+#include "session.h"
 #include "window.h"
 
 static const gchar SAMPLE[] =
@@ -252,14 +253,18 @@ page_is_white (void)
          0xffffff;
 }
 
-/* The menu bar, which follows the theme. */
+/* The menu bar, which follows the theme. Taken from the whole window: the
+ * bar alone has no background of its own. */
 static gboolean
 window_is_white_at_top (void)
 {
-  guint32 pixel = pixel_of (find_descendant (window (), GTK_TYPE_MENU_BAR),
-                            -10, 5);
+  GtkWidget *bar = find_descendant (window (), GTK_TYPE_MENU_BAR);
+  gint       x, y;
 
-  return (pixel & 0xff) > 0x80;
+  gtk_widget_translate_coordinates (bar, window (),
+                                    gtk_widget_get_allocated_width (bar) - 10,
+                                    5, &x, &y);
+  return (pixel_of (window (), x, y) & 0xff) > 0x80;
 }
 
 /* Is `accel` one of the shortcuts of `action`? Both written as GTK
@@ -288,6 +293,20 @@ static GtkWidget *
 info_bar (void)
 {
   return find_descendant (page (), GTK_TYPE_INFO_BAR);
+}
+
+static gboolean
+is_label_ending (GtkWidget *widget, gconstpointer text)
+{
+  return GTK_IS_LABEL (widget) &&
+         g_str_has_suffix (gtk_label_get_text (GTK_LABEL (widget)), text);
+}
+
+/* Does a label of the window end with `text` (the status bar, mostly)? */
+static gboolean
+window_says_at_end (const gchar *text)
+{
+  return find_widget (window (), is_label_ending, text) != NULL;
 }
 
 /* Is `text` written somewhere in the window (the status bar, mostly)? */
@@ -357,8 +376,11 @@ new_event (GdkEventType type, GtkWidget *view)
   GdkEvent *event = gdk_event_new (type);
   GdkSeat  *seat = gdk_display_get_default_seat (gtk_widget_get_display (view));
 
-  event->any.window = g_object_ref (gtk_text_view_get_window (
-      GTK_TEXT_VIEW (view), GTK_TEXT_WINDOW_TEXT));
+  event->any.window = g_object_ref (
+      GTK_IS_TEXT_VIEW (view)
+          ? gtk_text_view_get_window (GTK_TEXT_VIEW (view),
+                                      GTK_TEXT_WINDOW_TEXT)
+          : gtk_widget_get_window (view));
   event->any.send_event = TRUE;
   gdk_event_set_device (event, type == GDK_KEY_PRESS
                                    ? gdk_seat_get_keyboard (seat)
@@ -411,6 +433,52 @@ widget_point_of (GtkWidget *view, gint line, gint col_line, gint col,
                                          at_col.x + 3,
                                          at_line.y + at_line.height / 2,
                                          x, y);
+}
+
+/* Is anything drawn in the cell of a character (a space, a tab)? Its
+ * pixels are looked at one by one, on a light page. */
+static gboolean
+cell_has_ink (GtkWidget *view, gint line, gint col)
+{
+  GtkTextBuffer   *b = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+  GtkTextIter      iter;
+  GdkRectangle     cell;
+  gint             x0, y0, x, y, width, height;
+  cairo_surface_t *surface;
+  cairo_t         *cr;
+  gboolean         ink = FALSE;
+
+  /* Let a change just made reach the screen first. */
+  while (gtk_events_pending ())
+    gtk_main_iteration ();
+  gtk_text_buffer_get_iter_at_line_offset (b, &iter, line, col);
+  gtk_text_view_get_iter_location (GTK_TEXT_VIEW (view), &iter, &cell);
+  gtk_text_view_buffer_to_window_coords (GTK_TEXT_VIEW (view),
+                                         GTK_TEXT_WINDOW_WIDGET, cell.x,
+                                         cell.y, &x0, &y0);
+  width = gtk_widget_get_allocated_width (view);
+  height = gtk_widget_get_allocated_height (view);
+  surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+  cr = cairo_create (surface);
+  gtk_widget_draw (view, cr);
+  cairo_surface_flush (surface);
+  for (y = MAX (0, y0); y < MIN (height, y0 + cell.height) && !ink; y++)
+    for (x = MAX (0, x0 + 1); x < MIN (width, x0 + cell.width - 1); x++)
+      {
+        guint32 pixel = *(guint32 *) (cairo_image_surface_get_data (surface) +
+                                      y * cairo_image_surface_get_stride (
+                                              surface) +
+                                      x * 4);
+
+        if ((pixel & 0xff) < 0xc0)
+          {
+            ink = TRUE;
+            break;
+          }
+      }
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  return ink;
 }
 
 /* A key pressed in the window, before any widget of it sees it. */
@@ -623,6 +691,8 @@ next_step (gpointer user_data)
       break;
 
     case 2:     /* typing marks the document and enables undo */
+      /* Light, though the desktop's theme is dark (see main). */
+      CHECK (window_is_white_at_top ());
       gtk_text_buffer_get_end_iter (buffer (), &end);
       gtk_text_buffer_place_cursor (buffer (), &end);
       type_text ("aggiunta");
@@ -804,6 +874,8 @@ next_step (gpointer user_data)
         text = editor_column_get_text (e);
         CHECK (g_strcmp0 (text, "===\n\n ed") == 0);
         g_free (text);
+        /* The empty line counts as a line of the block. */
+        CHECK (window_says_at_end ("·  6 selected, 3 lines"));
         /* Line 2 is empty: the block is drawn there all the same. */
         widget_point_of (view, 2, 1, 3, &x, &y);
         CHECK (pixel_of (view, x, y) == 0x3584e4);
@@ -815,6 +887,7 @@ next_step (gpointer user_data)
         text = editor_column_get_text (e);
         CHECK (g_strcmp0 (text, "===\n\n ed\n") == 0);
         g_free (text);
+        CHECK (window_says_at_end ("·  6 selected, 4 lines"));
       }
       break;
 
@@ -827,34 +900,41 @@ next_step (gpointer user_data)
                                             "column-mode",
                                             g_variant_new_boolean (FALSE));
         CHECK (!editor_column_active (e));
+        CHECK (!window_says_at_end ("lines"));
         send_button (view, GDK_BUTTON_PRESS, 1, 2, 0);
         send_motion (view, 3, 5, GDK_BUTTON1_MASK);
         send_button (view, GDK_BUTTON_RELEASE, 3, 5, GDK_BUTTON1_MASK);
         CHECK (!editor_column_active (e));
+        /* "=============\n\nUn ed": 13 + 1 + 1 + 5 characters. */
+        CHECK (window_says_at_end ("·  20 selected, 3 lines"));
       }
       break;
 
-    case 12:    /* a line break selected: Ctrl+H takes it as \n, and replaces
+    case 12:    /* a line break selected: Ctrl+H takes it as ↵, and replaces
                  * it; Esc closes the bar from its box and from the text */
       {
         GtkWidget  *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
         Editor     *e = g_object_get_data (G_OBJECT (view), "manzolo-editor");
-        GtkWidget  *entry, *escapes;
+        GtkWidget  *entry, *replace_entry;
         GtkTextIter start, end;
 
         gtk_text_buffer_get_iter_at_line_offset (buffer (), &start, 0, 8);
         gtk_text_buffer_get_iter_at_line_offset (buffer (), &end, 1, 3);
         gtk_text_buffer_select_range (buffer (), &start, &end);
+        CHECK (window_says_at_end ("·  11 selected, 2 lines"));
         win_action ("replace");
         entry = find_descendant (window (), GTK_TYPE_SEARCH_ENTRY);
-        escapes = find_widget (window (), is_toggle_labelled, "\\n \\t");
         CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)),
-                          "Notepad\\n===") == 0);
-        CHECK (escapes != NULL && gtk_toggle_button_get_active (
-                                      GTK_TOGGLE_BUTTON (escapes)));
-        /* The focus is in the box to replace with. */
-        gtk_entry_set_text (GTK_ENTRY (gtk_window_get_focus (
-                                GTK_WINDOW (window ()))), "X\\t");
+                          "Notepad↵===") == 0);
+        /* The focus is in the box to replace with: "X", then a tab by
+         * Ctrl+Shift+Enter. */
+        replace_entry = gtk_window_get_focus (GTK_WINDOW (window ()));
+        gtk_entry_set_text (GTK_ENTRY (replace_entry), "X");
+        gtk_editable_set_position (GTK_EDITABLE (replace_entry), -1);
+        send_key (replace_entry, GDK_KEY_Return,
+                  GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+        CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (replace_entry)),
+                          "X⇥") == 0);
         gtk_button_clicked (GTK_BUTTON (find_widget (window (),
                                                      is_button_labelled,
                                                      "Replace _All")));
@@ -878,11 +958,102 @@ next_step (gpointer user_data)
         CHECK (search_bar_open_now ());
         send_window_key (GDK_KEY_Escape);
         CHECK (!search_bar_open_now ());
-        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (escapes), FALSE);
       }
       break;
 
-    case 13:     /* a second file opens in a tab; this one is from Windows */
+    case 13:    /* the session: kept, and opened again in a new window */
+      {
+        GtkWidget  *main_window = window ();
+        GtkWidget  *again, *view;
+        gchar      *dir = session_default_dir ();
+        Session    *session;
+        GtkNotebook *tabs;
+        GtkTextBuffer *kept;
+        GtkTextIter  s0, e0;
+        gchar       *text;
+
+        /* A file changed and not saved, and a document never saved. */
+        gtk_text_buffer_get_start_iter (buffer (), &s0);
+        gtk_text_buffer_insert (buffer (), &s0, "Changed: ", -1);
+        win_action ("new");
+        gtk_text_buffer_insert_at_cursor (buffer (), "kept\tacross restarts\n",
+                                          -1);
+        /* The file in front, though it is not the last tab. */
+        gtk_notebook_set_current_page (notebook (), 0);
+        notepad_session_save_now (app);
+        session = session_load (dir);
+        CHECK (session->tabs->len == 2);
+        CHECK (session->current == 0);
+        CHECK (g_str_has_suffix (
+            ((SessionTab *) g_ptr_array_index (session->tabs, 0))->path,
+            "sample.txt"));
+        CHECK (g_str_has_prefix (
+            ((SessionTab *) g_ptr_array_index (session->tabs, 0))->text,
+            "Changed: Manzolo Notepad\n"));
+        CHECK (g_strcmp0 (((SessionTab *) g_ptr_array_index (session->tabs,
+                                                             1))->text,
+                          "kept\tacross restarts\n") == 0);
+        session_free (session);
+        g_free (dir);
+
+        again = notepad_window_new (app);
+        CHECK (notepad_window_restore_session (again) == 2);
+        CHECK (notepad_window_get_n_documents (again) == 2);
+        tabs = GTK_NOTEBOOK (find_descendant (again, GTK_TYPE_NOTEBOOK));
+        CHECK (gtk_notebook_get_current_page (tabs) == 0);
+        view = find_descendant (gtk_notebook_get_nth_page (tabs, 1),
+                                GTK_TYPE_TEXT_VIEW);
+        kept = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+        gtk_text_buffer_get_bounds (kept, &s0, &e0);
+        text = gtk_text_buffer_get_text (kept, &s0, &e0, TRUE);
+        CHECK (g_strcmp0 (text, "kept\tacross restarts\n") == 0);
+        g_free (text);
+        /* Still a document to save: kept is not saved. */
+        CHECK (gtk_text_buffer_get_modified (kept));
+        /* The file opens with its changes, still to be saved; undo goes
+         * back to what the file has. */
+        view = find_descendant (gtk_notebook_get_nth_page (tabs, 0),
+                                GTK_TYPE_TEXT_VIEW);
+        kept = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+        CHECK (gtk_text_buffer_get_modified (kept));
+        gtk_text_buffer_get_bounds (kept, &s0, &e0);
+        text = gtk_text_buffer_get_text (kept, &s0, &e0, TRUE);
+        CHECK (g_str_has_prefix (text, "Changed: Manzolo"));
+        g_free (text);
+        gtk_widget_destroy (again);
+        gtk_window_present (GTK_WINDOW (main_window));
+
+        /* Closing the tab is the user's choice: it asks, and the session
+         * forgets the tab. */
+        gtk_notebook_set_current_page (notebook (), 1);
+        click_later ("_Don't Save");
+        win_action ("close-tab");
+        CHECK (notepad_window_get_n_documents (window ()) == 1);
+        win_action ("undo");
+        CHECK (text_is (SAMPLE));
+        CHECK (!gtk_text_buffer_get_modified (buffer ()));
+        notepad_session_save_now (app);
+        dir = session_default_dir ();
+        session = session_load (dir);
+        CHECK (session->tabs->len == 1);
+        /* As on disk again: only its name is kept, not its text. */
+        CHECK (((SessionTab *) g_ptr_array_index (session->tabs, 0))->text
+               == NULL);
+        session_free (session);
+
+        /* An empty new tab is nothing to keep. */
+        win_action ("new");
+        notepad_session_save_now (app);
+        session = session_load (dir);
+        CHECK (session->tabs->len == 1);
+        session_free (session);
+        win_action ("close-tab");
+        CHECK (notepad_window_get_n_documents (window ()) == 1);
+        g_free (dir);
+      }
+      break;
+
+    case 14:     /* a second file opens in a tab; this one is from Windows */
       app_toggle ("line-endings", TRUE);
       open_file (windows_path);
       CHECK (notepad_window_get_n_documents (window ()) == 2);
@@ -891,9 +1062,25 @@ next_step (gpointer user_data)
       CHECK (text_is (WINDOWS));
       CHECK (window_says ("CRLF"));
       snapshot ("03-tabs-line-endings.png");
+      {
+        GtkWidget  *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
+        GtkTextIter at;
+
+        /* The space of "seconda riga" shows as a dot, and only then. */
+        CHECK (cell_has_ink (view, 1, 7));
+        app_toggle ("line-endings", FALSE);
+        CHECK (!cell_has_ink (view, 1, 7));
+        app_toggle ("line-endings", TRUE);
+        /* A tab shows too. */
+        gtk_text_buffer_get_iter_at_line (buffer (), &at, 2);
+        gtk_text_buffer_insert (buffer (), &at, "\t", -1);
+        CHECK (cell_has_ink (view, 2, 0));
+        win_action ("undo");
+        CHECK (text_is (WINDOWS));
+      }
       break;
 
-    case 14:     /* its line endings converted, as an edit that can be undone */
+    case 15:     /* its line endings converted, as an edit that can be undone */
       win_action ("convert-lf");
       CHECK (text_is (WINDOWS_AS_UNIX));
       CHECK (gtk_text_buffer_get_modified (buffer ()));
@@ -904,7 +1091,7 @@ next_step (gpointer user_data)
       CHECK (window_says ("CRLF"));
       break;
 
-    case 15:     /* the hexadecimal view: the bytes, and nothing to type in */
+    case 16:     /* the hexadecimal view: the bytes, and nothing to type in */
       win_toggle ("hex-view", TRUE);
       CHECK (shown_text_starts_with (
           "00000000  70 72 69 6d 61 20 72 69  67 61 0d 0a 73 65 63 6f  "
@@ -931,7 +1118,7 @@ next_step (gpointer user_data)
       snapshot ("04-hex-view.png");
       break;
 
-    case 16:     /* back to the text; a file already open is not opened twice */
+    case 17:     /* back to the text; a file already open is not opened twice */
       win_toggle ("hex-view", FALSE);
       CHECK (shown_text_starts_with ("prima riga\r\n"));
       CHECK (win_action_enabled ("redo"));
@@ -941,7 +1128,7 @@ next_step (gpointer user_data)
       CHECK (title_starts_with ("sample.txt"));
       break;
 
-    case 17:    /* another program changes the file: the window notices */
+    case 18:    /* another program changes the file: the window notices */
       CHECK (!gtk_widget_get_visible (info_bar ()));
       write_as_another_program (sample_path, CHANGED);
       notepad_window_check_disk (window ());
@@ -950,14 +1137,14 @@ next_step (gpointer user_data)
       snapshot ("05-changed-on-disk.png");
       break;
 
-    case 18:    /* "Ricarica" in the bar */
+    case 19:    /* "Ricarica" in the bar */
       gtk_info_bar_response (GTK_INFO_BAR (info_bar ()), GTK_RESPONSE_ACCEPT);
       CHECK (text_is (CHANGED));
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (!gtk_widget_get_visible (info_bar ()));
       break;
 
-    case 19:    /* saving over a file changed meanwhile: asked, and refused */
+    case 20:    /* saving over a file changed meanwhile: asked, and refused */
       type_text ("Modifica mia. ");
       write_as_another_program (sample_path, OTHER);
       click_later ("_Cancel");
@@ -967,7 +1154,7 @@ next_step (gpointer user_data)
       CHECK (gtk_text_buffer_get_modified (buffer ()));
       break;
 
-    case 20:    /* the same, and this time the user wants their own text */
+    case 21:    /* the same, and this time the user wants their own text */
       click_later ("_Overwrite");
       win_action ("save");
       CHECK (question_was_about ("was changed by another program"));
@@ -982,7 +1169,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_widget_get_visible (info_bar ()));
       break;
 
-    case 21:    /* once more, and the user takes the other program's text */
+    case 22:    /* once more, and the user takes the other program's text */
       type_text ("Ancora io. ");
       write_as_another_program (sample_path, OTHER);
       click_later ("_Reload from Disk");
@@ -992,7 +1179,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
-    case 22:    /* a save with nothing in the way asks nothing */
+    case 23:    /* a save with nothing in the way asks nothing */
       type_text ("In pace. ");
       win_action ("save");
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
@@ -1004,7 +1191,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 23:    /* a file that did not exist, and now does: not ours */
+    case 24:    /* a file that did not exist, and now does: not ours */
       open_file (new_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (title_starts_with ("nuovo.txt"));
@@ -1020,7 +1207,7 @@ next_step (gpointer user_data)
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       break;
 
-    case 24:    /* a binary file: hexadecimal only, and no saving */
+    case 25:    /* a binary file: hexadecimal only, and no saving */
       open_file (binary_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (shown_text_starts_with ("00000000  7f 45 4c 46 00 01 02 20  "));
@@ -1031,7 +1218,7 @@ next_step (gpointer user_data)
       snapshot ("06-binary.png");
       break;
 
-    case 25:    /* closing tabs: at once if saved, after a question if not */
+    case 26:    /* closing tabs: at once if saved, after a question if not */
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       type_text ("da buttare");
@@ -1045,13 +1232,13 @@ next_step (gpointer user_data)
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       break;
 
-    case 26:    /* the "View" toggles */
+    case 27:    /* the "View" toggles */
       app_toggle ("dark-theme", TRUE);
       app_toggle ("wrap", TRUE);
       snapshot ("07-dark-wrap.png");
       break;
 
-    case 27:    /* dark menus and bars, and still a white page */
+    case 28:    /* dark menus and bars, and still a white page */
       CHECK (page_is_white ());
       CHECK (!window_is_white_at_top ());
       app_toggle ("line-numbers", FALSE);
@@ -1062,13 +1249,18 @@ next_step (gpointer user_data)
       snapshot ("08-plain-zoomed.png");
       break;
 
-    case 28:
+    case 29:
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
     default:
-      /* Nothing is modified, so quitting does not stop to ask. */
-      g_action_group_activate_action (G_ACTION_GROUP (app), "quit", NULL);
+      /* Quitting does not stop to ask, though the text is modified: it is
+       * kept for the next start (the script looks for it). A question
+       * here would hang the run. */
+      gtk_text_buffer_insert_at_cursor (buffer (), "typed before quitting",
+                                        -1);
+      /* By the close button of the window; Quit is tried by the script. */
+      gtk_window_close (GTK_WINDOW (window ()));
       return G_SOURCE_REMOVE;
     }
   return G_SOURCE_CONTINUE;
@@ -1108,6 +1300,11 @@ main (int argc, char **argv)
   app_argv[0] = argv[0];
   app_argv[1] = sample_path;
   app_argv[2] = NULL;
+  /* A desktop with a dark theme, as Andrea's: with the dark theme off in
+   * the program, the program is light all the same. */
+  gtk_init (NULL, NULL);
+  g_object_set (gtk_settings_get_default (), "gtk-theme-name", "Adwaita-dark",
+                NULL);
   g_application_run (G_APPLICATION (app), 2, app_argv);
   g_object_unref (app);
 

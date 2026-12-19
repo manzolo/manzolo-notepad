@@ -11,16 +11,24 @@ GTK itself. The interface is in English.
 ## What it does
 
 - New, open, save, save as; the file name in the title bar, with a `*` while
-  there are unsaved changes, and a question before they would be lost
+  there are unsaved changes
+- Nothing typed is lost: the tabs open when the program stops, by Quit, by
+  the close button or by the computer shutting down, open again at the next
+  start, with their changes not saved and the documents never saved. Their
+  text is kept aside (in `~/.local/share/manzolo-notepad/session/`) a
+  moment after each change, so even a crash loses a second at most; they
+  stay documents to be saved, with their `*`. Only closing a tab, which asks
+  first, lets one go. Starting with a file opens it next to them
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
 - Find (case is ignored), next and previous, going round at the end of the text
 - Replace (Ctrl+H): one match at a time (the first press shows the match,
   the next replaces it and moves on) or all at once, undone in one step.
-  With the `\n \t` button on, `\n` in the boxes is a line break, `\t` a tab,
-  `\r` a carriage return and `\\` a backslash: selecting text with a line
-  break or a tab and pressing Ctrl+H or Ctrl+F turns it on by itself. Esc
-  closes the bar, from its boxes or from the text
+  Line breaks and tabs can be looked for and put in too: in the boxes they
+  show as `↵` and `⇥` (and `␍` a carriage return), and are typed with
+  Ctrl+Enter and Ctrl+Shift+Enter, or from the right button. Selected text
+  goes in the box with them already there. Esc closes the bar, from its
+  boxes or from the text
 - Column selection: hold Alt and drag, or Alt+Shift+arrows from the
   keyboard; or turn on *Edit › Column Selection* (also an icon of the bar),
   and a plain drag and Shift+arrows select columns. The block shows whole,
@@ -34,13 +42,16 @@ GTK itself. The interface is in English.
   installed the program uses its icons, the dark variant with a dark
   interface; without it, those of the desktop
 - Line numbers, highlight of the current line, word wrap, dark theme, text
-  size: all in the *View* menu, and remembered between runs
+  size: all in the *View* menu, and remembered between runs. The theme is
+  the program's own choice: with the dark theme off it is light even on a
+  dark desktop (the light twin of the desktop's theme, as Yaru-purple for
+  Yaru-purple-dark, or Adwaita)
 - Several files in one window, each in a tab. With a single document there
   is no tab bar at all. A file that is already open is brought to the front,
   not opened twice
-- The end of every line can be shown (*View › Show Line Endings*): an
-  arrow for a Unix line feed, `CR` before it for the carriage return of
-  Windows files. The status bar says which kind the file has (LF, CRLF, CR
+- Invisible characters can be shown (*View › Show Invisible Characters*):
+  `·` for a space, `⇥` for a tab, an arrow at the end of each line for a
+  Unix line feed, `CR` before it for the carriage return of Windows files. The status bar says which kind the file has (LF, CRLF, CR
   or mixed), and *Edit* converts them all to one kind, as an edit that
   can be undone
 - A hexadecimal view (Ctrl+Shift+X), read-only: the bytes the document would be
@@ -54,15 +65,16 @@ GTK itself. The interface is in English.
   such a change without asking: overwrite, reload from disk, or cancel.
   The same for a file that did not exist when its document was started and
   that another program has created since
-- A status bar with the path of the file, line and column, the kind of line
-  endings and the encoding
+- A status bar with the path of the file, line and column, how many
+  characters and lines are selected (in a column block too), the kind of
+  line endings and the encoding
 - Reads UTF-8 (with or without a byte order mark), UTF-16 with a byte order
   mark, WINDOWS-1252 and ISO-8859-15, and saves a file back in the encoding it
   had. A binary file is not shown as garbage: it opens in the hexadecimal
   view, and cannot be edited or saved
 - `manzolo-notepad notes.txt` opens the file, or starts it if it is not there.
-  Starting the program again with a file, while it runs, adds a tab to the
-  window that is open
+  Starting the program again, while it runs, brings its window to the front;
+  with a file, adds a tab to it
 
 | Keys | Action |
 |---|---|
@@ -110,9 +122,10 @@ To remove an installed copy: `sudo ninja -C build uninstall`.
 meson test -C build        # or: make test
 ```
 
-Four groups, none of which needs a display: the undo history (`test-undo`),
+Six groups, none of which needs a display: the undo history (`test-undo`),
 encodings, files, line endings and the hexadecimal dump (`test-fileio`), the
-search (`test-search`) and the preferences (`test-settings`). Each checks
+search (`test-search`), the preferences (`test-settings`), column editing
+(`test-column`) and the session kept across restarts (`test-session`). Each checks
 known inputs against the expected result, and the inputs that must be
 refused: among them, a save over a file that another program has changed.
 
@@ -121,8 +134,12 @@ application on a Broadway display (GTK's own, drawn in memory, so nothing
 appears on screen), drives it through its menu actions, checks the result and
 saves pictures in `build/snapshots/`. It opens files in tabs, converts line
 endings, looks at the hexadecimal view, changes a file behind the editor's
-back and answers the questions that follow. It needs `broadwayd`
-(`libgtk-3-bin` on Debian and Ubuntu).
+back and answers the questions that follow; on a desktop whose theme is
+dark, it checks that the program is light until told otherwise. It closes
+the window with a text not saved, then starts the program itself again with
+no file and stops it with SIGTERM, as a shutdown would: the text must come
+back and be kept again. It needs `broadwayd` (`libgtk-3-bin` on Debian and
+Ubuntu) and `dbus-run-session`.
 
 ## The source
 

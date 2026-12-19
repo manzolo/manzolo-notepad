@@ -40,11 +40,13 @@ guint search_replace_all (GtkTextBuffer *buffer,
                           const gchar   *needle,
                           const gchar   *replacement);
 
-/* Escapes, for text that cannot be typed in a one-line box: "\n" is a line
- * break, "\r" a carriage return, "\t" a tab, "\\" a backslash. A
- * backslash before anything else stays as it is. Free with g_free(). */
+/* What a one-line box cannot hold, as signs: ↵ is a line break, ⇥ a tab,
+ * ␍ a carriage return. search_unescape() reads the signs, search_escape()
+ * writes them. Free with g_free(). */
+#define SEARCH_SIGN_LINE_BREAK "\u21b5"   /* ↵ */
+#define SEARCH_SIGN_TAB        "\u21e5"   /* ⇥ */
+#define SEARCH_SIGN_RETURN     "\u240d"   /* ␍ */
 gchar *search_unescape (const gchar *text);
-/* The other way: the text as it would be written with escapes. */
 gchar *search_escape   (const gchar *text);
 
 typedef struct _SearchBar SearchBar;

@@ -227,11 +227,10 @@ static void
 test_escapes (void)
 {
   static const struct { const gchar *typed, *meant; } cases[] = {
-    { "a\\nb", "a\nb" },
-    { "\\t|\\r\\n", "\t|\r\n" },
-    { "C:\\\\new", "C:\\new" },
-    { "\\x stays", "\\x stays" },
-    { "ends with \\", "ends with \\" },
+    { "a↵b", "a\nb" },
+    { "⇥|␍↵", "\t|\r\n" },
+    { "C:\\new", "C:\\new" },       /* a backslash is a backslash */
+    { "→ ↳ stay", "→ ↳ stay" },     /* other arrows are text */
     { "", "" },
   };
   gsize i;
@@ -239,14 +238,10 @@ test_escapes (void)
   for (i = 0; i < G_N_ELEMENTS (cases); i++)
     {
       gchar *meant = search_unescape (cases[i].typed);
-      gchar *back;
+      gchar *back = search_escape (cases[i].meant);
 
       g_assert_cmpstr (meant, ==, cases[i].meant);
-      /* And back: what escape() writes, unescape() reads the same. */
-      back = search_escape (cases[i].meant);
-      g_free (meant);
-      meant = search_unescape (back);
-      g_assert_cmpstr (meant, ==, cases[i].meant);
+      g_assert_cmpstr (back, ==, cases[i].typed);
       g_free (meant);
       g_free (back);
     }

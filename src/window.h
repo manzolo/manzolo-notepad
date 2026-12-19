@@ -14,9 +14,24 @@ GtkWidget *notepad_window_new (GtkApplication *app);
  * the file cannot be read. */
 gboolean notepad_window_open_file (GtkWidget *window, GFile *file);
 
-/* Closes the window, asking first about each document with unsaved
- * changes. Returns FALSE if the user changed their mind. */
+/* Closes the window. The last window keeps its tabs for next time, unsaved
+ * changes included, without asking (see session.h); any other asks first
+ * about each document with unsaved changes. Returns FALSE if the user
+ * changed their mind. */
 gboolean notepad_window_try_close (GtkWidget *window);
+
+/* ---- the session -------------------------------------------------------- */
+
+/* Writes the tabs of every window of `app` into the session folder, now.
+ * The windows do it by themselves, a moment after each change. */
+void notepad_session_save_now (GtkApplication *app);
+
+/* From now on nothing changes the session: the program is quitting, and
+ * its windows going away must not empty it. */
+void notepad_session_freeze (void);
+
+/* Opens in `window` the tabs of the last session. Returns how many. */
+gint notepad_window_restore_session (GtkWidget *window);
 
 /* Applies the current settings (wrap, line numbers, font...) to every tab. */
 void notepad_window_apply_settings (GtkWidget *window);

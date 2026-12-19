@@ -53,7 +53,8 @@ Description: minimal, lightweight text editor
  icons: documents in tabs, undo and redo, find and replace (line breaks and
  tabs too), column selection, line numbers, visible line endings, a
  read-only hexadecimal view, and a warning when another program changes a
- file that is open. It depends on GTK3 alone.
+ file that is open. The tabs left open come back at the next start, with
+ their unsaved changes. It depends on GTK3 alone.
 CONTROL
 
 deb=/out/${name}_${version}_${arch}.deb

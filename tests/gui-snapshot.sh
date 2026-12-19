@@ -26,5 +26,31 @@ server=$!
 trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
 sleep 1
 
-GDK_BACKEND=broadway BROADWAY_DISPLAY=$display XDG_CONFIG_HOME=$config \
+# A GTK critical is a bug: it stops the run.
+G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
+  XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
   "$root/build/gui-snapshot" "$out"
+
+# Closing the window kept the text typed last, not saved anywhere else.
+session=$config/data/manzolo-notepad/session
+before=$(ls "$session" | grep '^unsaved-')
+grep -qs "typed before quitting" "$session/$before" || {
+  echo "FAILED: closing did not keep the text typed before it" >&2
+  exit 1
+}
+
+# The program itself, started again with no file: it opens the tabs kept,
+# and a SIGTERM (the computer shutting down) writes them again. A bus of its
+# own, so that it cannot hand over to a notepad already open on the desktop.
+G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
+  XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
+  dbus-run-session -- bash -c '"$0" & pid=$!; sleep 2; kill -TERM $pid; wait $pid' \
+  "$root/build/manzolo-notepad" 2>/dev/null
+status=$?
+after=$(ls "$session" | grep '^unsaved-')
+if [ $status -ne 0 ] || [ -z "$after" ] || [ "$after" = "$before" ] ||
+   ! grep -qs "typed before quitting" "$session/$after"; then
+  echo "FAILED: a new start did not open the session and keep it on SIGTERM" \
+       "(exit $status, before $before, after $after)" >&2
+  exit 1
+fi

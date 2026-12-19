@@ -4,6 +4,7 @@
 #include "document.h"
 #include "fileio.h"
 #include "search.h"
+#include "session.h"
 #include "settings.h"
 
 #define WINDOW_DATA_KEY   "notepad-window"
@@ -80,7 +81,7 @@ update_position (NotepadWindow *w)
 {
   Document *d = current_document (w);
   gint      line, column;
-  gchar     text[64];
+  gchar     text[96];
 
   if (d == NULL)
     return;
@@ -88,10 +89,129 @@ update_position (NotepadWindow *w)
     g_strlcpy (text, "Hexadecimal, read-only", sizeof text);
   else
     {
+      gint chars, lines;
+
       editor_get_cursor (document_get_editor (d), &line, &column);
-      g_snprintf (text, sizeof text, "Ln %d, Col %d", line, column);
+      editor_get_selection_size (document_get_editor (d), &chars, &lines);
+      if (lines > 1)
+        g_snprintf (text, sizeof text, "Ln %d, Col %d  ·  %d selected, %d lines",
+                    line, column, chars, lines);
+      else if (lines == 1)
+        g_snprintf (text, sizeof text, "Ln %d, Col %d  ·  %d selected", line,
+                    column, chars);
+      else
+        g_snprintf (text, sizeof text, "Ln %d, Col %d", line, column);
     }
   gtk_label_set_text (GTK_LABEL (w->position_label), text);
+}
+
+/* ---- the session -------------------------------------------------------- */
+
+/* Changes are written a moment after they stop: a burst of typing is one
+ * write. */
+#define SESSION_DELAY_MS 1500
+
+static guint    session_timer;
+static gboolean session_frozen;
+static gboolean session_restoring;   /* opening it is not changing it */
+
+static void
+session_collect (NotepadWindow *w, Session *session, gboolean in_front)
+{
+  Document *front = current_document (w);
+  guint     i;
+
+  for (i = 0; i < w->documents->len; i++)
+    {
+      Document *d = g_ptr_array_index (w->documents, i);
+      Editor   *e = document_get_editor (d);
+      GFile    *file = document_get_file (d);
+      gchar    *path = file != NULL ? g_file_get_path (file) : NULL;
+      gchar    *text = NULL;
+
+      if (document_is_pristine (d))
+        {
+          g_free (path);
+          continue;
+        }
+      if (document_is_modified (d) || path == NULL)
+        text = editor_get_text (e);
+      if (in_front && d == front)
+        session->current = session->tabs->len;
+      session_add (session, path, text, editor_get_cursor_offset (e));
+      g_free (text);
+      g_free (path);
+    }
+}
+
+void
+notepad_session_save_now (GtkApplication *app)
+{
+  GList   *l = gtk_application_get_windows (app);   /* the front one first */
+  Session *session;
+  gchar   *dir;
+  GError  *error = NULL;
+
+  if (session_timer != 0)
+    {
+      g_source_remove (session_timer);
+      session_timer = 0;
+    }
+  if (session_frozen)
+    return;
+
+  session = session_new ();
+  for (; l != NULL; l = l->next)
+    {
+      NotepadWindow *w = get_data (l->data);
+
+      if (w != NULL && !w->closing)
+        session_collect (w, session, l == gtk_application_get_windows (app));
+    }
+  dir = session_default_dir ();
+  if (!session_save (session, dir, &error))
+    {
+      g_warning ("Could not keep the session in %s: %s", dir, error->message);
+      g_error_free (error);
+    }
+  g_free (dir);
+  session_free (session);
+}
+
+void
+notepad_session_freeze (void)
+{
+  session_frozen = TRUE;
+  if (session_timer != 0)
+    {
+      g_source_remove (session_timer);
+      session_timer = 0;
+    }
+}
+
+static gboolean
+on_session_timer (gpointer user_data)
+{
+  session_timer = 0;
+  notepad_session_save_now (GTK_APPLICATION (g_application_get_default ()));
+  return G_SOURCE_REMOVE;
+}
+
+static void
+session_changed (void)
+{
+  if (session_frozen || session_restoring ||
+      g_application_get_default () == NULL)
+    return;
+  if (session_timer != 0)
+    g_source_remove (session_timer);
+  session_timer = g_timeout_add (SESSION_DELAY_MS, on_session_timer, NULL);
+}
+
+static void
+on_text_changed (GtkTextBuffer *buffer, gpointer user_data)
+{
+  session_changed ();
 }
 
 static void
@@ -432,13 +552,17 @@ destroy_window (NotepadWindow *w)
 }
 
 /* Removes the tab of `d`, without asking. The window goes with its last
- * tab. */
+ * tab, and the session forgets it: the user closed it. */
 static void
 remove_document (NotepadWindow *w, Document *d)
 {
   if (w->documents->len == 1)
     {
+      GtkApplication *app = gtk_window_get_application (GTK_WINDOW (w->window));
+
       destroy_window (w);
+      if (app != NULL)
+        notepad_session_save_now (app);
       return;
     }
   gtk_notebook_remove_page (
@@ -532,6 +656,8 @@ add_document (NotepadWindow *w)
   g_ptr_array_add (w->documents, d);
   g_object_set_data (G_OBJECT (child), DOCUMENT_DATA_KEY, d);
   editor_set_column_mode (document_get_editor (d), w->column_mode);
+  g_signal_connect (editor_get_buffer (document_get_editor (d)), "changed",
+                    G_CALLBACK (on_text_changed), NULL);
   page = gtk_notebook_append_page (GTK_NOTEBOOK (w->notebook), child,
                                    build_tab_label (d));
   gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (w->notebook), child, TRUE);
@@ -564,6 +690,7 @@ on_pages_changed (GtkNotebook *notebook, GtkWidget *child, guint page_num,
 {
   gtk_notebook_set_show_tabs (notebook,
                               gtk_notebook_get_n_pages (notebook) > 1);
+  session_changed ();
 }
 
 /* ---- actions ------------------------------------------------------------ */
@@ -1024,6 +1151,8 @@ notepad_window_new (GtkApplication *app)
                     w);
   g_signal_connect (w->notebook, "page-removed",
                     G_CALLBACK (on_pages_changed), w);
+  g_signal_connect (w->notebook, "page-reordered",
+                    G_CALLBACK (on_pages_changed), w);
   g_signal_connect (w->window, "key-press-event",
                     G_CALLBACK (on_window_key_press), w);
   g_signal_connect (w->window, "delete-event",
@@ -1081,12 +1210,102 @@ notepad_window_open_file (GtkWidget *window, GFile *file)
 gboolean
 notepad_window_try_close (GtkWidget *window)
 {
-  NotepadWindow *w = get_data (window);
+  NotepadWindow  *w = get_data (window);
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (window));
+  GList          *windows = app != NULL ? gtk_application_get_windows (app)
+                                        : NULL;
 
+  if (session_frozen)
+    {
+      /* Quitting: the session is already written. */
+      destroy_window (w);
+      return TRUE;
+    }
+  if (app != NULL && windows != NULL && windows->next == NULL)
+    {
+      /* The last window: its tabs wait for the next start, unsaved
+       * changes included. */
+      notepad_session_save_now (app);
+      notepad_session_freeze ();
+      destroy_window (w);
+      return TRUE;
+    }
+  /* Another window stays open: what this one holds would be lost. */
   if (!confirm_discard_all (w))
     return FALSE;
   destroy_window (w);
+  session_changed ();
   return TRUE;
+}
+
+gint
+notepad_window_restore_session (GtkWidget *window)
+{
+  NotepadWindow *w = get_data (window);
+  gchar         *dir = session_default_dir ();
+  Session       *session = session_load (dir);
+  Document      *front = NULL;
+  gint           restored = 0;
+  guint          i;
+
+  session_restoring = TRUE;
+  for (i = 0; i < session->tabs->len; i++)
+    {
+      SessionTab *tab = g_ptr_array_index (session->tabs, i);
+      Document   *d = current_document (w);
+      GFile      *file = tab->path != NULL ? g_file_new_for_path (tab->path)
+                                           : NULL;
+      gboolean    kept = TRUE;
+
+      if (d == NULL || !document_is_pristine (d))
+        d = add_document (w);
+      if (file != NULL)
+        {
+          GError *error = NULL;
+
+          if (!document_load (d, file, &error))
+            {
+              /* Gone from disk: with text kept, it comes back as a file to
+               * be made again; without, there is nothing left of it. */
+              if (tab->text != NULL &&
+                  g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+                document_start_new_file (d, file);
+              else
+                kept = FALSE;
+              g_error_free (error);
+            }
+        }
+      if (kept && tab->text != NULL && !document_is_binary (d))
+        /* An edit, so undo goes back to what the file has. */
+        editor_replace_text (document_get_editor (d), tab->text);
+      if (kept)
+        {
+          editor_set_cursor_offset (document_get_editor (d), tab->cursor);
+          if ((gint) i == session->current)
+            front = d;
+          restored++;
+        }
+      else if (w->documents->len > 1)
+        remove_document (w, d);
+      g_clear_object (&file);
+    }
+
+  if (front != NULL)
+    gtk_notebook_set_current_page (
+        GTK_NOTEBOOK (w->notebook),
+        gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                               document_get_widget (front)));
+  session_restoring = FALSE;
+  /* What the window did before (its first empty tab) changed nothing
+   * either: the session is still the one just read. */
+  if (session_timer != 0)
+    {
+      g_source_remove (session_timer);
+      session_timer = 0;
+    }
+  session_free (session);
+  g_free (dir);
+  return restored;
 }
 
 void
