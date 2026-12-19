@@ -8,4 +8,8 @@
  * ones it needs (the tests pass G_APPLICATION_NON_UNIQUE). */
 GtkApplication *notepad_app_new (GApplicationFlags flags);
 
+/* For a program started from here: the language of the system, not the
+ * English this program sets for itself. Free with g_object_unref(). */
+GAppLaunchContext *notepad_app_launch_context (void);
+
 #endif

@@ -16,6 +16,7 @@
 #include "app.h"
 #include "editor.h"
 #include "session.h"
+#include "settings.h"
 #include "window.h"
 
 static const gchar SAMPLE[] =
@@ -386,6 +387,58 @@ new_event (GdkEventType type, GtkWidget *view)
                                    ? gdk_seat_get_keyboard (seat)
                                    : gdk_seat_get_pointer (seat));
   return event;
+}
+
+static void
+send_scroll (GtkWidget *view, GdkScrollDirection direction, gdouble delta_y,
+             GdkModifierType state)
+{
+  GdkEvent *event = gdk_event_new (GDK_SCROLL);
+  GdkSeat  *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+
+  event->any.window = g_object_ref (gtk_text_view_get_window (
+      GTK_TEXT_VIEW (view), GTK_TEXT_WINDOW_TEXT));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+  event->scroll.direction = direction;
+  event->scroll.delta_y = delta_y;
+  event->scroll.state = state;
+  gtk_widget_event (view, event);
+  gdk_event_free (event);
+}
+
+static gboolean tab_menu_seen;
+
+/* The right button on the label of a tab. With `close_menu` the menu it
+ * opened is closed again. */
+static void
+send_tab_click (GtkWidget *label, gboolean close_menu)
+{
+  GdkEvent  *event = gdk_event_new (GDK_BUTTON_PRESS);
+  GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+  GtkWidget *popover;
+
+  event->any.window = g_object_ref (gtk_widget_get_window (label));
+  event->any.send_event = TRUE;
+  gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+  event->button.button = GDK_BUTTON_SECONDARY;
+  gtk_widget_event (label, event);
+  gdk_event_free (event);
+
+  popover = find_descendant (window (), GTK_TYPE_POPOVER);
+  tab_menu_seen = popover != NULL;
+  if (popover != NULL && close_menu)
+    gtk_popover_popdown (GTK_POPOVER (popover));
+}
+
+static gchar *opened_folder;
+
+static gboolean
+record_folder (const gchar *uri, GError **error)
+{
+  g_free (opened_folder);
+  opened_folder = g_strdup (uri);
+  return TRUE;
 }
 
 static void
@@ -1297,6 +1350,119 @@ next_step (gpointer user_data)
 
     case 29:
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      break;
+
+    case 30:    /* English, GTK's own words too; the page of shortcuts */
+      {
+        GList     *tops, *l;
+        GtkWidget *page_of_keys = NULL;
+
+        CHECK (g_strcmp0 (g_getenv ("LANGUAGE"), "en") == 0);
+        /* Italian on an Italian system without it. */
+        CHECK (g_strcmp0 (g_dgettext ("gtk30", "_Cancel"), "_Cancel") == 0);
+        g_action_group_activate_action (G_ACTION_GROUP (app), "shortcuts",
+                                        NULL);
+        tops = gtk_window_list_toplevels ();
+        for (l = tops; l != NULL; l = l->next)
+          if (g_strcmp0 (gtk_window_get_title (l->data),
+                         "Keyboard Shortcuts") == 0)
+            page_of_keys = l->data;
+        g_list_free (tops);
+        CHECK (page_of_keys != NULL);
+        if (page_of_keys != NULL)
+          {
+            /* From the menus, with their keys; and what has no menu. */
+            CHECK (find_widget (page_of_keys, is_label_saying, "Ctrl+H"));
+            CHECK (find_widget (page_of_keys, is_label_saying, "Replace"));
+            CHECK (find_widget (page_of_keys, is_label_saying,
+                                "Ctrl+mouse wheel"));
+            /* A menu entry without a key is not listed. */
+            CHECK (!find_widget (page_of_keys, is_label_saying,
+                                 "Column Selection"));
+            gtk_widget_destroy (page_of_keys);
+          }
+      }
+      break;
+
+    case 31:    /* Ctrl+wheel zooms; a touchpad's small steps add up */
+      {
+        GtkWidget *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
+        gint       size = settings_get ()->font_size;
+
+        send_scroll (view, GDK_SCROLL_UP, 0, GDK_CONTROL_MASK);
+        CHECK (settings_get ()->font_size == size + 1);
+        send_scroll (view, GDK_SCROLL_SMOOTH, 0.5, GDK_CONTROL_MASK);
+        CHECK (settings_get ()->font_size == size + 1);
+        send_scroll (view, GDK_SCROLL_SMOOTH, 0.5, GDK_CONTROL_MASK);
+        CHECK (settings_get ()->font_size == size);
+        /* Without Ctrl the wheel scrolls, and the size stays. */
+        send_scroll (view, GDK_SCROLL_UP, 0, 0);
+        CHECK (settings_get ()->font_size == size);
+      }
+      break;
+
+    case 32:    /* the menu of a tab */
+      {
+        GtkClipboard *clipboard = gtk_clipboard_get (GDK_SELECTION_CLIPBOARD);
+        gchar        *text;
+        GtkWidget    *first;
+
+        notepad_window_set_folder_opener (record_folder);
+        CHECK (notepad_window_get_n_documents (window ()) == 1);
+        win_action ("copy-name");
+        text = gtk_clipboard_wait_for_text (clipboard);
+        CHECK (g_strcmp0 (text, "sample.txt") == 0);
+        g_free (text);
+        win_action ("copy-path");
+        text = gtk_clipboard_wait_for_text (clipboard);
+        CHECK (text != NULL && g_path_is_absolute (text) &&
+               g_str_has_suffix (text, "/sample.txt"));
+        g_free (text);
+        win_action ("open-folder");
+        CHECK (opened_folder != NULL && g_str_has_prefix (opened_folder,
+                                                          "file:///") &&
+               !g_str_has_suffix (opened_folder, "sample.txt"));
+        CHECK (!win_action_enabled ("close-others"));
+        CHECK (!win_action_enabled ("close-right"));
+
+        /* Three tabs; the right button on the first brings it to the
+         * front. */
+        win_action ("new");
+        win_action ("new");
+        CHECK (!win_action_enabled ("copy-path"));
+        first = gtk_notebook_get_tab_label (notebook (),
+                                            gtk_notebook_get_nth_page (
+                                                notebook (), 0));
+        send_tab_click (first, TRUE);
+        CHECK (tab_menu_seen);
+        CHECK (gtk_notebook_get_current_page (notebook ()) == 0);
+        CHECK (win_action_enabled ("copy-path"));
+        CHECK (win_action_enabled ("close-right"));
+
+        /* "Close" from the menu of a tab: the tab goes, the menu too. */
+        win_action ("new");
+        send_tab_click (gtk_notebook_get_tab_label (
+                            notebook (), gtk_notebook_get_nth_page (
+                                             notebook (), 3)),
+                        FALSE);
+        win_action ("close-tab");
+        while (gtk_events_pending ())
+          gtk_main_iteration ();
+        CHECK (notepad_window_get_n_documents (window ()) == 3);
+
+        /* The middle one: the one to its right goes. */
+        gtk_notebook_set_current_page (notebook (), 1);
+        win_action ("close-right");
+        CHECK (notepad_window_get_n_documents (window ()) == 2);
+        CHECK (gtk_notebook_get_current_page (notebook ()) == 1);
+        /* The first: all the others go. */
+        win_action ("new");
+        gtk_notebook_set_current_page (notebook (), 0);
+        win_action ("close-others");
+        CHECK (notepad_window_get_n_documents (window ()) == 1);
+        CHECK (title_starts_with ("sample.txt"));
+        notepad_window_set_folder_opener (NULL);
+      }
       break;
 
     default:

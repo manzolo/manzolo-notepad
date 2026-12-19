@@ -3,6 +3,7 @@
 
 #include <glib-unix.h>
 #include <signal.h>
+#include <string.h>
 
 #include "settings.h"
 #include "window.h"
@@ -241,10 +242,145 @@ on_about (GSimpleAction *action, GVariant *parameter, gpointer user_data)
                          NULL);
 }
 
+/* ---- the page of keyboard shortcuts ------------------------------------- */
+
+/* What has no menu entry of its own. */
+static const struct {
+  const gchar *keys;
+  const gchar *what;
+} other_shortcuts[] = {
+  { "Alt+drag, Alt+Shift+arrows", "Select a column" },
+  { "Esc", "End a column selection, close the search bar" },
+  { "Ctrl+mouse wheel", "Zoom the text in and out" },
+  { "Ctrl+Enter", "A line break (↵) in a search box" },
+  { "Ctrl+Shift+Enter", "A tab (⇥) in a search box" },
+  { "Right click on a tab", "Copy its path, close the others…" },
+};
+
+/* "Save _As…" → "Save As" */
+static gchar *
+plain_label (const gchar *label)
+{
+  GString *out = g_string_new (NULL);
+
+  for (; *label != '\0'; label++)
+    if (*label != '_')
+      g_string_append_c (out, *label);
+  if (g_str_has_suffix (out->str, "…"))
+    g_string_truncate (out, out->len - strlen ("…"));
+  return g_string_free (out, FALSE);
+}
+
+static void
+add_shortcut_row (GtkGrid *grid, gint row, const gchar *keys,
+                  const gchar *what)
+{
+  GtkWidget *key_label = gtk_label_new (keys);
+  GtkWidget *what_label = gtk_label_new (what);
+
+  gtk_label_set_xalign (GTK_LABEL (key_label), 1.0);
+  gtk_label_set_xalign (GTK_LABEL (what_label), 0.0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (key_label),
+                               "dim-label");
+  gtk_grid_attach (grid, key_label, 0, row, 1, 1);
+  gtk_grid_attach (grid, what_label, 1, row, 1, 1);
+}
+
+/* Every menu entry with a shortcut, read from the menus themselves, so
+ * that the page never says something the program does not do. */
+static void
+collect_shortcuts (GtkApplication *app, GMenuModel *menu, GtkGrid *grid,
+                   gint *row)
+{
+  gint i;
+
+  for (i = 0; i < g_menu_model_get_n_items (menu); i++)
+    {
+      GMenuModel *link;
+      gchar      *label = NULL, *action = NULL;
+
+      if ((link = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SECTION)) ||
+          (link = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SUBMENU)))
+        {
+          collect_shortcuts (app, link, grid, row);
+          g_object_unref (link);
+          continue;
+        }
+      if (g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_LABEL,
+                                           "s", &label) &&
+          g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_ACTION,
+                                           "s", &action))
+        {
+          gchar  **accels = gtk_application_get_accels_for_action (app,
+                                                                   action);
+          GString *keys = g_string_new (NULL);
+          gsize    j;
+
+          for (j = 0; accels[j] != NULL; j++)
+            {
+              guint           key;
+              GdkModifierType mods;
+              gchar          *shown;
+
+              gtk_accelerator_parse (accels[j], &key, &mods);
+              shown = gtk_accelerator_get_label (key, mods);
+              if (keys->len > 0)
+                g_string_append (keys, ", ");
+              g_string_append (keys, shown);
+              g_free (shown);
+            }
+          if (keys->len > 0)
+            {
+              gchar *what = plain_label (label);
+
+              add_shortcut_row (grid, (*row)++, keys->str, what);
+              g_free (what);
+            }
+          g_string_free (keys, TRUE);
+          g_strfreev (accels);
+        }
+      g_free (label);
+      g_free (action);
+    }
+}
+
+static void
+on_shortcuts (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  GtkApplication *app = user_data;
+  GtkWidget      *dialog = gtk_dialog_new_with_buttons (
+      "Keyboard Shortcuts", gtk_application_get_active_window (app),
+      GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE, NULL);
+  GtkWidget      *grid = gtk_grid_new ();
+  GtkWidget      *scroller = gtk_scrolled_window_new (NULL, NULL);
+  gint            row = 0;
+  gsize           i;
+
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 4);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 16);
+  g_object_set (grid, "margin", 12, NULL);
+  collect_shortcuts (app, gtk_application_get_menubar (app), GTK_GRID (grid),
+                     &row);
+  for (i = 0; i < G_N_ELEMENTS (other_shortcuts); i++)
+    add_shortcut_row (GTK_GRID (grid), row++, other_shortcuts[i].keys,
+                      other_shortcuts[i].what);
+  gtk_container_add (GTK_CONTAINER (scroller), grid);
+  gtk_scrolled_window_set_min_content_height (GTK_SCROLLED_WINDOW (scroller),
+                                              420);
+  gtk_scrolled_window_set_propagate_natural_width (
+      GTK_SCROLLED_WINDOW (scroller), TRUE);
+  gtk_box_pack_start (
+      GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), scroller,
+      TRUE, TRUE, 0);
+  g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy), NULL);
+  gtk_widget_show_all (dialog);
+}
+
 static const GActionEntry app_actions[] = {
   { "new-window", on_new_window },
   { "quit", on_quit },
   { "about", on_about },
+  { "shortcuts", on_shortcuts },
   { "zoom-in", on_zoom_in },
   { "zoom-out", on_zoom_out },
   { "zoom-reset", on_zoom_reset },
@@ -350,6 +486,7 @@ setup_menubar (GtkApplication *app)
     { "_Reset Zoom", "app.zoom-reset" },
   };
   static const MenuItem help_items[] = {
+    { "_Keyboard Shortcuts", "app.shortcuts" },
     { "_About", "app.about" },
   };
   GMenu *bar = g_menu_new ();
@@ -397,6 +534,7 @@ setup_shortcuts (GtkApplication *app)
     { "app.zoom-in", { "<Primary>plus", "<Primary>equal", "<Primary>KP_Add" } },
     { "app.zoom-out", { "<Primary>minus", "<Primary>KP_Subtract" } },
     { "app.zoom-reset", { "<Primary>0" } },
+    { "app.shortcuts", { "<Primary>question", "F1" } },
   };
   gsize i;
 
@@ -490,12 +628,38 @@ on_shutdown (GApplication *app, gpointer user_data)
   g_free (path);
 }
 
+static gchar *original_language;   /* "" if it was not set */
+
+GAppLaunchContext *
+notepad_app_launch_context (void)
+{
+  GdkAppLaunchContext *context =
+      gdk_display_get_app_launch_context (gdk_display_get_default ());
+
+  if (original_language == NULL || *original_language == '\0')
+    g_app_launch_context_unsetenv (G_APP_LAUNCH_CONTEXT (context), "LANGUAGE");
+  else
+    g_app_launch_context_setenv (G_APP_LAUNCH_CONTEXT (context), "LANGUAGE",
+                                 original_language);
+  return G_APP_LAUNCH_CONTEXT (context);
+}
+
 GtkApplication *
 notepad_app_new (GApplicationFlags flags)
 {
-  GtkApplication *app = gtk_application_new (APP_ID,
-                                             G_APPLICATION_HANDLES_OPEN |
-                                             flags);
+  GtkApplication *app;
+
+  /* The interface is in English, GTK's own words too (the About window,
+   * the file chooser, the menu of a text box): without this they follow
+   * the language of the system, half and half. A program started from
+   * here (the folder of a file) gets the language of the system back:
+   * see notepad_app_launch_context(). */
+  if (original_language == NULL)
+    original_language = g_strdup (g_getenv ("LANGUAGE") != NULL
+                                      ? g_getenv ("LANGUAGE") : "");
+  g_setenv ("LANGUAGE", "en", TRUE);
+
+  app = gtk_application_new (APP_ID, G_APPLICATION_HANDLES_OPEN | flags);
 
   /* On Wayland a window is told apart by the name of its program: with
    * the application id there, docks and task bars find the menu entry and

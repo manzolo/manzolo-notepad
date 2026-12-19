@@ -41,6 +41,13 @@ GTK itself. The interface is in English.
   Toolbar* hides it). With the [Manzolo icon theme](../manzolo-icons)
   installed the program uses its icons, the dark variant with a dark
   interface; without it, those of the desktop
+- A menu on the right button of a tab: copy the path or the name of its
+  file, open the folder that holds it, close it, the others, or those to
+  its right
+- Ctrl+mouse wheel zooms the text, as Ctrl+plus and Ctrl+minus
+- English throughout, GTK's own words too (the About window, the file
+  chooser), whatever the language of the system; *Help › Keyboard
+  Shortcuts* lists every key, read from the menus themselves
 - Line numbers, highlight of the current line, word wrap, dark theme, text
   size: all in the *View* menu, and remembered between runs. The theme is
   the program's own choice: with the dark theme off it is light even on a

@@ -1,6 +1,7 @@
 /* window.c - a notepad window: documents in tabs, with their menu actions. */
 #include "window.h"
 
+#include "app.h"
 #include "document.h"
 #include "fileio.h"
 #include "search.h"
@@ -266,6 +267,17 @@ update_window (NotepadWindow *w)
   /* A binary file can only be looked at; the hexadecimal view of a text
    * can be left, but not typed in. */
   set_action_enabled (w, "save", !document_is_binary (d));
+  set_action_enabled (w, "copy-path", document_get_file (d) != NULL);
+  set_action_enabled (w, "open-folder", document_get_file (d) != NULL);
+  /* The notebook, not the list of documents: on "page-removed" the list
+   * still has the tab going away. */
+  set_action_enabled (
+      w, "close-others",
+      gtk_notebook_get_n_pages (GTK_NOTEBOOK (w->notebook)) > 1);
+  set_action_enabled (
+      w, "close-right",
+      gtk_notebook_get_current_page (GTK_NOTEBOOK (w->notebook)) <
+          gtk_notebook_get_n_pages (GTK_NOTEBOOK (w->notebook)) - 1);
   set_action_enabled (w, "save-as", !document_is_binary (d));
   set_action_enabled (w, "reload", document_get_file (d) != NULL);
   set_action_enabled (w, "undo", text_shown && editor_can_undo (editor));
@@ -590,6 +602,9 @@ on_tab_close_clicked (GtkButton *button, gpointer user_data)
     close_document (w, d);
 }
 
+static gboolean on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
+                                     gpointer user_data);
+
 static GtkWidget *
 build_tab_label (Document *d)
 {
@@ -610,7 +625,98 @@ build_tab_label (Document *d)
   gtk_widget_show_all (box);
 
   g_object_set_data (G_OBJECT (document_get_widget (d)), TAB_LABEL_KEY, label);
-  return box;
+
+  {
+    /* A box gets no clicks of its own: an event box around it does. */
+    GtkWidget *events = gtk_event_box_new ();
+
+    gtk_event_box_set_visible_window (GTK_EVENT_BOX (events), FALSE);
+    gtk_container_add (GTK_CONTAINER (events), box);
+    g_signal_connect (events, "button-press-event",
+                      G_CALLBACK (on_tab_button_press), d);
+    gtk_widget_show (events);
+    return events;
+  }
+}
+
+/* ---- the menu of a tab -------------------------------------------------- */
+
+static NotepadFolderOpener folder_opener;
+
+void
+notepad_window_set_folder_opener (NotepadFolderOpener opener)
+{
+  folder_opener = opener;
+}
+
+static gboolean
+open_folder_for_real (const gchar *uri, GError **error)
+{
+  GAppLaunchContext *context = notepad_app_launch_context ();
+  gboolean           ok = g_app_info_launch_default_for_uri (uri, context,
+                                                             error);
+
+  g_object_unref (context);
+  return ok;
+}
+
+static gboolean
+destroy_later (gpointer widget)
+{
+  gtk_widget_destroy (widget);
+  return G_SOURCE_REMOVE;
+}
+
+/* Not from inside its own "closed": GTK still holds it there. */
+static void
+on_tab_menu_closed (GtkPopover *popover, gpointer user_data)
+{
+  /* Held: the tab it points at may go first (its "Close"). */
+  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, destroy_later,
+                   g_object_ref (popover), g_object_unref);
+}
+
+/* The right button on a tab: brings it to the front, then offers what is
+ * done to a tab. */
+static gboolean
+on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
+                     gpointer user_data)
+{
+  Document      *d = user_data;
+  GtkWidget     *toplevel = gtk_widget_get_toplevel (widget);
+  NotepadWindow *w = get_data (toplevel);
+  GMenu         *model, *section;
+  GtkWidget     *menu;
+
+  if (w == NULL || event->type != GDK_BUTTON_PRESS ||
+      event->button != GDK_BUTTON_SECONDARY)
+    return FALSE;
+  gtk_notebook_set_current_page (
+      GTK_NOTEBOOK (w->notebook),
+      gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                             document_get_widget (d)));
+
+  model = g_menu_new ();
+  section = g_menu_new ();
+  g_menu_append (section, "Copy _Path", "win.copy-path");
+  g_menu_append (section, "Copy _Name", "win.copy-name");
+  g_menu_append (section, "Open Containing _Folder", "win.open-folder");
+  g_menu_append_section (model, NULL, G_MENU_MODEL (section));
+  g_object_unref (section);
+  section = g_menu_new ();
+  g_menu_append (section, "_Close", "win.close-tab");
+  g_menu_append (section, "Close _Others", "win.close-others");
+  g_menu_append (section, "Close Tabs to the _Right", "win.close-right");
+  g_menu_append_section (model, NULL, G_MENU_MODEL (section));
+  g_object_unref (section);
+
+  /* A popover under the tab: it lives inside the window. */
+  menu = gtk_popover_new_from_model (widget, G_MENU_MODEL (model));
+  gtk_popover_set_position (GTK_POPOVER (menu), GTK_POS_BOTTOM);
+  g_signal_connect (menu, "closed", G_CALLBACK (on_tab_menu_closed), NULL);
+  gtk_popover_popup (GTK_POPOVER (menu));
+  g_object_unref (model);
+  return TRUE;
 }
 
 /* "Ricarica" in the bar of a document: the click is the confirmation. */
@@ -641,6 +747,37 @@ on_window_key_press (GtkWidget *widget, GdkEventKey *event,
   return TRUE;
 }
 
+/* Ctrl+wheel zooms the text, as Ctrl+plus and Ctrl+minus. A touchpad sends
+ * small steps: they add up to one before the size changes. */
+static gboolean
+on_view_scroll (GtkWidget *widget, GdkEventScroll *event, gpointer user_data)
+{
+  NotepadWindow  *w = user_data;
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (w->window));
+  static gdouble  pending;
+  gint            steps = 0;
+
+  if ((event->state & gtk_accelerator_get_default_mod_mask ()) !=
+          GDK_CONTROL_MASK ||
+      app == NULL)
+    return FALSE;
+  if (event->direction == GDK_SCROLL_UP)
+    steps = 1;
+  else if (event->direction == GDK_SCROLL_DOWN)
+    steps = -1;
+  else if (event->direction == GDK_SCROLL_SMOOTH)
+    {
+      pending -= event->delta_y;
+      steps = (gint) pending;
+      pending -= steps;
+    }
+  for (; steps > 0; steps--)
+    g_action_group_activate_action (G_ACTION_GROUP (app), "zoom-in", NULL);
+  for (; steps < 0; steps++)
+    g_action_group_activate_action (G_ACTION_GROUP (app), "zoom-out", NULL);
+  return TRUE;
+}
+
 /* A new tab with an empty document, brought to the front. */
 static Document *
 add_document (NotepadWindow *w)
@@ -658,6 +795,8 @@ add_document (NotepadWindow *w)
   editor_set_column_mode (document_get_editor (d), w->column_mode);
   g_signal_connect (editor_get_buffer (document_get_editor (d)), "changed",
                     G_CALLBACK (on_text_changed), NULL);
+  g_signal_connect (editor_get_view (document_get_editor (d)), "scroll-event",
+                    G_CALLBACK (on_view_scroll), w);
   page = gtk_notebook_append_page (GTK_NOTEBOOK (w->notebook), child,
                                    build_tab_label (d));
   gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (w->notebook), child, TRUE);
@@ -690,6 +829,9 @@ on_pages_changed (GtkNotebook *notebook, GtkWidget *child, guint page_num,
 {
   gtk_notebook_set_show_tabs (notebook,
                               gtk_notebook_get_n_pages (notebook) > 1);
+  /* "Close Others" and "Close Tabs to the Right" depend on the count. */
+  if (!((NotepadWindow *) user_data)->closing)
+    update_window (user_data);
   session_changed ();
 }
 
@@ -761,6 +903,114 @@ on_close_tab (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   NotepadWindow *w = user_data;
 
   close_document (w, current_document (w));
+}
+
+/* Closes the tabs `keep` says no to, asking about each with unsaved
+ * changes; stops at the first "cancel". */
+static void
+close_tabs (NotepadWindow *w, gboolean only_right)
+{
+  Document *front = current_document (w);
+  gint      front_page = gtk_notebook_get_current_page (
+      GTK_NOTEBOOK (w->notebook));
+  GPtrArray *going = g_ptr_array_new ();
+  gint       page;
+  guint      i;
+
+  for (page = 0; page < gtk_notebook_get_n_pages (GTK_NOTEBOOK (w->notebook));
+       page++)
+    {
+      GtkWidget *child = gtk_notebook_get_nth_page (GTK_NOTEBOOK (w->notebook),
+                                                    page);
+      Document  *d = g_object_get_data (G_OBJECT (child), DOCUMENT_DATA_KEY);
+
+      if (d != front && (!only_right || page > front_page))
+        g_ptr_array_add (going, d);
+    }
+  for (i = 0; i < going->len; i++)
+    {
+      Document *d = g_ptr_array_index (going, i);
+
+      if (!confirm_discard (w, d))
+        break;
+      remove_document (w, d);
+    }
+  g_ptr_array_free (going, TRUE);
+  if (!w->closing)
+    {
+      gtk_notebook_set_current_page (
+          GTK_NOTEBOOK (w->notebook),
+          gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                                 document_get_widget (front)));
+      document_grab_focus (front);
+    }
+}
+
+static void
+on_close_others (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  close_tabs (user_data, FALSE);
+}
+
+static void
+on_close_right (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  close_tabs (user_data, TRUE);
+}
+
+static void
+on_copy_path (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  GFile         *file = document_get_file (current_document (w));
+  gchar         *path = file != NULL ? g_file_get_path (file) : NULL;
+
+  if (path == NULL && file != NULL)
+    path = g_file_get_uri (file);
+  if (path != NULL)
+    gtk_clipboard_set_text (gtk_widget_get_clipboard (w->window,
+                                                      GDK_SELECTION_CLIPBOARD),
+                            path, -1);
+  g_free (path);
+}
+
+static void
+on_copy_name (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  gchar         *name = document_get_name (current_document (w));
+
+  gtk_clipboard_set_text (gtk_widget_get_clipboard (w->window,
+                                                    GDK_SELECTION_CLIPBOARD),
+                          name, -1);
+  g_free (name);
+}
+
+static void
+on_open_folder (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  GFile         *file = document_get_file (current_document (w));
+  GFile         *folder = file != NULL ? g_file_get_parent (file) : NULL;
+  gchar         *uri;
+  GError        *error = NULL;
+  gboolean       ok;
+
+  if (folder == NULL)
+    return;
+  uri = g_file_get_uri (folder);
+  ok = folder_opener != NULL ? folder_opener (uri, &error)
+                             : open_folder_for_real (uri, &error);
+  if (!ok)
+    {
+      show_error (w, "Could not open the folder", error);
+      g_error_free (error);
+    }
+  g_free (uri);
+  g_object_unref (folder);
 }
 
 static void
@@ -973,6 +1223,11 @@ static const GActionEntry window_actions[] = {
   { "save-as", on_save_as },
   { "reload", on_reload },
   { "close-tab", on_close_tab },
+  { "close-others", on_close_others },
+  { "close-right", on_close_right },
+  { "copy-path", on_copy_path },
+  { "copy-name", on_copy_name },
+  { "open-folder", on_open_folder },
   { "close", on_close_window },
   { "undo", on_undo },
   { "redo", on_redo },
