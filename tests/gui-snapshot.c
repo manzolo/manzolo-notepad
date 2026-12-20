@@ -996,6 +996,43 @@ question_was_about (const gchar *words)
 /* ---- the steps ---------------------------------------------------------- */
 
 /* One step every half second, so that the window has drawn the one before. */
+static gchar *desktop_icons;   /* the icon theme the program found */
+
+static gchar *
+icon_theme_name (void)
+{
+  gchar *name = NULL;
+
+  g_object_get (gtk_settings_get_default (), "gtk-icon-theme-name", &name,
+                NULL);
+  return name;
+}
+
+static gboolean
+icon_theme_is (const gchar *expected)
+{
+  gchar   *name = icon_theme_name ();
+  gboolean same = g_strcmp0 (name, expected) == 0;
+
+  g_free (name);
+  return same;
+}
+
+/* An icon theme with no icons of its own, where the program looks. */
+static void
+fake_icon_theme (const gchar *name)
+{
+  gchar *dir = g_build_filename (g_get_user_data_dir (), "icons", name, NULL);
+  gchar *index = g_build_filename (dir, "index.theme", NULL);
+
+  g_mkdir_with_parents (dir, 0700);
+  CHECK (g_file_set_contents (index,
+                              "[Icon Theme]\nName=Test\nInherits=Adwaita\n"
+                              "Directories=\n", -1, NULL));
+  g_free (index);
+  g_free (dir);
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -1011,6 +1048,22 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* a file just opened: one document, no tab bar */
+      /* The desktop's icons; Manzolo is not installed here, so it is not
+       * offered, and asking for it changes nothing. */
+      {
+        gchar *icons = icon_theme_name ();
+
+        CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (app),
+                                                   "manzolo-icons"));
+        app_toggle ("manzolo-icons", TRUE);
+        CHECK (icon_theme_is (icons));
+        app_toggle ("manzolo-icons", FALSE);
+        g_free (icons);
+        desktop_icons = icon_theme_name ();
+        /* Installed now: a choice from the next change of look (27). */
+        fake_icon_theme ("Manzolo");
+        fake_icon_theme ("Manzolo-Dark");
+      }
       /* The column icon comes with the program: never the "missing" sign. */
       {
         GtkIconInfo *info = gtk_icon_theme_lookup_icon (
@@ -1588,6 +1641,18 @@ next_step (gpointer user_data)
       break;
 
     case 27:    /* the "View" toggles */
+      app_toggle ("dark-theme", TRUE);
+      /* Manzolo installed: offered, the dark set with the dark theme, the
+       * light one without, and back to the desktop's when unticked. */
+      CHECK (g_action_group_get_action_enabled (G_ACTION_GROUP (app),
+                                                "manzolo-icons"));
+      CHECK (icon_theme_is (desktop_icons));        /* not by itself */
+      app_toggle ("manzolo-icons", TRUE);
+      CHECK (icon_theme_is ("Manzolo-Dark"));
+      app_toggle ("dark-theme", FALSE);
+      CHECK (icon_theme_is ("Manzolo"));
+      app_toggle ("manzolo-icons", FALSE);
+      CHECK (icon_theme_is (desktop_icons));
       app_toggle ("dark-theme", TRUE);
       app_toggle ("wrap", TRUE);
       snapshot ("07-dark-wrap.png");

@@ -18,6 +18,7 @@ typedef struct {
   gboolean line_endings;  /* show where the lines end */
   gboolean toolbar;       /* the bar of icons under the menus */
   gboolean dark_theme;
+  gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
   gint     font_size;     /* points */
   /* Empty: the desktop's monospace font. */
   gchar    font_family[SETTINGS_FONT_FAMILY_MAX];

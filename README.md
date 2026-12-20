@@ -38,9 +38,9 @@ GTK itself. The interface is in English.
   and pasting puts one line on each line of the block, or the same text on
   all of them. Any other key, a click or Esc ends it
 - A bar of icons under the menus for the commands used most (*View ›
-  Toolbar* hides it). With the [Manzolo icon theme](../manzolo-icons)
-  installed the program uses its icons, the dark variant with a dark
-  interface; without it, those of the desktop
+  Toolbar* hides it), with the desktop's icons. *View › Manzolo Icons*
+  switches to the [Manzolo icon theme](../manzolo-icons), the dark variant
+  with a dark interface: offered when that theme is installed
 - A menu on the right button of a tab: copy the path or the name of its
   file, open the folder that holds it, close it, the others, or those to
   its right

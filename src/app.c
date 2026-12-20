@@ -20,6 +20,7 @@
 
 /* The theme the desktop asked for, before this program changed it. */
 static gchar *desktop_theme;
+static gchar *desktop_icons;  /* the desktop's icon theme, as found */
 
 /* Is there a GTK3 theme called `name` (Adwaita and HighContrast are built
  * into GTK)? */
@@ -76,8 +77,8 @@ icon_theme_installed (const gchar *name)
 /* Light or dark as the setting says, whatever the desktop's theme: a dark
  * desktop theme ("Yaru-purple-dark") gives way to its light twin
  * ("Yaru-purple"), or to Adwaita if it has none; a light one, to its dark
- * twin, or to GTK's dark variant of it. The icons follow: Manzolo or
- * Manzolo-Dark, when installed. */
+ * twin, or to GTK's dark variant of it. The icons are the desktop's, or
+ * Manzolo (Manzolo-Dark with the dark theme) when chosen and installed. */
 static void
 apply_dark_theme (void)
 {
@@ -90,6 +91,8 @@ apply_dark_theme (void)
     g_object_get (gtk, "gtk-theme-name", &desktop_theme, NULL);
   if (desktop_theme == NULL)
     desktop_theme = g_strdup ("Adwaita");
+  if (desktop_icons == NULL)
+    g_object_get (gtk, "gtk-icon-theme-name", &desktop_icons, NULL);
 
   base = g_strdup (desktop_theme);
   if (g_str_has_suffix (base, "-dark") || g_str_has_suffix (base, "-Dark"))
@@ -117,9 +120,23 @@ apply_dark_theme (void)
   g_free (theme);
   g_free (base);
 
-  if (icon_theme_installed (dark ? "Manzolo-Dark" : "Manzolo"))
+  {
+    const gchar  *manzolo = dark ? "Manzolo-Dark" : "Manzolo";
+    gboolean      installed = icon_theme_installed (manzolo);
+    GApplication *app = g_application_get_default ();
+    GAction      *choice = app != NULL
+                               ? g_action_map_lookup_action (
+                                     G_ACTION_MAP (app), "manzolo-icons")
+                               : NULL;
+
+    /* Offered only when there is something to switch to. */
+    if (choice != NULL)
+      g_simple_action_set_enabled (G_SIMPLE_ACTION (choice), installed);
     g_object_set (gtk, "gtk-icon-theme-name",
-                  dark ? "Manzolo-Dark" : "Manzolo", NULL);
+                  installed && settings_get ()->manzolo_icons ? manzolo
+                                                              : desktop_icons,
+                  NULL);
+  }
 }
 
 static void
@@ -149,6 +166,8 @@ toggle_setting (const gchar *action_name)
     return &s->line_endings;
   if (g_str_equal (action_name, "dark-theme"))
     return &s->dark_theme;
+  if (g_str_equal (action_name, "manzolo-icons"))
+    return &s->manzolo_icons;
   return NULL;
 }
 
@@ -692,6 +711,7 @@ static const GActionEntry app_actions[] = {
   { "line-endings", NULL, NULL, "false", on_toggle_changed },
   { "toolbar", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
+  { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
 };
 
 /* ---- menu bar and shortcuts -------------------------------------------- */
@@ -779,6 +799,7 @@ setup_menubar (GtkApplication *app)
     { "_Highlight Current Line", "app.highlight-line" },
     { "Show _Invisible Characters", "app.line-endings" },
     { "_Dark Theme", "app.dark-theme" },
+    { "_Manzolo Icons", "app.manzolo-icons" },
     { "_Font…", "app.font" },
     { "_Colors…", "app.colors" },
     { NULL },
@@ -881,7 +902,7 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = {
     "wrap", "line-numbers", "highlight-line", "line-endings", "toolbar",
-    "dark-theme"
+    "dark-theme", "manzolo-icons"
   };
   gchar *path = settings_default_path ();
   gsize  i;
