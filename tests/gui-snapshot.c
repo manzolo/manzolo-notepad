@@ -15,6 +15,7 @@
 #include <utime.h>
 
 #include "app.h"
+#include "changes.h"
 #include "compare.h"
 #include "document.h"
 #include "positions.h"
@@ -1060,6 +1061,134 @@ win_state (const gchar *name)
   return on;
 }
 
+/* Every icon of the toolbar is found in the icon theme in use: none is
+ * GTK's "missing" sign. The names not found go to stderr. */
+static gboolean
+toolbar_icons_found (void)
+{
+  GtkWidget *toolbar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  gboolean   all = TRUE;
+  gint       i, n;
+
+  if (toolbar == NULL)
+    return FALSE;
+  n = gtk_toolbar_get_n_items (GTK_TOOLBAR (toolbar));
+  for (i = 0; i < n; i++)
+    {
+      GtkToolItem *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (toolbar), i);
+      GtkWidget   *widget;
+      GIcon       *icon = NULL;
+      GtkIconInfo *info;
+
+      if (!GTK_IS_TOOL_BUTTON (item))
+        continue;
+      widget = gtk_tool_button_get_icon_widget (GTK_TOOL_BUTTON (item));
+      if (widget != NULL && GTK_IS_IMAGE (widget) &&
+          gtk_image_get_storage_type (GTK_IMAGE (widget)) == GTK_IMAGE_GICON)
+        {
+          gtk_image_get_gicon (GTK_IMAGE (widget), &icon, NULL);
+          g_object_ref (icon);
+        }
+      else
+        icon = g_themed_icon_new (
+            gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (item)));
+      info = gtk_icon_theme_lookup_by_gicon (gtk_icon_theme_get_default (),
+                                             icon, 24, 0);
+      if (info == NULL)
+        {
+          gchar *names = g_icon_to_string (icon);
+
+          g_printerr ("no icon in the theme for %s\n", names);
+          g_free (names);
+          all = FALSE;
+        }
+      g_clear_object (&info);
+      g_object_unref (icon);
+    }
+  return all;
+}
+
+/* Edit > Preferences, one choice set, the dialog closed. */
+static void
+set_preference (const gchar *label, gboolean on)
+{
+  GtkWidget *dialog, *check;
+
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preferences", NULL);
+  dialog = find_toplevel (GTK_TYPE_DIALOG);
+  CHECK (dialog != NULL);
+  if (dialog == NULL)
+    return;
+  check = find_widget (dialog, is_toggle_labelled, label);
+  CHECK (check != NULL);
+  if (check != NULL)
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), on);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+}
+
+/* Where the cursor is in the text of a tab, in characters. */
+static gint
+cursor_offset_of (GtkWidget *tab)
+{
+  GtkTextBuffer *text = gtk_text_view_get_buffer (
+      GTK_TEXT_VIEW (find_descendant (tab, GTK_TYPE_TEXT_VIEW)));
+  GtkTextIter    at;
+
+  gtk_text_buffer_get_iter_at_mark (text, &at,
+                                    gtk_text_buffer_get_insert (text));
+  return gtk_text_iter_get_offset (&at);
+}
+
+static gchar *changes_seen;   /* what the last Show Changes showed */
+static gboolean changes_pictured;
+
+/* In the Show Changes dialog: what it shows, then a button. */
+static gboolean
+look_and_click (gpointer label)
+{
+  GtkWidget *dialog = find_toplevel (GTK_TYPE_DIALOG);
+  GtkWidget *view = dialog != NULL
+                        ? g_object_get_data (G_OBJECT (dialog),
+                                             "notepad-changes-view")
+                        : NULL;
+
+  g_clear_pointer (&changes_seen, g_free);
+  if (view != NULL)
+    changes_seen = changes_view_get_text (view);
+  /* The first time, a picture of it. */
+  if (dialog != NULL && !changes_pictured)
+    {
+      gint             width = gtk_widget_get_allocated_width (dialog);
+      gint             height = gtk_widget_get_allocated_height (dialog);
+      cairo_surface_t *surface =
+          cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+      cairo_t         *cr = cairo_create (surface);
+      gchar           *path = g_build_filename (out_dir, "41-changes.png",
+                                                NULL);
+
+      gtk_widget_draw (dialog, cr);
+      CHECK (cairo_surface_write_to_png (surface, path) ==
+             CAIRO_STATUS_SUCCESS);
+      g_print ("%s  (%s)\n", path, gtk_window_get_title (GTK_WINDOW (dialog)));
+      g_free (path);
+      cairo_destroy (cr);
+      cairo_surface_destroy (surface);
+      changes_pictured = TRUE;
+    }
+  return click (label);
+}
+
+/* Does the text in front start with `prefix`? */
+static gboolean
+text_is_prefix (const gchar *prefix)
+{
+  gchar   *text = buffer_text (buffer ());
+  gboolean yes = g_str_has_prefix (text, prefix);
+
+  g_free (text);
+  return yes;
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -1075,6 +1204,7 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* a file just opened: one document, no tab bar */
+      CHECK (toolbar_icons_found ());
       /* The desktop's icons; Manzolo is not installed here, so it is not
        * offered, and asking for it changes nothing. */
       {
@@ -1455,7 +1585,20 @@ next_step (gpointer user_data)
         text = gtk_text_buffer_get_text (kept, &s0, &e0, TRUE);
         CHECK (g_str_has_prefix (text, "Changed: Manzolo"));
         g_free (text);
+        /* The cursor where it was: after what was typed in the new tab. */
+        CHECK (cursor_offset_of (gtk_notebook_get_nth_page (tabs, 1)) ==
+               (gint) g_utf8_strlen ("kept\tacross restarts\n", -1));
         gtk_widget_destroy (again);
+
+        /* Preferences, "Reopen files where they were left" off: the tabs
+         * of the session come back at their start. */
+        settings_get ()->reopen_where_left = FALSE;
+        again = notepad_window_new (app);
+        CHECK (notepad_window_restore_session (again) == 2);
+        tabs = GTK_NOTEBOOK (find_descendant (again, GTK_TYPE_NOTEBOOK));
+        CHECK (cursor_offset_of (gtk_notebook_get_nth_page (tabs, 1)) == 0);
+        gtk_widget_destroy (again);
+        settings_get ()->reopen_where_left = TRUE;
         gtk_window_present (GTK_WINDOW (main_window));
 
         /* Closing the tab is the user's choice: it asks, and the session
@@ -2223,6 +2366,34 @@ next_step (gpointer user_data)
         editor_get_cursor (editor (), &line, &column);
         CHECK (line == 4 && column == 1);
 
+        /* Edit > Preferences: "Reopen files where they were left" off,
+         * kept in the settings file; the file opens at its start. */
+        CHECK (settings_get ()->reopen_where_left);
+        set_preference ("_Reopen files where they were left", FALSE);
+        CHECK (!settings_get ()->reopen_where_left);
+        {
+          gchar *ini = settings_default_path ();
+
+          gchar *text = NULL;
+
+          CHECK (g_file_get_contents (ini, &text, NULL, NULL) &&
+                 strstr (text, "reopen-where-left=false") != NULL);
+          g_free (text);
+          g_free (ini);
+        }
+        win_action ("close-tab");
+        open_file (windows_path);
+        editor_get_cursor (editor (), &line, &column);
+        CHECK (line == 1 && column == 1);
+        /* Where it is left is still kept, for when the choice is on
+         * again: then it opens there. */
+        editor_set_cursor (editor (), 3, 2);
+        win_action ("close-tab");
+        set_preference ("_Reopen files where they were left", TRUE);
+        open_file (windows_path);
+        editor_get_cursor (editor (), &line, &column);
+        CHECK (line == 3 && column == 2);
+
         /* Far down a file of long lines: there, in sight, the page not
          * moved sideways. */
         {
@@ -2419,6 +2590,96 @@ next_step (gpointer user_data)
       }
       break;
 
+    case 41:    /* File > Show Changes: the changes not saved, then decided */
+      {
+        gchar       *dir = g_path_get_dirname (sample_path);
+        gchar       *path = g_build_filename (dir, "changes.txt", NULL);
+        GString     *lines = g_string_new (NULL);
+        GtkTextIter  start, end;
+        gint         k;
+
+        for (k = 1; k <= 20; k++)
+          g_string_append_printf (lines, "line %02d\n", k);
+        g_file_set_contents (path, lines->str, -1, NULL);
+        open_file (path);
+        CHECK (!win_action_enabled ("show-changes"));   /* nothing yet */
+
+        /* Line 10 changed, a line added at the end. */
+        gtk_text_buffer_get_iter_at_line (buffer (), &start, 9);
+        end = start;
+        gtk_text_iter_forward_to_line_end (&end);
+        gtk_text_buffer_delete (buffer (), &start, &end);
+        gtk_text_buffer_insert (buffer (), &start, "line 10 changed", -1);
+        gtk_text_buffer_get_end_iter (buffer (), &end);
+        gtk_text_buffer_insert (buffer (), &end, "added\n", -1);
+        CHECK (win_action_enabled ("show-changes"));
+        CHECK (has_accel ("win.show-changes", "<Primary><Shift>d"));
+
+        /* Looked at, and closed: what it showed, and nothing changed. */
+        g_timeout_add (300, look_and_click, (gpointer) "_Close");
+        win_action ("show-changes");
+        CHECK (changes_seen != NULL);
+        if (changes_seen != NULL)
+          {
+            CHECK (strstr (changes_seen, "   10       − line 10\n") != NULL);
+            CHECK (strstr (changes_seen,
+                           "         10 + line 10 changed\n") != NULL);
+            CHECK (strstr (changes_seen, "         21 + added\n") != NULL);
+            /* Lines 1 to 6 folded, 7 to 9 shown before the change. */
+            CHECK (strstr (changes_seen, "⋯ 6 unchanged lines") != NULL);
+            CHECK (strstr (changes_seen, "    7     7   line 07\n") != NULL);
+            CHECK (strstr (changes_seen, "line 06") == NULL);
+          }
+        CHECK (gtk_text_buffer_get_modified (buffer ()));
+        CHECK (file_contains (path, lines->str));
+
+        /* Saved from there. */
+        g_timeout_add (300, look_and_click, (gpointer) "_Save");
+        win_action ("show-changes");
+        CHECK (!gtk_text_buffer_get_modified (buffer ()));
+        {
+          gchar *now = NULL;
+
+          CHECK (g_file_get_contents (path, &now, NULL, NULL) &&
+                 strstr (now, "line 10 changed\n") != NULL &&
+                 g_str_has_suffix (now, "added\n"));
+          g_free (now);
+        }
+        CHECK (!win_action_enabled ("show-changes"));
+
+        /* Another change, discarded: the text is the file's again. */
+        gtk_text_buffer_get_start_iter (buffer (), &start);
+        gtk_text_buffer_insert (buffer (), &start, "throw away\n", -1);
+        g_timeout_add (300, look_and_click, (gpointer) "_Discard Changes");
+        win_action ("show-changes");
+        CHECK (changes_seen != NULL &&
+               strstr (changes_seen, "+ throw away\n") != NULL);
+        CHECK (!gtk_text_buffer_get_modified (buffer ()));
+        CHECK (!text_is_prefix ("throw away"));
+
+        /* Closing the tab with changes: Show Changes in the question,
+         * Discard Changes there, and the tab goes, the file untouched. */
+        gtk_text_buffer_get_start_iter (buffer (), &start);
+        gtk_text_buffer_insert (buffer (), &start, "not this either\n", -1);
+        click_later ("Show C_hanges…");
+        g_timeout_add (600, look_and_click, (gpointer) "_Discard Changes");
+        win_action ("close-tab");
+        CHECK (changes_seen != NULL &&
+               strstr (changes_seen, "+ not this either\n") != NULL);
+        CHECK (!tab_shows (path));
+        {
+          gchar *now = NULL;
+
+          CHECK (g_file_get_contents (path, &now, NULL, NULL) &&
+                 !g_str_has_prefix (now, "not this either"));
+          g_free (now);
+        }
+        g_string_free (lines, TRUE);
+        g_free (path);
+        g_free (dir);
+      }
+      break;
+
     case 34:    /* File > Make Default Text Editor: asked first, then done */
       {
         GtkWidget *dialog;
@@ -2450,12 +2711,22 @@ next_step (gpointer user_data)
       break;
 
     default:
-      /* Quitting does not stop to ask, though the text is modified: it is
-       * kept for the next start (the script looks for it). A question
-       * here would hang the run. */
+      /* Unsaved changes: closing says so first (Preferences, on by
+       * default), and kept them all the same (the script looks for
+       * them). */
       gtk_text_buffer_insert_at_cursor (buffer (), "typed before quitting",
                                         -1);
-      /* By the close button of the window; Quit is tried by the script. */
+      /* Quit, then thought better of: still running, the text there. */
+      click_later ("_Cancel");
+      g_action_group_activate_action (G_ACTION_GROUP (app), "quit", NULL);
+      CHECK (question_was_about ("unsaved changes"));
+      CHECK (window () != NULL);
+      CHECK (gtk_text_buffer_get_modified (buffer ()));
+      /* The close button of the window, then Close: the window goes, its
+       * tabs kept (main() and the script look); a shutdown (SIGTERM) is
+       * tried by the script, and never asks. */
+      g_clear_pointer (&dialog_question, g_free);
+      click_later ("_Close");
       gtk_window_close (GTK_WINDOW (window ()));
       return G_SOURCE_REMOVE;
     }
@@ -2552,6 +2823,12 @@ main (int argc, char **argv)
                 "gtk-cursor-blink", FALSE, NULL);
   g_application_run (G_APPLICATION (app), 2, app_argv);
   g_object_unref (app);
+
+  if (!question_was_about ("unsaved changes"))
+    {
+      g_printerr ("FAILED: closing with unsaved changes did not say so\n");
+      failures++;
+    }
 
   /* Closing the window kept where the cursor was in each file. */
   {

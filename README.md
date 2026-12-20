@@ -18,7 +18,15 @@ GTK itself. The interface is in English.
   text is kept aside (in `~/.local/share/manzolo-notepad/session/`) a
   moment after each change, so even a crash loses a second at most; they
   stay documents to be saved, with their `*`. Only closing a tab, which asks
-  first, lets one go. Starting with a file opens it next to them
+  first, lets one go. Starting with a file opens it next to them. Closing
+  the window or quitting with unsaved changes says so first, naming them,
+  with Cancel to save them (*Edit › Preferences…* turns that off); a
+  shutdown never waits for an answer
+- *File › Show Changes…* (Ctrl+Shift+D): what changed since the file was
+  saved, line by line, the lines removed in red and those added in green,
+  each change with three lines around it and the rest folded; from there
+  save, or discard the changes and go back to the file. Closing a tab with
+  changes offers it too, before deciding
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
 - Find (case is ignored), next and previous, going round at the end of the text
@@ -57,7 +65,8 @@ GTK itself. The interface is in English.
 - Every file opens again where it was left: line and column, with the
   page scrolled there. Kept for the last 500 files, in
   `~/.local/share/manzolo-notepad/positions.ini`, under a checksum of the
-  path rather than the path itself
+  path rather than the path itself. *Edit › Preferences…* can have every
+  file, and every tab of the last session, open at its start instead
 - Large files stay quick: above 50 MB a file opens read-only (*Edit
   Anyway* lifts it); above 200 MB it is read 4 MB at a time, on whole
   lines, and a slider moves along the file. A 500 MB log opens in under a
@@ -113,6 +122,7 @@ GTK itself. The interface is in English.
 | Ctrl+N / Ctrl+Shift+N | New tab / new window |
 | Ctrl+O | Open |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
+| Ctrl+Shift+D | Show the changes not saved yet |
 | F5 | Read the file again from disk |
 | Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
@@ -196,6 +206,8 @@ src/app.c        the application: actions, menu bar, shortcuts, settings
 src/window.c     a window: the tabs, opening and saving, the status bar
 src/document.c   a document: its file, its views, the watch on the disk
 src/compare.c    two documents side by side, scrolling together
+src/changes.c    the changes not saved yet, coloured, for File › Show Changes
+src/diff.c       what changed between two texts, line by line (Myers)
 src/editor.c     the text area: line numbers, current line, line endings,
                  the column selection on screen
 src/column.c     what the column selection does to the text

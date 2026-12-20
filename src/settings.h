@@ -19,6 +19,10 @@ typedef struct {
   gboolean toolbar;       /* the bar of icons under the menus */
   gboolean dark_theme;
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
+  /* A file opens again where it was left (else at its start). */
+  gboolean reopen_where_left;
+  /* Closing with unsaved changes says so first (they are kept anyway). */
+  gboolean warn_unsaved;
   gint     font_size;     /* points */
   /* Empty: the desktop's monospace font. */
   gchar    font_family[SETTINGS_FONT_FAMILY_MAX];

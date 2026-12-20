@@ -51,6 +51,10 @@ void notepad_window_set_folder_opener (NotepadFolderOpener opener);
  * FALSE if it could not be opened, or it is the one in front. */
 gboolean notepad_window_compare_with (GtkWidget *window, GFile *file);
 
+/* Before quitting with unsaved changes, when the preferences ask for it:
+ * says they are kept for the next start, and asks. TRUE to go on. */
+gboolean notepad_window_confirm_unsaved (GtkApplication *app);
+
 /* How many documents are open. */
 gint notepad_window_get_n_documents (GtkWidget *window);
 

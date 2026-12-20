@@ -43,6 +43,8 @@ test_defaults (void)
   g_assert_false (s.line_endings);
   g_assert_false (s.dark_theme);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
+  g_assert_true (s.reopen_where_left);
+  g_assert_true (s.warn_unsaved);
   g_assert_cmpint (s.font_size, ==, 11);
   g_assert_cmpint (s.width, ==, 800);
   g_assert_cmpint (s.height, ==, 600);
@@ -61,6 +63,8 @@ test_round_trip (void)
   saved.line_endings = TRUE;
   saved.dark_theme = TRUE;
   saved.manzolo_icons = TRUE;
+  saved.reopen_where_left = FALSE;
+  saved.warn_unsaved = FALSE;
   saved.font_size = 14;
   saved.width = 1024;
   saved.height = 700;
@@ -78,6 +82,8 @@ test_round_trip (void)
   g_assert_true (loaded.line_endings);
   g_assert_true (loaded.dark_theme);
   g_assert_true (loaded.manzolo_icons);
+  g_assert_false (loaded.reopen_where_left);
+  g_assert_false (loaded.warn_unsaved);
   g_assert_cmpint (loaded.font_size, ==, 14);
   g_assert_cmpint (loaded.width, ==, 1024);
   g_assert_cmpint (loaded.height, ==, 700);

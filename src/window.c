@@ -2,6 +2,7 @@
 #include "window.h"
 
 #include "app.h"
+#include "changes.h"
 #include "compare.h"
 #include "positions.h"
 #include "document.h"
@@ -20,7 +21,9 @@ enum {
   RESPONSE_SAVE = 1,
   RESPONSE_DISCARD,
   RESPONSE_RELOAD,
-  RESPONSE_OVERWRITE
+  RESPONSE_OVERWRITE,
+  RESPONSE_CLOSE,
+  RESPONSE_SHOW_CHANGES
 };
 
 typedef struct {
@@ -326,6 +329,8 @@ update_tab_label (Document *d)
   g_free (name);
 }
 
+static gboolean has_changes_to_show (Document *d);
+
 /* Title, status bar and the actions that depend on the document in front. */
 static void
 update_window (NotepadWindow *w)
@@ -408,6 +413,7 @@ update_window (NotepadWindow *w)
   set_action_enabled (w, "hex-view", !document_is_binary (d) &&
                                           !document_is_windowed (d));
   set_action_enabled (w, "compare", compare_of (d) == NULL);
+  set_action_enabled (w, "show-changes", has_changes_to_show (d));
 
   hex = g_action_map_lookup_action (G_ACTION_MAP (w->window), "hex-view");
   g_simple_action_set_state (G_SIMPLE_ACTION (hex),
@@ -576,6 +582,10 @@ recall_position (Document *d)
 
   if (file == NULL || document_is_windowed (d) || document_is_binary (d))
     return;
+  /* Preferences: every file at its start. Where it was is still kept, for
+   * when the choice is turned back. */
+  if (!settings_get ()->reopen_where_left)
+    return;
   path = g_file_get_path (file);
   if (path != NULL && positions_recall (NULL, path, &line, &column))
     editor_set_cursor (document_get_editor (d), line, column);
@@ -702,6 +712,99 @@ save (NotepadWindow *w, Document *d)
   return ok;
 }
 
+/* ---- the changes not saved yet ----------------------------------------- */
+
+/* Can the changes of `d` be shown: modified, with a file to compare. */
+static gboolean
+has_changes_to_show (Document *d)
+{
+  return d != NULL && document_is_modified (d) &&
+         document_get_file (d) != NULL && !document_is_binary (d) &&
+         !document_is_windowed (d);
+}
+
+/* The text of `d` beside what its file holds, removed lines in red and
+ * added ones in green; Save, Discard Changes or Close. Returns
+ * RESPONSE_SAVE, RESPONSE_DISCARD or GTK_RESPONSE_CLOSE. */
+static gint
+show_changes (NotepadWindow *w, Document *d)
+{
+  GError    *error = NULL;
+  gchar     *saved = NULL, *encoding = NULL, *now, *name, *title;
+  gchar     *summary = NULL;
+  GtkWidget *dialog, *view, *label, *box, *button;
+  gint       response;
+
+  if (!fileio_load (document_get_file (d), &saved, &encoding, NULL, &error))
+    {
+      show_error (w, "The saved file cannot be read", error);
+      g_error_free (error);
+      return GTK_RESPONSE_CLOSE;
+    }
+  now = editor_get_text (document_get_editor (d));
+  name = document_get_name (d);
+  title = g_strdup_printf ("Changes to “%s”", name);
+  dialog = gtk_dialog_new_with_buttons (
+      title, GTK_WINDOW (w->window),
+      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+      "_Discard Changes", RESPONSE_DISCARD, "_Close", GTK_RESPONSE_CLOSE,
+      "_Save", RESPONSE_SAVE, NULL);
+  button = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog),
+                                               RESPONSE_DISCARD);
+  style_answer (button, FALSE);
+  gtk_widget_set_tooltip_text (button, "Back to the saved file: the "
+                                       "changes are lost");
+  style_answer (gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog),
+                                                    RESPONSE_SAVE),
+                TRUE);
+  gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+  gtk_window_set_default_size (GTK_WINDOW (dialog), 760, 520);
+
+  view = changes_view_new (saved, now, &summary);
+  g_object_set_data (G_OBJECT (dialog), "notepad-changes-view", view);
+  label = gtk_label_new (NULL);
+  {
+    gchar *markup = g_markup_printf_escaped (
+        "<b>%s</b>\nThe saved file, and the text as it is now: "
+        "<span foreground=\"#d9534f\">− removed</span>, "
+        "<span foreground=\"#4caf50\">+ added</span>.",
+        summary);
+
+    gtk_label_set_markup (GTK_LABEL (label), markup);
+    g_free (markup);
+  }
+  gtk_label_set_xalign (GTK_LABEL (label), 0.0);
+  box = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
+  gtk_box_set_spacing (GTK_BOX (box), 8);
+  g_object_set (label, "margin-start", 12, "margin-end", 12, "margin-top", 10,
+                NULL);
+  gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), view, TRUE, TRUE, 0);
+  gtk_widget_show_all (box);
+
+  response = gtk_dialog_run (GTK_DIALOG (dialog));
+  gtk_widget_destroy (dialog);
+  g_free (summary);
+  g_free (title);
+  g_free (name);
+  g_free (now);
+  g_free (saved);
+  g_free (encoding);
+  return response == RESPONSE_SAVE || response == RESPONSE_DISCARD
+             ? response
+             : GTK_RESPONSE_CLOSE;
+}
+
+/* Discard Changes: the document as its file is, at once. */
+static void
+discard_changes (NotepadWindow *w, Document *d)
+{
+  GFile *file = g_object_ref (document_get_file (d));
+
+  load_into (w, d, file);
+  g_object_unref (file);
+}
+
 /* Before throwing a document away (close, reload). Returns TRUE when it is
  * safe to go on: nothing to lose, saved now, or the user said so. */
 static gboolean
@@ -720,11 +823,31 @@ confirm_discard (NotepadWindow *w, Document *d)
 
   name = document_get_name (d);
   question = g_strdup_printf ("Save the changes to “%s”?", name);
-  response = ask (w, question,
-                  "If you don't save, the changes will be lost.",
-                  "_Don't Save", RESPONSE_DISCARD,
-                  "_Cancel", GTK_RESPONSE_CANCEL,
-                  "_Save", RESPONSE_SAVE, NULL);
+  do
+    {
+      if (has_changes_to_show (d))
+        response = ask (w, question,
+                        "If you don't save, the changes will be lost.",
+                        "_Don't Save", RESPONSE_DISCARD,
+                        "_Cancel", GTK_RESPONSE_CANCEL,
+                        "Show C_hanges…", RESPONSE_SHOW_CHANGES,
+                        "_Save", RESPONSE_SAVE, NULL);
+      else
+        response = ask (w, question,
+                        "If you don't save, the changes will be lost.",
+                        "_Don't Save", RESPONSE_DISCARD,
+                        "_Cancel", GTK_RESPONSE_CANCEL,
+                        "_Save", RESPONSE_SAVE, NULL);
+      /* Looked at, then decided there; Close asks again. */
+      if (response == RESPONSE_SHOW_CHANGES)
+        {
+          gint seen = show_changes (w, d);
+
+          if (seen == RESPONSE_SAVE || seen == RESPONSE_DISCARD)
+            response = seen;
+        }
+    }
+  while (response == RESPONSE_SHOW_CHANGES);
   g_free (question);
   g_free (name);
 
@@ -1207,6 +1330,24 @@ on_compare (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_object_unref (file);
 }
 
+/* File > Show Changes…: then save, go back to the file, or go on. */
+static void
+on_show_changes (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  gint           response;
+
+  if (!has_changes_to_show (d))
+    return;
+  response = show_changes (w, d);
+  if (response == RESPONSE_SAVE)
+    save (w, d);
+  else if (response == RESPONSE_DISCARD)
+    discard_changes (w, d);
+}
+
 static void
 on_save (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
@@ -1620,6 +1761,7 @@ static const GActionEntry window_actions[] = {
   { "reload", on_reload },
   { "close-tab", on_close_tab },
   { "compare", on_compare },
+  { "show-changes", on_show_changes },
   { "close-others", on_close_others },
   { "close-right", on_close_right },
   { "copy-path", on_copy_path },
@@ -1882,7 +2024,9 @@ notepad_window_try_close (GtkWidget *window)
   if (app != NULL && windows != NULL && windows->next == NULL)
     {
       /* The last window: its tabs wait for the next start, unsaved
-       * changes included. */
+       * changes included; said first, when the preferences ask for it. */
+      if (!notepad_window_confirm_unsaved (app))
+        return FALSE;
       notepad_session_save_now (app);
       notepad_session_freeze ();
       destroy_window (w);
@@ -1946,7 +2090,10 @@ notepad_window_restore_session (GtkWidget *window)
         editor_replace_text (document_get_editor (d), tab->text);
       if (kept)
         {
-          editor_set_cursor_offset (document_get_editor (d), tab->cursor);
+          editor_set_cursor_offset (document_get_editor (d),
+                                    settings_get ()->reopen_where_left
+                                        ? tab->cursor
+                                        : 0);
           if ((gint) i == session->current)
             front = d;
           restored++;
@@ -2049,4 +2196,67 @@ notepad_window_compare_with (GtkWidget *window, GFile *file)
     }
   start_compare (w, d, other);
   return TRUE;
+}
+
+gboolean
+notepad_window_confirm_unsaved (GtkApplication *app)
+{
+  GPtrArray     *names = g_ptr_array_new_with_free_func (g_free);
+  NotepadWindow *front = NULL;
+  GString       *detail;
+  gchar         *question;
+  GList         *l;
+  guint          i;
+  gint           response;
+
+  if (!settings_get ()->warn_unsaved)
+    {
+      g_ptr_array_unref (names);
+      return TRUE;
+    }
+  /* The window last used first: the question goes over it. */
+  for (l = gtk_application_get_windows (app); l != NULL; l = l->next)
+    {
+      NotepadWindow *w = get_data (l->data);
+
+      if (w == NULL)
+        continue;
+      if (front == NULL)
+        front = w;
+      for (i = 0; i < w->documents->len; i++)
+        if (document_is_modified (g_ptr_array_index (w->documents, i)))
+          g_ptr_array_add (names, document_get_name (
+                                      g_ptr_array_index (w->documents, i)));
+    }
+  if (names->len == 0 || front == NULL)
+    {
+      g_ptr_array_unref (names);
+      return TRUE;
+    }
+
+  detail = g_string_new (NULL);
+  if (names->len == 1)
+    question = g_strdup_printf ("“%s” has unsaved changes",
+                                (gchar *) g_ptr_array_index (names, 0));
+  else
+    {
+      question = g_strdup_printf ("%u documents have unsaved changes",
+                                  names->len);
+      for (i = 0; i < names->len && i < 6; i++)
+        g_string_append_printf (detail, "%s“%s”", i > 0 ? ", " : "",
+                                (gchar *) g_ptr_array_index (names, i));
+      if (names->len > 6)
+        g_string_append_printf (detail, " and %u more", names->len - 6);
+      g_string_append (detail, ".\n\n");
+    }
+  g_string_append (detail,
+                   "They are not lost: the next start opens them again, "
+                   "changes included. To save them first, choose Cancel.");
+  response = ask (front, question, detail->str,
+                  "_Cancel", GTK_RESPONSE_CANCEL,
+                  "_Close", RESPONSE_CLOSE, NULL);
+  g_free (question);
+  g_string_free (detail, TRUE);
+  g_ptr_array_unref (names);
+  return response == RESPONSE_CLOSE;
 }

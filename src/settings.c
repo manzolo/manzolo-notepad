@@ -4,6 +4,7 @@
 #define GROUP_VIEW   "view"
 #define GROUP_WINDOW "window"
 #define GROUP_COLORS "colors"
+#define GROUP_FILES  "files"
 
 static Settings app_settings;
 static gboolean app_settings_ready = FALSE;
@@ -29,6 +30,8 @@ settings_set_defaults (Settings *s)
   s->toolbar = TRUE;
   s->dark_theme = FALSE;
   s->manzolo_icons = FALSE;
+  s->reopen_where_left = TRUE;
+  s->warn_unsaved = TRUE;
   s->font_size = SETTINGS_FONT_SIZE_DEFAULT;
   s->font_family[0] = '\0';
   s->width = 800;
@@ -111,6 +114,11 @@ settings_load_from (Settings *s, const gchar *path)
                                     s->dark_theme);
       s->manzolo_icons = read_boolean (kf, GROUP_VIEW, "manzolo-icons",
                                        s->manzolo_icons);
+      s->reopen_where_left = read_boolean (kf, GROUP_FILES,
+                                           "reopen-where-left",
+                                           s->reopen_where_left);
+      s->warn_unsaved = read_boolean (kf, GROUP_FILES, "warn-unsaved",
+                                      s->warn_unsaved);
       s->font_size = read_integer (kf, GROUP_VIEW, "font-size", s->font_size,
                                    SETTINGS_FONT_SIZE_MIN,
                                    SETTINGS_FONT_SIZE_MAX);
@@ -146,6 +154,9 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
+  g_key_file_set_boolean (kf, GROUP_FILES, "reopen-where-left",
+                          s->reopen_where_left);
+  g_key_file_set_boolean (kf, GROUP_FILES, "warn-unsaved", s->warn_unsaved);
   g_key_file_set_integer (kf, GROUP_VIEW, "font-size", s->font_size);
   g_key_file_set_string (kf, GROUP_VIEW, "font-family", s->font_family);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);

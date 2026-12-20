@@ -220,13 +220,18 @@ on_new_window (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 }
 
 /* Quitting keeps every tab of every window for the next start, unsaved
- * changes included: nothing to ask. */
+ * changes included. */
 static void
-quit_keeping_session (GtkApplication *app)
+quit_keeping_session (GtkApplication *app, gboolean ask)
 {
+  GList *windows, *l;
+
+  /* Quit says so first, if the preferences ask for it; a shutdown never
+   * waits for an answer. */
+  if (ask && !notepad_window_confirm_unsaved (app))
+    return;
   /* Closing a window changes the application's list: walk a copy. */
-  GList *windows = g_list_copy (gtk_application_get_windows (app));
-  GList *l;
+  windows = g_list_copy (gtk_application_get_windows (app));
 
   notepad_session_save_now (app);
   notepad_session_freeze ();
@@ -238,14 +243,14 @@ quit_keeping_session (GtkApplication *app)
 static void
 on_quit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  quit_keeping_session (user_data);
+  quit_keeping_session (user_data, TRUE);
 }
 
 /* The computer shutting down, or a kill: the same as Quit. */
 static gboolean
 on_terminate (gpointer user_data)
 {
-  quit_keeping_session (user_data);
+  quit_keeping_session (user_data, FALSE);
   return G_SOURCE_CONTINUE;
 }
 
@@ -590,6 +595,72 @@ on_font (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_free (now);
 }
 
+/* ---- preferences ------------------------------------------------------- */
+
+static void
+on_preference_toggled (GtkToggleButton *button, gpointer setting)
+{
+  *(gboolean *) setting = gtk_toggle_button_get_active (button);
+  save_settings_now ();
+}
+
+/* A choice, with what it means underneath in smaller words. */
+static GtkWidget *
+preference (const gchar *label, const gchar *meaning, gboolean *setting)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *check = gtk_check_button_new_with_mnemonic (label);
+  GtkWidget *words = gtk_label_new (meaning);
+
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), *setting);
+  g_signal_connect (check, "toggled", G_CALLBACK (on_preference_toggled),
+                    setting);
+  gtk_label_set_line_wrap (GTK_LABEL (words), TRUE);
+  gtk_label_set_max_width_chars (GTK_LABEL (words), 52);
+  gtk_label_set_xalign (GTK_LABEL (words), 0.0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (words),
+                               "dim-label");
+  g_object_set (words, "margin-start", 26, NULL);
+  gtk_box_pack_start (GTK_BOX (box), check, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), words, FALSE, FALSE, 0);
+  return box;
+}
+
+/* Edit > Preferences…: each choice takes effect, and is kept, at once. */
+static void
+on_preferences (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  Settings  *s = settings_get ();
+  GtkWidget *dialog = gtk_dialog_new_with_buttons (
+      "Preferences", gtk_application_get_active_window (user_data),
+      GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE, NULL);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+
+  g_object_set (box, "margin", 16, NULL);
+  gtk_box_pack_start (
+      GTK_BOX (box),
+      preference ("_Reopen files where they were left",
+                  "Line and column as they were when the file was closed, "
+                  "for files opened again and for the tabs of the last "
+                  "session. Off: every file opens at its start.",
+                  &s->reopen_where_left),
+      FALSE, FALSE, 0);
+  gtk_box_pack_start (
+      GTK_BOX (box),
+      preference ("_Warn about unsaved changes when closing",
+                  "Closing the window or quitting keeps unsaved changes "
+                  "for the next start anyway: this says so first, with a "
+                  "chance to save them.",
+                  &s->warn_unsaved),
+      FALSE, FALSE, 0);
+  gtk_box_pack_start (
+      GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), box,
+      TRUE, TRUE, 0);
+  g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy), NULL);
+  gtk_widget_show_all (dialog);
+}
+
 /* ---- the default text editor ------------------------------------------- */
 
 #define DESKTOP_ID "it.manzolo.Notepad.desktop"
@@ -702,6 +773,7 @@ static const GActionEntry app_actions[] = {
   { "quit", on_quit },
   { "about", on_about },
   { "shortcuts", on_shortcuts },
+  { "preferences", on_preferences },
   { "zoom-in", on_zoom_in },
   { "zoom-out", on_zoom_out },
   { "zoom-reset", on_zoom_reset },
@@ -765,6 +837,7 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "_Save", "win.save" },
     { "Save _As…", "win.save-as" },
+    { "Show C_hanges…", "win.show-changes" },
     { NULL },
     { "Make _Default Text Editor…", "app.make-default" },
     { NULL },
@@ -785,6 +858,8 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
     { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
+    { NULL },
+    { "Pr_eferences…", "app.preferences" },
   };
   static const MenuItem search_items[] = {
     { "_Find…", "win.find" },
@@ -847,6 +922,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.close", { "<Primary><Shift>w" } },
     { "win.hex-view", { "<Primary><Shift>x" } },
     { "win.fullscreen", { "F11" } },
+    { "win.show-changes", { "<Primary><Shift>d" } },
     { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
     { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
                             "<Primary>ISO_Left_Tab" } },
