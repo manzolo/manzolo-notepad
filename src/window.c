@@ -15,6 +15,7 @@
 #define WINDOW_DATA_KEY   "notepad-window"
 #define DOCUMENT_DATA_KEY "notepad-document"
 #define TAB_LABEL_KEY     "notepad-tab-label"
+#define TAB_CLOSE_KEY     "notepad-tab-close"   /* the stack in the × */
 #define COMPARE_DATA_KEY  "notepad-compare"
 #define APP_TITLE         "Manzolo Notepad"
 
@@ -427,6 +428,37 @@ set_tab_text (GtkWidget *label, const gchar *text, gint most)
   gtk_label_set_max_width_chars (GTK_LABEL (label), chars);
 }
 
+/* Unsaved changes in a tab: the name stands out and the × is a dot, as
+ * in most editors; the × comes back under the pointer. */
+static void
+show_tab_modified (GtkWidget *page, gboolean modified)
+{
+  GtkWidget *label = g_object_get_data (G_OBJECT (page), TAB_LABEL_KEY);
+  GtkWidget *close = g_object_get_data (G_OBJECT (page), TAB_CLOSE_KEY);
+  GtkWidget *button;
+
+  if (label == NULL || close == NULL)
+    return;
+  button = gtk_widget_get_parent (close);
+  if (modified)
+    gtk_style_context_add_class (gtk_widget_get_style_context (label),
+                                 "notepad-modified");
+  else
+    gtk_style_context_remove_class (gtk_widget_get_style_context (label),
+                                    "notepad-modified");
+  g_object_set_data (G_OBJECT (close), "modified",
+                     GINT_TO_POINTER (modified));
+  gtk_stack_set_visible_child_name (
+      GTK_STACK (close),
+      modified && !(gtk_widget_get_state_flags (button) &
+                    GTK_STATE_FLAG_PRELIGHT)
+          ? "dot"
+          : "close");
+  gtk_widget_set_tooltip_text (button, modified
+                                           ? "Close tab (unsaved changes)"
+                                           : "Close tab");
+}
+
 static void
 update_tab_label (Document *d)
 {
@@ -454,6 +486,8 @@ update_tab_label (Document *d)
           paths[i] = document_get_path (side[i]);
           g_free (plain);
         }
+      show_tab_modified (page_of (d), document_is_modified (side[0]) ||
+                                          document_is_modified (side[1]));
       text = g_strdup_printf ("%s ⇆ %s", names[0], names[1]);
       path = g_strdup_printf ("%s\n%s", paths[0], paths[1]);
       set_tab_text (label, text, 44);
@@ -471,6 +505,7 @@ update_tab_label (Document *d)
     return;
   name = document_get_name (d);
   path = document_get_path (d);
+  show_tab_modified (page_of (d), document_is_modified (d));
   text = g_strdup_printf ("%s%s", document_is_modified (d) ? "*" : "", name);
   set_tab_text (label, text, 28);
   gtk_widget_set_tooltip_text (label, path);
@@ -1131,13 +1166,29 @@ on_tab_close_clicked (GtkButton *button, gpointer user_data)
 static gboolean on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
                                      gpointer user_data);
 
+/* Under the pointer the dot is a × again: the button closes the tab. */
+static gboolean
+on_tab_close_crossing (GtkWidget *button, GdkEventCrossing *event,
+                       gpointer user_data)
+{
+  GtkWidget *close = user_data;
+  gboolean   modified = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (close),
+                                                            "modified"));
+
+  gtk_stack_set_visible_child_name (
+      GTK_STACK (close),
+      modified && event->type == GDK_LEAVE_NOTIFY ? "dot" : "close");
+  return FALSE;
+}
+
 static GtkWidget *
 build_tab_label (GtkWidget *page, Document *d)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
   GtkWidget *label = gtk_label_new ("");
-  GtkWidget *button = gtk_button_new_from_icon_name ("window-close-symbolic",
-                                                     GTK_ICON_SIZE_MENU);
+  GtkWidget *button = gtk_button_new ();
+  GtkWidget *close = gtk_stack_new ();
+  GtkWidget *dot = gtk_label_new ("●");
 
   /* As wide as the name, between bounds (set_tab_text): short names make
    * short tabs, a long one is cut in the middle. */
@@ -1146,12 +1197,26 @@ build_tab_label (GtkWidget *page, Document *d)
   gtk_widget_set_focus_on_click (button, FALSE);
   gtk_widget_set_tooltip_text (button, "Close tab");
   g_signal_connect (button, "clicked", G_CALLBACK (on_tab_close_clicked), d);
+  gtk_style_context_add_class (gtk_widget_get_style_context (dot),
+                               "notepad-modified-dot");
+  gtk_stack_add_named (GTK_STACK (close),
+                       gtk_image_new_from_icon_name ("window-close-symbolic",
+                                                     GTK_ICON_SIZE_MENU),
+                       "close");
+  gtk_stack_add_named (GTK_STACK (close), dot, "dot");
+  gtk_stack_set_homogeneous (GTK_STACK (close), TRUE);
+  gtk_container_add (GTK_CONTAINER (button), close);
+  g_signal_connect (button, "enter-notify-event",
+                    G_CALLBACK (on_tab_close_crossing), close);
+  g_signal_connect (button, "leave-notify-event",
+                    G_CALLBACK (on_tab_close_crossing), close);
 
   gtk_box_pack_start (GTK_BOX (box), label, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
   gtk_widget_show_all (box);
 
   g_object_set_data (G_OBJECT (page), TAB_LABEL_KEY, label);
+  g_object_set_data (G_OBJECT (page), TAB_CLOSE_KEY, close);
 
   {
     /* A box gets no clicks of its own: an event box around it does. */

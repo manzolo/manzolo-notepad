@@ -156,6 +156,44 @@ page (void)
       notebook (), gtk_notebook_get_current_page (notebook ()));
 }
 
+/* What the tab in front shows of unsaved changes: its name stands out,
+ * and its × is a dot (`dot`), or neither. */
+static gboolean
+tab_shows_modified (gboolean modified, const gchar *child)
+{
+  GtkWidget *tab = gtk_notebook_get_tab_label (notebook (), page ());
+  GtkWidget *name = find_descendant (tab, GTK_TYPE_LABEL);
+  GtkWidget *close = find_descendant (tab, GTK_TYPE_STACK);
+
+  return name != NULL && close != NULL &&
+         gtk_style_context_has_class (gtk_widget_get_style_context (name),
+                                      "notepad-modified") == modified &&
+         g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (close)),
+                    child) == 0;
+}
+
+/* The pointer onto the × of the tab in front, or off it. */
+static void
+cross_tab_close (gboolean enter)
+{
+  GtkWidget *tab = gtk_notebook_get_tab_label (notebook (), page ());
+  GtkWidget *button = find_descendant (tab, GTK_TYPE_BUTTON);
+  GdkEvent  *event = gdk_event_new (enter ? GDK_ENTER_NOTIFY
+                                          : GDK_LEAVE_NOTIFY);
+  gboolean   handled = FALSE;
+
+  event->crossing.window = g_object_ref (gtk_widget_get_window (window ()));
+  event->crossing.send_event = TRUE;
+  event->crossing.mode = GDK_CROSSING_NORMAL;
+  event->crossing.detail = GDK_NOTIFY_ANCESTOR;
+  /* Straight to the button: with one tab the row of tabs is hidden and
+   * the button not on screen. */
+  g_signal_emit_by_name (button, enter ? "enter-notify-event"
+                                       : "leave-notify-event",
+                         event, &handled);
+  gdk_event_free (event);
+}
+
 /* The text of the tab in front: its editor comes before its hexadecimal
  * view. */
 static GtkTextBuffer *
@@ -1295,12 +1333,21 @@ next_step (gpointer user_data)
       CHECK (gtk_text_buffer_get_modified (buffer ()));
       CHECK (title_starts_with ("*sample.txt"));
       CHECK (win_action_enabled ("undo"));
+      /* The tab says so too: a dot for its ×, a × again under the
+       * pointer. */
+      CHECK (tab_shows_modified (TRUE, "dot"));
+      cross_tab_close (TRUE);
+      CHECK (tab_shows_modified (TRUE, "close"));
+      cross_tab_close (FALSE);
+      CHECK (tab_shows_modified (TRUE, "dot"));
+      snapshot ("01b-modified-tab.png");
       break;
 
     case 3:     /* undo brings back the saved text: no longer modified */
       win_action ("undo");
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (title_starts_with ("sample.txt"));
+      CHECK (tab_shows_modified (FALSE, "close"));
       CHECK (win_action_enabled ("redo"));
       CHECK (text_is (SAMPLE));
       break;
@@ -2562,7 +2609,10 @@ next_step (gpointer user_data)
           CHECK (find_widget (gtk_notebook_get_tab_label (notebook (), page ()),
                               is_label_saying,
                               "first.txt ⇆ *second.txt") != NULL);
+          /* Either side changed: the tab of the two says so. */
+          CHECK (tab_shows_modified (TRUE, "dot"));
           gtk_text_buffer_set_modified (gtk_text_view_get_buffer (rv), FALSE);
+          CHECK (tab_shows_modified (FALSE, "close"));
         }
 
         /* Close Tab closes the side in use; the other stays, alone. */
