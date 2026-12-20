@@ -82,6 +82,226 @@ fileio_decode (const gchar  *data,
   return NULL;
 }
 
+/* ---- a large file, a part at a time -------------------------------------- */
+
+static gboolean
+is_utf16 (const gchar *encoding)
+{
+  return g_strcmp0 (encoding, FILEIO_UTF16LE) == 0 ||
+         g_strcmp0 (encoding, FILEIO_UTF16BE) == 0;
+}
+
+static gboolean
+is_utf8 (const gchar *encoding)
+{
+  return g_strcmp0 (encoding, FILEIO_UTF8) == 0 ||
+         g_strcmp0 (encoding, FILEIO_UTF8_BOM) == 0;
+}
+
+gsize
+fileio_unit_size (const gchar *encoding)
+{
+  return is_utf16 (encoding) ? 2 : 1;
+}
+
+/* The UTF-16 unit at `p`, in the order of `encoding`. */
+static guint
+utf16_unit (const gchar *data, gsize p, const gchar *encoding)
+{
+  const guchar *b = (const guchar *) data + p;
+
+  return g_strcmp0 (encoding, FILEIO_UTF16LE) == 0 ? (guint) (b[0] | b[1] << 8)
+                                                   : (guint) (b[0] << 8 | b[1]);
+}
+
+static gboolean
+is_newline_at (const gchar *data, gsize p, const gchar *encoding)
+{
+  if (is_utf16 (encoding))
+    return utf16_unit (data, p, encoding) == '\n';
+  return data[p] == '\n';
+}
+
+/* The first place at or after `p` where a character starts. */
+static gsize
+start_of_character (const gchar *data, gsize length, const gchar *encoding,
+                    gsize p)
+{
+  if (is_utf16 (encoding))
+    {
+      guint unit;
+
+      if (p + 2 > length)
+        return length;
+      unit = utf16_unit (data, p, encoding);
+      return unit >= 0xDC00 && unit <= 0xDFFF ? p + 2 : p;   /* low half */
+    }
+  if (is_utf8 (encoding))
+    {
+      gsize n = 0;
+
+      while (p < length && n < 3 && ((guchar) data[p] & 0xC0) == 0x80)
+        p++, n++;
+    }
+  return MIN (p, length);
+}
+
+/* The last place, not before `from`, where a character ends. */
+static gsize
+end_of_character (const gchar *data, gsize from, gsize length,
+                  const gchar *encoding)
+{
+  if (is_utf16 (encoding))
+    {
+      gsize end = from + (length - from) / 2 * 2;
+      guint unit;
+
+      if (end < from + 2)
+        return end;
+      unit = utf16_unit (data, end - 2, encoding);
+      return unit >= 0xD800 && unit <= 0xDBFF ? end - 2 : end;  /* high half */
+    }
+  if (is_utf8 (encoding))
+    {
+      gsize  i = length, n = 0;
+      guchar lead;
+
+      while (i > from && n < 3 && ((guchar) data[i - 1] & 0xC0) == 0x80)
+        i--, n++;
+      if (i == from)
+        return length;
+      lead = (guchar) data[i - 1];
+      if (lead >= 0xC0)
+        {
+          gsize needed = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+
+          if (n + 1 < needed)
+            return i - 1;       /* the character is cut: left out */
+        }
+    }
+  return length;
+}
+
+const gchar *
+fileio_window_encoding (const gchar *data, gsize length)
+{
+  const guchar *bytes = (const guchar *) data;
+  gsize         end;
+  gsize         i;
+
+  if (length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+    return FILEIO_UTF16LE;
+  if (length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+    return FILEIO_UTF16BE;
+  if (memchr (data, '\0', length) != NULL)
+    return NULL;
+  if (length >= 3 && memcmp (data, utf8_bom, 3) == 0)
+    return FILEIO_UTF8_BOM;
+  end = end_of_character (data, 0, length, FILEIO_UTF8);
+  if (g_utf8_validate (data, (gssize) end, NULL))
+    return FILEIO_UTF8;
+  for (i = 0; i < G_N_ELEMENTS (legacy_encodings); i++)
+    {
+      gchar *text = g_convert (data, (gssize) length, "UTF-8",
+                               legacy_encodings[i], NULL, NULL, NULL);
+
+      if (text != NULL)
+        {
+          g_free (text);
+          return legacy_encodings[i];
+        }
+    }
+  return NULL;
+}
+
+void
+fileio_window_cut (const gchar *data,
+                   gsize        length,
+                   const gchar *encoding,
+                   gboolean     head,
+                   gboolean     tail,
+                   gsize       *skip,
+                   gsize       *keep)
+{
+  gsize unit = fileio_unit_size (encoding);
+  gsize whole = length - length % unit;       /* whole units only */
+  gsize from = 0, to = whole;
+  gsize i;
+
+  if (head)
+    {
+      from = whole;
+      for (i = 0; i + unit <= whole; i += unit)
+        if (is_newline_at (data, i, encoding))
+          {
+            from = i + unit;
+            break;
+          }
+    }
+  else if (is_utf16 (encoding) && whole >= 2)
+    from = 2;                                   /* the byte order mark */
+  else if (g_strcmp0 (encoding, FILEIO_UTF8_BOM) == 0 && length >= 3 &&
+           memcmp (data, utf8_bom, 3) == 0)
+    from = 3;
+
+  if (tail)
+    {
+      to = from;
+      for (i = whole; i >= from + unit; i -= unit)
+        if (is_newline_at (data, i - unit, encoding))
+          {
+            to = i;
+            break;
+          }
+    }
+
+  if (to <= from && (head || tail))
+    {
+      /* No whole line: one long line, cut between characters. */
+      if (head)
+        from = start_of_character (data, whole, encoding, MIN (unit, whole));
+      to = tail ? end_of_character (data, from, whole, encoding) : whole;
+      to = MAX (to, from);
+    }
+  *skip = from;
+  *keep = to;
+}
+
+gchar *
+fileio_decode_as (const gchar  *data,
+                  gsize         length,
+                  const gchar  *encoding,
+                  GError      **error)
+{
+  gchar *text;
+  gsize  text_length = 0;
+
+  if (encoding == NULL ||
+      (!is_utf16 (encoding) && memchr (data, '\0', length) != NULL))
+    goto binary;
+  if (is_utf8 (encoding))
+    {
+      if (!g_utf8_validate (data, (gssize) length, NULL))
+        goto binary;
+      return g_strndup (data, length);
+    }
+  text = g_convert (data, (gssize) length, "UTF-8", encoding, NULL,
+                    &text_length, NULL);
+  if (text == NULL)
+    goto binary;
+  if (memchr (text, '\0', text_length) != NULL)
+    {
+      g_free (text);
+      goto binary;
+    }
+  return text;
+
+binary:
+  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                       "The file holds binary data, not text");
+  return NULL;
+}
+
 gchar *
 fileio_encode (const gchar  *text,
                const gchar  *encoding,

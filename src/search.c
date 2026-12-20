@@ -13,7 +13,18 @@ struct _SearchBar {
   GtkWidget *status;
   GtkWidget *replace_row;
   GtkWidget *replace_entry;
+  GtkWidget *replace_button;
+  GtkWidget *replace_all_button;
 };
+
+/* Can the text of the editor be changed? A large file is shown read-only,
+ * and the replace row, open from another tab, must not change it. */
+static gboolean
+can_replace (SearchBar *sb)
+{
+  return sb->editor != NULL &&
+         gtk_text_view_get_editable (editor_get_view (sb->editor));
+}
 
 static gchar *
 swap_all (const gchar *text, const gchar *const *from, const gchar *const *to)
@@ -350,8 +361,12 @@ on_replace (GtkWidget *widget, gpointer user_data)
   gchar         *needle, *replacement;
   gboolean       wrapped = FALSE;
 
-  if (sb->editor == NULL ||
-      *gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
+  if (!can_replace (sb))
+    {
+      set_status (sb, "This file is read-only", TRUE);
+      return;
+    }
+  if (*gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
     return;
   buffer = editor_get_buffer (sb->editor);
   needle = box_text (sb, sb->entry);
@@ -376,8 +391,12 @@ on_replace_all (GtkWidget *widget, gpointer user_data)
   guint        count;
   gchar       *message;
 
-  if (sb->editor == NULL ||
-      *gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
+  if (!can_replace (sb))
+    {
+      set_status (sb, "This file is read-only", TRUE);
+      return;
+    }
+  if (*gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
     return;
   needle = box_text (sb, sb->entry);
   replacement = box_text (sb, sb->replace_entry);
@@ -420,6 +439,8 @@ search_bar_new (Editor *editor)
                                   "Replace with");
   replace = gtk_button_new_with_mnemonic ("_Replace");
   replace_all = gtk_button_new_with_mnemonic ("Replace _All");
+  sb->replace_button = replace;
+  sb->replace_all_button = replace_all;
   gtk_widget_set_tooltip_text (replace,
                                "Replace this match and find the next (Enter)");
   sb->replace_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
@@ -487,6 +508,19 @@ void
 search_bar_set_editor (SearchBar *sb, Editor *editor)
 {
   sb->editor = editor;
+  search_bar_update (sb);
+}
+
+void
+search_bar_update (SearchBar *sb)
+{
+  gboolean allowed;
+
+  if (sb == NULL)
+    return;
+  allowed = can_replace (sb);
+  gtk_widget_set_sensitive (sb->replace_button, allowed);
+  gtk_widget_set_sensitive (sb->replace_all_button, allowed);
 }
 
 void

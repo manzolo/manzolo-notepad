@@ -48,6 +48,7 @@ static GtkApplication *app;
 static const gchar    *out_dir;
 static gchar          *sample_path, *windows_path, *binary_path, *new_path;
 static gchar          *medium_path, *large_path, *wide_path;
+static gchar          *utf16_path, *long_path, *grow_path;
 static gint            failures;
 static guint           step;
 
@@ -111,6 +112,14 @@ is_label_saying (GtkWidget *widget, gconstpointer text)
 {
   return GTK_IS_LABEL (widget) && gtk_widget_get_mapped (widget) &&
          g_strcmp0 (gtk_label_get_text (GTK_LABEL (widget)), text) == 0;
+}
+
+static gboolean
+is_entry_with_placeholder (GtkWidget *widget, gconstpointer text)
+{
+  return GTK_IS_ENTRY (widget) &&
+         g_strcmp0 (gtk_entry_get_placeholder_text (GTK_ENTRY (widget)),
+                    text) == 0;
 }
 
 static GtkWidget *
@@ -1820,6 +1829,11 @@ next_step (gpointer user_data)
 
         g_action_group_activate_action (G_ACTION_GROUP (app), "font", NULL);
         dialog = find_toplevel (GTK_TYPE_FONT_CHOOSER_DIALOG);
+        /* No faces to choose: they would not be applied. */
+        CHECK (dialog != NULL &&
+               gtk_font_chooser_get_level (GTK_FONT_CHOOSER (dialog)) ==
+                   (GTK_FONT_CHOOSER_LEVEL_FAMILY |
+                    GTK_FONT_CHOOSER_LEVEL_SIZE));
         CHECK (dialog != NULL);
         if (dialog != NULL && other != NULL)
           {
@@ -1941,7 +1955,143 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 38:    /* a file opened again: the cursor where it was left */
+    case 38:    /* read a part at a time: any encoding, a long line, failures */
+      {
+        Document  *d;
+        guint64    start, end, total;
+        GtkWidget *replace_all;
+        gchar     *before;
+        GError    *error = NULL;
+
+        document_set_large_limits (1000, 4000, 1000);
+
+        /* Byte 1, inside the first line: the next line, as anywhere else. */
+        open_file (large_path);
+        d = notepad_window_get_current_document (window ());
+        document_seek (d, 1);
+        document_get_window (d, &start, NULL, NULL);
+        CHECK (start == 10 && g_str_has_prefix (text (), "line 0001\n"));
+
+        /* A reading that fails leaves the document as it was: its file. */
+        g_chmod (large_path, 0);
+        {
+          GFile *file = g_file_new_for_path (large_path);
+
+          CHECK (!document_load (d, file, &error));
+          g_clear_error (&error);
+          g_object_unref (file);
+        }
+        g_chmod (large_path, 0644);
+        CHECK (document_get_file (d) != NULL && tab_shows (large_path) &&
+               document_is_windowed (d));
+
+        /* The replace row, open in another tab, does not change it. */
+        open_file (sample_path);
+        win_action ("replace");
+        gtk_entry_set_text (
+            GTK_ENTRY (find_descendant (window (), GTK_TYPE_SEARCH_ENTRY)),
+            "line");
+        replace_all = find_widget (window (), is_button_labelled,
+                                   "Replace _All");
+        CHECK (replace_all != NULL && gtk_widget_get_sensitive (replace_all));
+        open_file (large_path);
+        before = g_strdup (text ());
+        CHECK (!gtk_widget_get_sensitive (replace_all));
+        gtk_button_clicked (GTK_BUTTON (replace_all));  /* as a key would */
+        gtk_widget_activate (find_widget (window (), is_entry_with_placeholder,
+                                          "Replace with"));
+        CHECK (g_strcmp0 (text (), before) == 0 && !document_is_modified (d));
+        g_free (before);
+        open_file (sample_path);
+        CHECK (gtk_widget_get_sensitive (replace_all));
+        /* A file opened read-only, then "Edit Anyway": the row works. */
+        close_tab_of (medium_path);           /* open since step 36 */
+        open_file (medium_path);
+        CHECK (!gtk_widget_get_sensitive (replace_all));
+        gtk_info_bar_response (GTK_INFO_BAR (large_bar ()),
+                               GTK_RESPONSE_ACCEPT);
+        CHECK (gtk_widget_get_sensitive (replace_all));
+        close_tab_of (medium_path);
+        open_file (sample_path);
+        send_window_key (GDK_KEY_Escape);
+
+        /* UTF-16: every part read as UTF-16, on whole lines of two bytes
+         * a character; lines of 20 bytes after the 2 of the mark. */
+        open_file (utf16_path);
+        d = notepad_window_get_current_document (window ());
+        CHECK (g_strcmp0 (document_get_encoding (d), "UTF-16") == 0 &&
+               g_str_has_prefix (text (), "line 0000\n"));
+        document_seek (d, 10001);
+        document_get_window (d, &start, &end, &total);
+        CHECK (g_strcmp0 (document_get_encoding (d), "UTF-16") == 0);
+        CHECK (start == 10002 && g_str_has_prefix (text (), "line 0500\n") &&
+               g_str_has_suffix (text (), "\n") && end % 2 == 0);
+        document_seek (d, total);
+        document_get_window (d, &start, &end, NULL);
+        CHECK (end == total && g_str_has_suffix (text (), "line 0999\n"));
+
+        /* One line of accented letters, with no break but the last: cut
+         * between letters, never inside one, and the end not empty. */
+        open_file (long_path);
+        d = notepad_window_get_current_document (window ());
+        {
+          guint64 offset;
+
+          for (offset = 1001; offset <= 1004; offset++)
+            {
+              document_seek (d, offset);
+              CHECK (g_strcmp0 (document_get_encoding (d), "UTF-8") == 0);
+              CHECK (strlen (text ()) >= 990 &&
+                     g_str_has_prefix (text (), "\xc3\xa9") &&
+                     strstr (text (), "\xc3\x83") == NULL);
+            }
+        }
+        document_get_window (d, NULL, NULL, &total);
+        document_seek (d, total);
+        document_get_window (d, &start, &end, NULL);
+        CHECK (end == total && strlen (text ()) >= 990 &&
+               g_str_has_suffix (text (), "\xc3\xa9\n"));
+
+        /* A file left with changes, then grown too large to be read whole:
+         * the changes come back in a tab of their own. */
+        {
+          Session *session = session_new ();
+          gchar   *session_dir = session_default_dir ();
+          gchar   *big;
+          gint     pages = gtk_notebook_get_n_pages (notebook ());
+
+          g_file_set_contents (grow_path, "small\n", -1, NULL);
+          session_add (session, grow_path, "my changes\n", 3);
+          CHECK (session_save (session, session_dir, NULL));
+          session_free (session);
+          g_free (session_dir);
+          big = g_strnfill (5000, 'x');
+          g_file_set_contents (grow_path, big, -1, NULL);
+          g_free (big);
+
+          CHECK (notepad_window_restore_session (window ()) == 1);
+          CHECK (gtk_notebook_get_n_pages (notebook ()) == pages + 2);
+          d = notepad_window_get_current_document (window ());
+          CHECK (g_strcmp0 (text (), "my changes\n") == 0 &&
+                 document_get_file (d) == NULL && document_is_modified (d));
+          /* Gone without a question: the session at the end keeps one
+           * text, the test's own. */
+          gtk_text_buffer_set_modified (buffer (), FALSE);
+          win_action ("close-tab");
+          CHECK (tab_shows (grow_path) &&
+                 document_is_windowed (
+                     notepad_window_get_current_document (window ())));
+          close_tab_of (grow_path);
+          close_tab_of (utf16_path);
+          close_tab_of (long_path);
+          close_tab_of (large_path);
+        }
+        document_set_large_limits (50 * 1024 * 1024, 200 * 1024 * 1024,
+                                   4 * 1024 * 1024);
+      }
+      break;
+
+    case 39:    /* a file opened again: the cursor where it was left */
       {
         gint line, column;
 
@@ -2090,6 +2240,30 @@ main (int argc, char **argv)
       }
     wide_path = g_build_filename (dir, "wide.txt", NULL);
     g_file_set_contents (wide_path, lines->str, lines->len, NULL);
+    /* The large one again, in UTF-16 little-endian with its mark. */
+    g_string_assign (lines, "\xff\xfe");
+    for (i = 0; i < 1000; i++)
+      {
+        gchar *line = g_strdup_printf ("line %04d\n", i);
+        gchar *p;
+
+        for (p = line; *p != '\0'; p++)
+          {
+            g_string_append_c (lines, *p);
+            g_string_append_c (lines, '\0');
+          }
+        g_free (line);
+      }
+    utf16_path = g_build_filename (dir, "utf16.txt", NULL);
+    g_file_set_contents (utf16_path, lines->str, lines->len, NULL);
+    /* One line of 3,000 letters of two bytes each. */
+    g_string_truncate (lines, 0);
+    for (i = 0; i < 3000; i++)
+      g_string_append (lines, "\xc3\xa9");
+    g_string_append_c (lines, '\n');
+    long_path = g_build_filename (dir, "long.txt", NULL);
+    g_file_set_contents (long_path, lines->str, lines->len, NULL);
+    grow_path = g_build_filename (dir, "grow.txt", NULL);
     g_string_free (lines, TRUE);
   }
 
@@ -2127,6 +2301,9 @@ main (int argc, char **argv)
   g_remove (medium_path);
   g_remove (large_path);
   g_remove (wide_path);
+  g_remove (utf16_path);
+  g_remove (long_path);
+  g_remove (grow_path);
   g_rmdir (dir);
   g_free (sample_path);
   g_free (windows_path);

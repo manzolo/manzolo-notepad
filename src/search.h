@@ -58,6 +58,9 @@ GtkWidget *search_bar_get_widget (SearchBar *bar);
 
 /* The editor to search in: the one of the tab now in front. */
 void search_bar_set_editor (SearchBar *bar, Editor *editor);
+/* Its replace buttons follow whether that editor can be changed: called
+ * when that changes. */
+void search_bar_update (SearchBar *bar);
 
 /* Shows the bar and puts the cursor in it; with `replace`, also the row
  * to replace what is found, otherwise without it. */

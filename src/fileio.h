@@ -7,6 +7,10 @@
 #define FILEIO_UTF8     "UTF-8"
 #define FILEIO_UTF8_BOM "UTF-8 BOM"
 #define FILEIO_UTF16    "UTF-16"
+/* The two orders of UTF-16, as a large file read a part at a time needs
+ * them: only its first part has the byte order mark. */
+#define FILEIO_UTF16LE  "UTF-16LE"
+#define FILEIO_UTF16BE  "UTF-16BE"
 
 /* Turns the bytes of a file into UTF-8 text. The encoding is guessed: UTF-8
  * (with or without a byte order mark), UTF-16 with a byte order mark, then
@@ -17,6 +21,41 @@ gchar *fileio_decode (const gchar  *data,
                       gsize         length,
                       gchar       **encoding,
                       GError      **error);
+
+/* ---- a large file, a part at a time -------------------------------------- */
+
+/* The encoding of a large file, from its first bytes: FILEIO_UTF16LE or
+ * FILEIO_UTF16BE (by the byte order mark), FILEIO_UTF8_BOM, FILEIO_UTF8,
+ * WINDOWS-1252 or ISO-8859-15; NULL if they are not text. A character cut
+ * at the end of `data` does not count. The string is static. */
+const gchar *fileio_window_encoding (const gchar *data, gsize length);
+
+/* The bytes of one character's smallest piece in `encoding`: 2 in UTF-16,
+ * otherwise 1. */
+gsize fileio_unit_size (const gchar *encoding);
+
+/* Where to cut a part of a file read from the middle, so that it shows
+ * whole lines: [*skip, *keep) of `data`. With `head`, the part was read
+ * from one unit before the place asked for (fileio_unit_size()), and what
+ * comes before the first line break is left out; without, `data` starts
+ * the file, and only a byte order mark is left out. With `tail`, the file
+ * goes on after `data`, and what follows the last line break is left out.
+ * When there is no whole line in `data` (one very long line), it is cut
+ * between characters instead, never inside one. */
+void fileio_window_cut (const gchar *data,
+                        gsize        length,
+                        const gchar *encoding,
+                        gboolean     head,
+                        gboolean     tail,
+                        gsize       *skip,
+                        gsize       *keep);
+
+/* `data` as UTF-8 text, read in `encoding` (as fileio_window_encoding()
+ * gives it). NULL with `error` set when they are not text in it. */
+gchar *fileio_decode_as (const gchar  *data,
+                         gsize         length,
+                         const gchar  *encoding,
+                         GError      **error);
 
 /* The opposite: UTF-8 text into the bytes of `encoding`. Fails with
  * G_CONVERT_ERROR_ILLEGAL_SEQUENCE when the text has characters that the

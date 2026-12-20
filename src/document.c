@@ -49,6 +49,7 @@ struct _Document {
   gboolean   read_only;     /* not to be typed in, unless asked */
   gboolean   windowed;      /* only a part of it is read */
   guint64    total;         /* its size, when windowed */
+  const gchar *window_encoding; /* when windowed: static, NULL if binary */
   guint64    window_start;  /* the bytes shown: [start, end) */
   guint64    window_end;
   GtkWidget *large_bar;
@@ -360,42 +361,30 @@ read_part (GFile *file, guint64 start, gsize count, GError **error)
 static gboolean
 show_window (Document *d, guint64 offset, GError **error)
 {
-  guint64       start = MIN (offset, d->total > window_span
-                                          ? d->total - window_span
-                                          : 0);
+  gsize         unit = fileio_unit_size (d->window_encoding);
+  gsize         span = window_span - window_span % unit;
+  guint64       start = MIN (offset, d->total > span ? d->total - span : 0);
+  gboolean      head;
   GBytes       *part;
-
-  /* One byte earlier: if it is a line break, the part starts on a whole
-   * line and nothing is skipped. */
-  if (start > 0)
-    part = read_part (d->file, --start, window_span + 1, error);
-  else
-    part = read_part (d->file, start, window_span, error);
   const gchar  *data;
   gsize         length, skip = 0, keep;
-  gchar        *text, *encoding = NULL;
+  gchar        *text = NULL;
 
+  /* Whole units, and one more before: if it is a line break, the part
+   * starts on a whole line and nothing is skipped. */
+  start -= start % unit;
+  head = start > 0;
+  if (head)
+    start -= unit;
+  part = read_part (d->file, start, span + (head ? unit : 0), error);
   if (part == NULL)
     return FALSE;
   data = g_bytes_get_data (part, &length);
-  keep = length;
-  if (start > 0)
-    {
-      const gchar *newline = memchr (data, '\n', length);
-
-      if (newline != NULL)
-        skip = (gsize) (newline - data) + 1;
-    }
-  if (start + length < d->total)
-    {
-      const gchar *last = g_strrstr_len (data + skip, (gssize) (length - skip),
-                                         "\n");
-
-      if (last != NULL)
-        keep = (gsize) (last - data) + 1;
-    }
-
-  text = fileio_decode (data + skip, keep - skip, &encoding, NULL);
+  fileio_window_cut (data, length, d->window_encoding, head,
+                     start + length < d->total, &skip, &keep);
+  if (d->window_encoding != NULL)
+    text = fileio_decode_as (data + skip, keep - skip, d->window_encoding,
+                             NULL);
   if (text == NULL)
     {
       /* Not text: the dump, its offsets counted from the file's start. */
@@ -405,13 +394,13 @@ show_window (Document *d, guint64 offset, GError **error)
       set_string (&d->encoding, "Binary");
     }
   else
-    set_string (&d->encoding, encoding);
+    set_string (&d->encoding, fileio_unit_size (d->window_encoding) == 2
+                                  ? FILEIO_UTF16 : d->window_encoding);
   editor_set_text (d->editor, text);
   set_string (&d->line_ending, fileio_detect_line_ending (text));
   d->window_start = start + skip;
   d->window_end = start + keep;
   g_free (text);
-  g_free (encoding);
   g_bytes_unref (part);
   update_large_bar (d);
   notify_state (d);
@@ -563,19 +552,41 @@ document_load (Document *d, GFile *file, GError **error)
 
   if (size > limit_windowed)
     {
-      /* Not read whole: a part at a time. */
-      g_clear_pointer (&d->binary, g_bytes_unref);
+      /* Not read whole: a part at a time, in the encoding of its start. */
+      GBytes      *first = read_part (file, 0, window_span, error);
+      GFile       *old_file;
+      gboolean     old_windowed = d->windowed;
+      guint64      old_total = d->total;
+      const gchar *old_encoding = d->window_encoding;
+
+      if (first == NULL)
+        return FALSE;
+      {
+        gsize        first_length;
+        const gchar *first_data = g_bytes_get_data (first, &first_length);
+
+        d->window_encoding = fileio_window_encoding (first_data,
+                                                     first_length);
+      }
+      g_bytes_unref (first);
+      old_file = d->file != NULL ? g_object_ref (d->file) : NULL;
       g_set_object (&d->file, file);
       d->windowed = TRUE;
-      d->read_only = TRUE;
       d->total = size;
-      apply_read_only (d);
       if (!show_window (d, 0, error))
         {
-          d->windowed = FALSE;
-          g_clear_object (&d->file);
+          /* As it was: the document keeps its file. */
+          g_set_object (&d->file, old_file);
+          g_clear_object (&old_file);
+          d->windowed = old_windowed;
+          d->total = old_total;
+          d->window_encoding = old_encoding;
           return FALSE;
         }
+      g_clear_object (&old_file);
+      g_clear_pointer (&d->binary, g_bytes_unref);
+      d->read_only = TRUE;
+      apply_read_only (d);
       d->not_on_disk = FALSE;
       forget_disk_state (d, fileio_query_etag (file));
       document_set_hex_view (d, FALSE);

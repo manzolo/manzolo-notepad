@@ -555,6 +555,11 @@ on_font (GSimpleAction *action, GVariant *parameter, gpointer user_data)
    * the invisible characters count on it. */
   gtk_font_chooser_set_filter_func (GTK_FONT_CHOOSER (dialog),
                                     notepad_font_filter, NULL, NULL);
+  /* A family and a size: the text has no bold or italic of its own, so
+   * the faces are not offered. */
+  gtk_font_chooser_set_level (GTK_FONT_CHOOSER (dialog),
+                              GTK_FONT_CHOOSER_LEVEL_FAMILY |
+                                  GTK_FONT_CHOOSER_LEVEL_SIZE);
   gtk_font_chooser_set_font (GTK_FONT_CHOOSER (dialog), now);
   gtk_font_chooser_set_preview_text (
       GTK_FONT_CHOOSER (dialog), "for (i = 0; i < 10; i++)  // 0O 1lI |");

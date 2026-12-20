@@ -398,6 +398,114 @@ test_hexdump (void)
   g_free (out);
 }
 
+/* ---- a large file, a part at a time ---------------------------------------- */
+
+static void
+test_window_encoding (void)
+{
+  g_assert_cmpstr (fileio_window_encoding ("abc\n", 4), ==, FILEIO_UTF8);
+  g_assert_cmpstr (fileio_window_encoding ("\xff\xfe" "a\0", 4), ==,
+                   FILEIO_UTF16LE);
+  g_assert_cmpstr (fileio_window_encoding ("\xfe\xff\0a", 4), ==,
+                   FILEIO_UTF16BE);
+  g_assert_cmpstr (fileio_window_encoding ("\xef\xbb\xbf" "a", 4), ==,
+                   FILEIO_UTF8_BOM);
+  /* A letter cut by the end of the part is still UTF-8. */
+  g_assert_cmpstr (fileio_window_encoding ("caf\xc3\xa9 caf\xc3", 10), ==,
+                   FILEIO_UTF8);
+  g_assert_cmpstr (fileio_window_encoding ("caf\xe9 au lait", 12), ==,
+                   "WINDOWS-1252");
+  g_assert_null (fileio_window_encoding ("a\0b", 3));
+}
+
+typedef struct {
+  const gchar *data;
+  gsize        length;
+  const gchar *encoding;
+  gboolean     head, tail;
+  gsize        skip, keep;
+} Cut;
+
+static void
+test_window_cut (void)
+{
+  static const Cut cuts[] = {
+    /* Whole lines: before the first break and after the last, left out. */
+    { "X\nline 1\nline 2\npartial", 23, FILEIO_UTF8, TRUE, TRUE, 2, 16 },
+    /* The unit before is a break: the part starts on a whole line. */
+    { "\nabc\nde", 7, FILEIO_UTF8, TRUE, TRUE, 1, 5 },
+    /* At the start of the file, only the mark is left out. */
+    { "\xef\xbb\xbf" "ab\ncd", 8, FILEIO_UTF8_BOM, FALSE, TRUE, 3, 6 },
+    { "ab\ncd", 5, FILEIO_UTF8, FALSE, TRUE, 0, 3 },
+    /* The end of the file: kept to its last byte. */
+    { "X\nab\ncd", 7, FILEIO_UTF8, TRUE, FALSE, 2, 7 },
+    /* One long line: cut between letters, never inside one. */
+    { "\xc3\xa9\xc3\xa9\xc3", 5, FILEIO_UTF8, TRUE, TRUE, 2, 4 },
+    { "\xa9\xc3\xa9\xc3\xa9\xc3", 6, FILEIO_UTF8, TRUE, TRUE, 1, 5 },
+    { "a\xe2\x82\xac\xe2\x82", 6, FILEIO_UTF8, TRUE, TRUE, 1, 4 },
+    /* Its only break ends the file: the line's end, not nothing. */
+    { "Zabcdef\n", 8, FILEIO_UTF8, TRUE, FALSE, 1, 8 },
+    /* Single bytes: any place is between letters. */
+    { "\xe9\xe9\xe9", 3, "WINDOWS-1252", TRUE, TRUE, 1, 3 },
+    /* UTF-16: breaks are whole units; the byte 0x0A in U+0A41 is not one. */
+    { "a\0\x41\x0a" "b\0\n\0c\0d\0\n\0e\0", 16, FILEIO_UTF16LE, TRUE, TRUE,
+      8, 14 },
+    { "\0a\x0a\x41\0b\0\n\0c\0d\0\n\0e", 16, FILEIO_UTF16BE, TRUE, TRUE,
+      8, 14 },
+    { "\xff\xfe" "a\0\n\0b\0", 8, FILEIO_UTF16LE, FALSE, TRUE, 2, 6 },
+    /* A long UTF-16 line: not inside a pair of halves (U+1F600). */
+    { "x\0\0\xde" "y\0\x3d\xd8", 8, FILEIO_UTF16LE, TRUE, TRUE, 4, 6 },
+    /* An odd byte at the end is no unit. */
+    { "a\0\n\0b", 5, FILEIO_UTF16LE, TRUE, FALSE, 2, 4 },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (cuts); i++)
+    {
+      gsize skip = 99, keep = 99;
+
+      fileio_window_cut (cuts[i].data, cuts[i].length, cuts[i].encoding,
+                         cuts[i].head, cuts[i].tail, &skip, &keep);
+      if (skip != cuts[i].skip || keep != cuts[i].keep)
+        g_error ("cut %" G_GSIZE_FORMAT ": [%" G_GSIZE_FORMAT ", %"
+                 G_GSIZE_FORMAT "), expected [%" G_GSIZE_FORMAT ", %"
+                 G_GSIZE_FORMAT ")", i, skip, keep, cuts[i].skip,
+                 cuts[i].keep);
+    }
+}
+
+static void
+test_decode_as (void)
+{
+  gchar  *text;
+  GError *error = NULL;
+
+  text = fileio_decode_as ("\0a\0\n", 4, FILEIO_UTF16BE, &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (text, ==, "a\n");
+  g_free (text);
+  text = fileio_decode_as ("\x41\x0a", 2, FILEIO_UTF16LE, &error);
+  g_assert_cmpstr (text, ==, "\xe0\xa9\x81");           /* U+0A41 */
+  g_free (text);
+  text = fileio_decode_as ("caf\xe9", 4, "WINDOWS-1252", &error);
+  g_assert_cmpstr (text, ==, "caf\xc3\xa9");
+  g_free (text);
+  text = fileio_decode_as ("caf\xc3\xa9", 5, FILEIO_UTF8, &error);
+  g_assert_cmpstr (text, ==, "caf\xc3\xa9");
+  g_free (text);
+
+  /* Not text in it: refused, never read in another encoding. */
+  g_assert_null (fileio_decode_as ("caf\xe9", 4, FILEIO_UTF8, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+  g_clear_error (&error);
+  g_assert_null (fileio_decode_as ("a\0", 2, FILEIO_UTF8, NULL));
+  g_assert_null (fileio_decode_as ("a\0\0\0", 4, FILEIO_UTF16LE, NULL));
+  g_assert_null (fileio_decode_as ("abc", 3, NULL, NULL));
+  g_assert_cmpuint (fileio_unit_size (FILEIO_UTF16BE), ==, 2);
+  g_assert_cmpuint (fileio_unit_size (FILEIO_UTF8), ==, 1);
+  g_assert_cmpuint (fileio_unit_size (NULL), ==, 1);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -419,6 +527,9 @@ main (int argc, char **argv)
   g_test_add_func ("/fileio/convert-line-endings", test_convert_line_endings);
   g_test_add_func ("/fileio/hexdump", test_hexdump);
   g_test_add_func ("/fileio/hexdump-positions", test_hexdump_positions);
+  g_test_add_func ("/fileio/window-encoding", test_window_encoding);
+  g_test_add_func ("/fileio/window-cut", test_window_cut);
+  g_test_add_func ("/fileio/decode-as", test_decode_as);
 
   return g_test_run ();
 }

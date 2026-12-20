@@ -46,7 +46,7 @@ core_dep = declare_dependency(
   dependencies: gtk,
 )
 
-executable('manzolo-notepad', 'src/main.c',
+notepad_exe = executable('manzolo-notepad', 'src/main.c',
   dependencies: core_dep,
   install: true,
 )
@@ -70,7 +70,16 @@ endforeach
 
 # Not a test: opens the real window on a display that nobody sees and saves
 # pictures of it. See tests/gui-snapshot.sh.
-executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
+gui_snapshot = executable('gui-snapshot', 'tests' / 'gui-snapshot.c',
   dependencies: [core_dep, meson.get_compiler('c').find_library('m')],
   build_by_default: false,
+)
+# ...and run by "meson test" too, so that a green "make test" covers the
+# window: skipped where broadwayd is missing.
+test('gui', find_program('tests' / 'gui-snapshot.sh'),
+  args: [meson.current_build_dir() / 'snapshots'],
+  env: ['GUI_SNAPSHOT_BUILD=' + meson.current_build_dir()],
+  depends: [gui_snapshot, notepad_exe],
+  timeout: 600,
+  is_parallel: false,
 )

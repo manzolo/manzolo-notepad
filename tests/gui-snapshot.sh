@@ -13,7 +13,15 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$root/build/snapshots}
 display=:97
 
-if ! log=$(meson compile -C "$root/build" gui-snapshot 2>&1); then
+# Without broadwayd there is nothing to run on: skipped (77, for meson).
+command -v broadwayd >/dev/null 2>&1 || {
+  echo "broadwayd is missing: the window test is skipped" >&2
+  exit 77
+}
+# Run by "meson test" (make test), the programs are built already.
+build=${GUI_SNAPSHOT_BUILD:-$root/build}
+if [ -z "${GUI_SNAPSHOT_BUILD:-}" ] &&
+   ! log=$(meson compile -C "$build" gui-snapshot manzolo-notepad 2>&1); then
   printf '%s\n' "$log" >&2
   exit 1
 fi
@@ -33,7 +41,7 @@ sleep 1
 # A GTK critical is a bug: it stops the run.
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
-  "$root/build/gui-snapshot" "$out"
+  "$build/gui-snapshot" "$out"
 
 # Closing the window kept the text typed last, not saved anywhere else.
 session=$config/data/manzolo-notepad/session
@@ -49,7 +57,7 @@ grep -qs "typed before quitting" "$session/$before" || {
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
   dbus-run-session -- bash -c '"$0" & pid=$!; sleep 2; kill -TERM $pid; wait $pid' \
-  "$root/build/manzolo-notepad" 2>/dev/null
+  "$build/manzolo-notepad" 2>/dev/null
 status=$?
 after=$(ls "$session" | grep '^unsaved-')
 if [ $status -ne 0 ] || [ -z "$after" ] || [ "$after" = "$before" ] ||

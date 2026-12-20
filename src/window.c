@@ -291,6 +291,7 @@ update_window (NotepadWindow *w)
   set_action_enabled (w, "find", text_shown);
   set_action_enabled (w, "replace", text_shown &&
                                          !document_is_read_only (d));
+  search_bar_update (w->search);
   set_action_enabled (w, "find-next", text_shown);
   set_action_enabled (w, "find-previous", text_shown);
   set_action_enabled (w, "convert-lf", text_shown &&
@@ -1591,7 +1592,15 @@ notepad_window_restore_session (GtkWidget *window)
               g_error_free (error);
             }
         }
-      if (kept && tab->text != NULL && !document_is_binary (d))
+      if (kept && tab->text != NULL && document_is_windowed (d))
+        {
+          /* The file grew too large to be read whole since: the text kept
+           * cannot go in it, and is not lost either. It comes back in a new
+           * tab of its own, without a name, next to the file. */
+          d = add_document (w);
+          editor_replace_text (document_get_editor (d), tab->text);
+        }
+      else if (kept && tab->text != NULL && !document_is_binary (d))
         /* An edit, so undo goes back to what the file has. */
         editor_replace_text (document_get_editor (d), tab->text);
       if (kept)
