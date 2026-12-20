@@ -851,6 +851,30 @@ setup_shortcuts (GtkApplication *app)
 
 /* ---- application life -------------------------------------------------- */
 
+/* A little room in the window's own parts, over whatever theme: colours
+ * stay the theme's. Loaded once; the text's colours are the palette's. */
+static void
+load_chrome_style (void)
+{
+  static const gchar css[] =
+      "notebook.notepad-tabs > header > tabs > tab {"
+      "  padding: 4px 10px;"
+      "}"
+      "toolbar.notepad-toolbar {"
+      "  padding: 2px 4px;"
+      "}"
+      "toolbar.notepad-toolbar toolbutton > button {"
+      "  padding: 4px 6px;"
+      "}";
+  GtkCssProvider *provider = gtk_css_provider_new ();
+
+  gtk_css_provider_load_from_data (provider, css, -1, NULL);
+  gtk_style_context_add_provider_for_screen (
+      gdk_screen_get_default (), GTK_STYLE_PROVIDER (provider),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_object_unref (provider);
+}
+
 static void
 on_startup (GApplication *app, gpointer user_data)
 {
@@ -881,6 +905,13 @@ on_startup (GApplication *app, gpointer user_data)
     }
 
   gtk_window_set_default_icon_name (APP_ID);
+  /* The icons no standard theme has, last: installed, or in the sources
+   * when the program runs from its build folder. */
+  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
+                                     ICONS_DIR);
+  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
+                                     SOURCE_ICONS_DIR);
+  load_chrome_style ();
   apply_dark_theme ();
   setup_menubar (GTK_APPLICATION (app));
   setup_shortcuts (GTK_APPLICATION (app));

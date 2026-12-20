@@ -255,7 +255,23 @@ update_window (NotepadWindow *w)
   title = g_strdup_printf ("%s%s — %s", document_is_modified (d) ? "*" : "",
                            name, APP_TITLE);
   gtk_window_set_title (GTK_WINDOW (w->window), title);
-  gtk_label_set_text (GTK_LABEL (w->path_label), path);
+  if (document_get_file (d) == NULL && document_is_pristine (d))
+    {
+      /* An empty page: what can be done with it, quietly. */
+      gtk_label_set_text (GTK_LABEL (w->path_label),
+                          "Start typing, or open a file with Ctrl+O");
+      gtk_style_context_add_class (
+          gtk_widget_get_style_context (w->path_label), "dim-label");
+      gtk_widget_set_tooltip_text (w->path_label, NULL);
+    }
+  else
+    {
+      gtk_label_set_text (GTK_LABEL (w->path_label), path);
+      gtk_style_context_remove_class (
+          gtk_widget_get_style_context (w->path_label), "dim-label");
+      /* All of it, when the bar is too narrow to show it. */
+      gtk_widget_set_tooltip_text (w->path_label, path);
+    }
   gtk_label_set_text (GTK_LABEL (w->line_ending_label),
                       document_get_line_ending (d));
   gtk_label_set_text (GTK_LABEL (w->encoding_label),
@@ -348,6 +364,34 @@ show_error (NotepadWindow *w, const gchar *summary, const GError *error)
   gtk_widget_destroy (dialog);
 }
 
+/* The look of an answer: one that destroys something is red, the one
+ * proposed (the default, unless it destroys) in the accent colour. */
+static void
+style_answer (GtkWidget *button, gboolean is_default)
+{
+  static const gchar *const destructive[] = {
+    "Delete", "Overwrite", "Discard", "Close without", "Don't Save",
+    "Do not save", "Replace", NULL
+  };
+  gchar       *plain = g_strdup (gtk_button_get_label (GTK_BUTTON (button)));
+  const gchar *const *word;
+  gboolean     destroys = FALSE;
+  gchar       *underscore;
+
+  /* "_Delete" reads "Delete". */
+  while ((underscore = strchr (plain, '_')) != NULL)
+    memmove (underscore, underscore + 1, strlen (underscore));
+  for (word = destructive; *word != NULL && !destroys; word++)
+    destroys = g_str_has_prefix (plain, *word);
+  if (destroys)
+    gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                                 GTK_STYLE_CLASS_DESTRUCTIVE_ACTION);
+  else if (is_default && !g_str_equal (plain, "Cancel"))
+    gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                                 GTK_STYLE_CLASS_SUGGESTED_ACTION);
+  g_free (plain);
+}
+
 /* A question with named answers: (label, response) pairs, NULL at the end.
  * The last one is the default. Returns the response chosen. */
 static gint
@@ -358,6 +402,7 @@ ask (NotepadWindow *w, const gchar *question, const gchar *detail, ...)
       GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s", question);
   const gchar *label;
   gint         response = GTK_RESPONSE_CANCEL;
+  GtkWidget   *button = NULL;
   va_list      args;
 
   gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
@@ -366,9 +411,13 @@ ask (NotepadWindow *w, const gchar *question, const gchar *detail, ...)
   while ((label = va_arg (args, const gchar *)) != NULL)
     {
       response = va_arg (args, gint);
-      gtk_dialog_add_button (GTK_DIALOG (dialog), label, response);
+      if (button != NULL)
+        style_answer (button, FALSE);
+      button = gtk_dialog_add_button (GTK_DIALOG (dialog), label, response);
     }
   va_end (args);
+  if (button != NULL)
+    style_answer (button, TRUE);
   gtk_dialog_set_default_response (GTK_DIALOG (dialog), response);
 
   response = gtk_dialog_run (GTK_DIALOG (dialog));
@@ -662,8 +711,10 @@ build_tab_label (Document *d)
   GtkWidget *button = gtk_button_new_from_icon_name ("window-close-symbolic",
                                                      GTK_ICON_SIZE_MENU);
 
+  /* As wide as the name, between bounds: short names make short tabs. */
   gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_MIDDLE);
-  gtk_label_set_width_chars (GTK_LABEL (label), 12);
+  gtk_label_set_width_chars (GTK_LABEL (label), 6);
+  gtk_label_set_max_width_chars (GTK_LABEL (label), 28);
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
   gtk_widget_set_focus_on_click (button, FALSE);
   gtk_widget_set_tooltip_text (button, "Close tab");
@@ -1371,6 +1422,8 @@ build_toolbar (void)
   gsize      i;
 
   gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
+  gtk_style_context_add_class (gtk_widget_get_style_context (toolbar),
+                               "notepad-toolbar");
   gtk_toolbar_set_icon_size (GTK_TOOLBAR (toolbar),
                              GTK_ICON_SIZE_LARGE_TOOLBAR);
   for (i = 0; i < G_N_ELEMENTS (items); i++)
@@ -1414,8 +1467,8 @@ build_statusbar (NotepadWindow *w)
                                "How the lines of the file end");
   gtk_widget_set_tooltip_text (w->encoding_label, "Encoding of the file");
 
-  g_object_set (box, "margin-start", 8, "margin-end", 8, "margin-top", 3,
-                "margin-bottom", 3, NULL);
+  g_object_set (box, "margin-start", 10, "margin-end", 10, "margin-top", 5,
+                "margin-bottom", 5, NULL);
   gtk_box_pack_start (GTK_BOX (box), w->path_label, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->position_label, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->line_ending_label, FALSE, FALSE, 0);
@@ -1444,6 +1497,8 @@ notepad_window_new (GtkApplication *app)
   gtk_notebook_set_scrollable (GTK_NOTEBOOK (w->notebook), TRUE);
   gtk_notebook_set_show_border (GTK_NOTEBOOK (w->notebook), FALSE);
   gtk_notebook_set_show_tabs (GTK_NOTEBOOK (w->notebook), FALSE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->notebook),
+                               "notepad-tabs");
 
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   w->toolbar = build_toolbar ();

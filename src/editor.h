@@ -7,6 +7,10 @@
 
 #include "palette.h"
 
+/* The room around the text, in pixels: at its sides, above and below. */
+#define EDITOR_MARGIN_SIDE 10
+#define EDITOR_MARGIN_TOP  8
+
 typedef struct _Editor Editor;
 
 Editor *editor_new  (void);

@@ -920,8 +920,10 @@ document_new (const DocumentCallbacks *callbacks)
       "background", "#f8e45c", "foreground", "#1e1e1e", NULL);
   g_signal_connect (gtk_text_view_get_buffer (d->hex_view), "mark-set",
                     G_CALLBACK (on_hex_mark_set), d);
-  gtk_text_view_set_left_margin (d->hex_view, 6);
-  gtk_text_view_set_top_margin (d->hex_view, 2);
+  gtk_text_view_set_left_margin (d->hex_view, EDITOR_MARGIN_SIDE);
+  gtk_text_view_set_right_margin (d->hex_view, EDITOR_MARGIN_SIDE);
+  gtk_text_view_set_top_margin (d->hex_view, EDITOR_MARGIN_TOP);
+  gtk_text_view_set_bottom_margin (d->hex_view, EDITOR_MARGIN_TOP);
   d->hex_css = gtk_css_provider_new ();
   gtk_style_context_add_provider (
       gtk_widget_get_style_context (GTK_WIDGET (d->hex_view)),

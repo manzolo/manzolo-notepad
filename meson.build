@@ -14,8 +14,12 @@ app_id = 'it.manzolo.Notepad'
 # The only dependency: GTK3 brings GLib, GIO, Pango and Cairo with it.
 gtk = dependency('gtk+-3.0', version: '>= 3.22')
 
+icons_dir = get_option('prefix') / get_option('datadir') / 'manzolo-notepad' / 'icons'
+
 add_project_arguments(
   '-DAPP_ID="@0@"'.format(app_id),
+  '-DICONS_DIR="@0@"'.format(icons_dir),
+  '-DSOURCE_ICONS_DIR="@0@"'.format(meson.current_source_dir() / 'data' / 'icons'),
   '-DAPP_VERSION="@0@"'.format(meson.project_version()),
   # GTK callbacks rarely use all of their arguments.
   '-Wno-unused-parameter',
@@ -82,4 +86,10 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
   depends: [gui_snapshot, notepad_exe],
   timeout: 600,
   is_parallel: false,
+)
+
+# Icons the standard themes lack: the program's own, looked at last.
+install_data(
+  'data' / 'icons' / 'edit-select-column.svg',
+  install_dir: icons_dir,
 )

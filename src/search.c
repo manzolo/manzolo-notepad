@@ -26,6 +26,16 @@ can_replace (SearchBar *sb)
          gtk_text_view_get_editable (editor_get_view (sb->editor));
 }
 
+/* The message beside the box, whole in its tooltip when it is cut. */
+static void
+show_status (SearchBar *sb, const gchar *message)
+{
+  gtk_label_set_text (GTK_LABEL (sb->status), message);
+  gtk_widget_set_tooltip_text (sb->status,
+                               message != NULL && *message != '\0' ? message
+                                                                   : NULL);
+}
+
 static gchar *
 swap_all (const gchar *text, const gchar *const *from, const gchar *const *to)
 {
@@ -299,7 +309,7 @@ run_search (SearchBar *sb, gboolean forward, gboolean from_selection_start)
         }
     }
   g_free (needle);
-  gtk_label_set_text (GTK_LABEL (sb->status), message);
+  show_status (sb, message);
 }
 
 static void
@@ -350,7 +360,7 @@ set_status (SearchBar *sb, const gchar *message, gboolean error)
     gtk_style_context_add_class (context, GTK_STYLE_CLASS_ERROR);
   else
     gtk_style_context_remove_class (context, GTK_STYLE_CLASS_ERROR);
-  gtk_label_set_text (GTK_LABEL (sb->status), message);
+  show_status (sb, message);
 }
 
 static void
@@ -425,12 +435,23 @@ search_bar_new (Editor *editor)
   next = icon_button ("go-down-symbolic", "Find next (Enter)");
 
   gtk_entry_set_width_chars (GTK_ENTRY (sb->entry), 30);
+  /* A long message is cut, whole in its tooltip: the bar keeps its size. */
+  gtk_label_set_ellipsize (GTK_LABEL (sb->status), PANGO_ELLIPSIZE_END);
+  gtk_label_set_xalign (GTK_LABEL (sb->status), 0.0);
 
-  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_box_pack_start (GTK_BOX (box), sb->entry, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), previous, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), next, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), sb->status, FALSE, FALSE, 6);
+  {
+    /* Previous and next, joined in one control. */
+    GtkWidget *arrows = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+
+    gtk_style_context_add_class (gtk_widget_get_style_context (arrows),
+                                 GTK_STYLE_CLASS_LINKED);
+    gtk_box_pack_start (GTK_BOX (arrows), previous, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (arrows), next, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (box), arrows, FALSE, FALSE, 0);
+  }
+  gtk_box_pack_start (GTK_BOX (box), sb->status, TRUE, TRUE, 4);
 
   /* The row to replace, under the one to find: shown by Ctrl+H only. */
   sb->replace_entry = gtk_entry_new ();
@@ -443,7 +464,7 @@ search_bar_new (Editor *editor)
   sb->replace_all_button = replace_all;
   gtk_widget_set_tooltip_text (replace,
                                "Replace this match and find the next (Enter)");
-  sb->replace_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  sb->replace_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_box_pack_start (GTK_BOX (sb->replace_row), sb->replace_entry,
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (sb->replace_row), replace, FALSE, FALSE, 0);
@@ -451,6 +472,14 @@ search_bar_new (Editor *editor)
                       0);
 
   rows = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  {
+    /* The two boxes as wide as each other, one above the other. */
+    GtkSizeGroup *same = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
+
+    gtk_size_group_add_widget (same, sb->entry);
+    gtk_size_group_add_widget (same, sb->replace_entry);
+    g_object_unref (same);
+  }
   gtk_box_pack_start (GTK_BOX (rows), box, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (rows), sb->replace_row, FALSE, FALSE, 0);
   gtk_container_add (GTK_CONTAINER (sb->bar), rows);

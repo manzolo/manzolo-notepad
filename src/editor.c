@@ -868,10 +868,11 @@ editor_new (void)
   e->undo = undo_stack_new (e->buffer);
   e->current_line = -1;
 
-  gtk_text_view_set_left_margin (e->view, 6);
-  gtk_text_view_set_right_margin (e->view, 6);
-  gtk_text_view_set_top_margin (e->view, 2);
-  gtk_text_view_set_bottom_margin (e->view, 2);
+  /* Room around the text, as on a page: not so much that lines get short. */
+  gtk_text_view_set_left_margin (e->view, EDITOR_MARGIN_SIDE);
+  gtk_text_view_set_right_margin (e->view, EDITOR_MARGIN_SIDE);
+  gtk_text_view_set_top_margin (e->view, EDITOR_MARGIN_TOP);
+  gtk_text_view_set_bottom_margin (e->view, EDITOR_MARGIN_TOP);
 
   /* Created first, so every other tag has a higher priority. */
   e->line_tag = gtk_text_buffer_create_tag (e->buffer, "current-line", NULL);

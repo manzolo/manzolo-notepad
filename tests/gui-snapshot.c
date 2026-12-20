@@ -1010,6 +1010,14 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* a file just opened: one document, no tab bar */
+      /* The column icon comes with the program: never the "missing" sign. */
+      {
+        GtkIconInfo *info = gtk_icon_theme_lookup_icon (
+            gtk_icon_theme_get_default (), "edit-select-column", 24, 0);
+
+        CHECK (info != NULL);
+        g_clear_object (&info);
+      }
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (title_starts_with ("sample.txt"));
       CHECK (!win_action_enabled ("undo"));
