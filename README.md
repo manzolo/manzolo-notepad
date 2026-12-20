@@ -8,6 +8,53 @@ It depends on GTK3 alone: no GtkSourceView, no other libraries. The binary is
 about 110 KB and an empty window takes about 45 MB of memory, nearly all of it
 GTK itself. The interface is in English.
 
+## Screenshots
+
+![Three files in tabs, with line numbers and the current line](docs/screenshots/tabs.png)
+
+**Tabs and a light page.** Every file in its own tab, line numbers, the
+current line marked; the page stays light even with a dark desktop. The
+status bar has the file's path, the position, the line endings and the
+encoding, each in its own box.
+
+![The find and replace bar over the text](docs/screenshots/find-replace.png)
+
+**Find and replace (Ctrl+F, Ctrl+H).** The match is selected in the text;
+Replace changes one, Replace All every one.
+Line breaks and tabs can be searched too. Esc closes the bar.
+
+![Show Changes: removed lines in red, added lines in green](docs/screenshots/show-changes.png)
+
+**Show Changes (Ctrl+Shift+D).** What changed since the file was saved,
+line by line: removed in red, added in green, with the line numbers of
+both. From there, save, or discard the changes and go back to the file.
+Closing a tab with changes offers it too.
+
+![Two versions of a file side by side](docs/screenshots/compare.png)
+
+**Compare With….** Two files side by side in one tab, scrolling together;
+both stay editable. Stop Comparing puts them back in their own tabs.
+
+![A block of three lines selected as a column](docs/screenshots/column-selection.png)
+
+**Column selection.** Alt+drag, Alt+Shift+arrows, or the column mode from
+the toolbar: a rectangle across lines, to type, delete, copy or paste on
+all of them at once. Shown here in the dark theme, with the invisible
+characters on (tabs `⇥`, spaces `·`, line ends `↵`).
+
+![The activity log open under the text](docs/screenshots/dark-activity-log.png)
+
+**Activity Log (View › Activity Log).** Off by default. On, the Activity
+button opens a strip with what happened, each with its time: opened,
+saved, reloaded, closed, changes discarded. The newest shows for a moment
+in the status bar.
+
+![The View menu](docs/screenshots/view-menu.png)
+
+**The View menu.** Toolbar, word wrap, line numbers, invisible characters,
+dark theme, the Manzolo icons, font and colours, the hexadecimal view,
+full screen (F11) and zoom.
+
 ## What it does
 
 - New, open, save, save as; the file name in the title bar, with a `*` while
