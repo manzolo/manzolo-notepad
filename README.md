@@ -39,7 +39,7 @@ GTK itself. The interface is in English.
   all of them. Any other key, a click or Esc ends it
 - A bar of icons under the menus for the commands used most (*View ›
   Toolbar* hides it), with the desktop's icons. *View › Manzolo Icons*
-  switches to the [Manzolo icon theme](../manzolo-icons), the dark variant
+  switches to the [Manzolo icon theme](https://github.com/manzolo/manzolo-icons), the dark variant
   with a dark interface: offered when that theme is installed
 - A menu on the right button of a tab: copy the path or the name of its
   file, open the folder that holds it, close it, the others, or those to
@@ -125,6 +125,20 @@ GTK itself. The interface is in English.
 | Alt+drag / Alt+Shift+arrows | Column selection |
 | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 | Next / previous match |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Larger / smaller / normal text |
+
+## Download
+
+A Debian package for Debian 13, Ubuntu 26.04 and newer (amd64) comes with
+every [release](https://github.com/manzolo/manzolo-notepad/releases/latest):
+
+```sh
+sudo apt install ./manzolo-notepad_*_amd64.deb
+```
+
+Each one is built and tested by GitHub Actions
+(`.github/workflows/release.yml`): every test, the window test too, in a
+clean Debian 13, then the package installed and started on Debian 13 and
+Ubuntu 26.04.
 
 ## Build
 

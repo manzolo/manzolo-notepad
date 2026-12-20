@@ -39,8 +39,11 @@ cp "$root/data/it.manzolo.Notepad.desktop" "$config/data/applications/"
 sleep 1
 
 # A GTK critical is a bug: it stops the run.
+# The program just built first on the PATH: a .desktop file is valid for
+# GIO only if the program it runs is found, and it must be this one, not
+# one installed on the computer.
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
-  XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
+  XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data PATH="$build:$PATH" \
   "$build/gui-snapshot" "$out"
 
 # Closing the window kept the text typed last, not saved anywhere else.
