@@ -97,6 +97,12 @@ find_widget (GtkWidget *root, WidgetTest test, gconstpointer data)
 }
 
 static gboolean
+is_named (GtkWidget *widget, gconstpointer name)
+{
+  return g_str_equal (gtk_widget_get_name (widget), name);
+}
+
+static gboolean
 is_of_type (GtkWidget *widget, gconstpointer type)
 {
   return G_TYPE_CHECK_INSTANCE_TYPE (widget, GPOINTER_TO_SIZE (type));
@@ -1189,6 +1195,29 @@ text_is_prefix (const gchar *prefix)
   return yes;
 }
 
+static GtkWidget *
+activity_widget (const gchar *name)
+{
+  return find_widget (window (), is_named, name);
+}
+
+static gchar *
+activity_text (void)
+{
+  return buffer_text (gtk_text_view_get_buffer (
+      GTK_TEXT_VIEW (activity_widget ("activity-view"))));
+}
+
+static void
+check_activity_off (void)
+{
+  CHECK (!gtk_widget_get_mapped (activity_widget ("activity-revealer")));
+  CHECK (!gtk_widget_get_visible (activity_widget ("activity-revealer")));
+  CHECK (!gtk_widget_get_mapped (activity_widget ("activity-view")));
+  CHECK (!gtk_widget_get_mapped (activity_widget ("activity-button")));
+  CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -1204,6 +1233,8 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* a file just opened: one document, no tab bar */
+      CHECK (!settings_get ()->activity_log);
+      check_activity_off ();
       CHECK (toolbar_icons_found ());
       /* The desktop's icons; Manzolo is not installed here, so it is not
        * offered, and asking for it changes nothing. */
@@ -2708,6 +2739,145 @@ next_step (gpointer user_data)
         if (dialog != NULL)
           gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
       }
+      break;
+
+    case 42:    /* Raised tabs and inset fields in both themes. */
+      app_toggle ("dark-theme", FALSE);
+      app_toggle ("line-endings", FALSE);
+      app_toggle ("line-numbers", TRUE);
+      app_toggle ("toolbar", TRUE);
+      app_toggle ("wrap", FALSE);
+      g_file_set_contents (sample_path, SAMPLE, -1, NULL);
+      open_file (sample_path);
+      win_action ("reload");
+      open_file (windows_path);
+      open_file (sample_path);
+      check_activity_off ();
+      snapshot ("50-look-light.png");
+      break;
+
+    case 43:
+      CHECK (page_has_its_colour ());
+      app_toggle ("dark-theme", TRUE);
+      snapshot ("51-look-dark.png");
+      break;
+
+    case 44:    /* Enabling the feature exposes only its status button. */
+      CHECK (page_has_its_colour ());
+      app_toggle ("activity-log", TRUE);
+      CHECK (gtk_widget_get_visible (activity_widget ("activity-button")));
+      CHECK (!gtk_revealer_get_reveal_child (
+          GTK_REVEALER (activity_widget ("activity-revealer"))));
+      {
+        Settings loaded;
+        gchar *path = settings_default_path ();
+
+        settings_set_defaults (&loaded);
+        settings_load_from (&loaded, path);
+        CHECK (loaded.activity_log);
+        g_free (path);
+      }
+      gtk_toggle_button_set_active (
+          GTK_TOGGLE_BUTTON (activity_widget ("activity-button")), TRUE);
+      break;
+
+    case 45:    /* The real Save, then a reload of an external change. */
+      CHECK (gtk_widget_get_mapped (activity_widget ("activity-view")));
+      type_text ("Saved from the activity test.\n");
+      win_action ("save");
+      write_as_another_program (sample_path, SAMPLE);
+      notepad_window_check_disk (window ());
+      gtk_info_bar_response (GTK_INFO_BAR (info_bar ()), GTK_RESPONSE_ACCEPT);
+      {
+        gchar *text = activity_text ();
+        gchar *saved = g_strrstr (text, "Saved sample.txt");
+        gchar *reloaded = g_strrstr (text,
+                                     "Reloaded sample.txt (changed on disk)");
+
+        CHECK (saved != NULL && reloaded != NULL && saved < reloaded);
+        CHECK (strstr (text, "Session restored") != NULL);
+        CHECK (strstr (text, "Discarded changes to") != NULL);
+        CHECK (strstr (text, "Closed tab") != NULL);
+        CHECK (g_str_has_suffix (gtk_label_get_text (GTK_LABEL (
+            activity_widget ("activity-message"))),
+            "Reloaded sample.txt (changed on disk)"));
+        g_free (text);
+      }
+      app_toggle ("dark-theme", FALSE);
+      snapshot ("52-activity-log.png");
+      break;
+
+    case 46:    /* Cancelling a save must not claim it succeeded. */
+      {
+        GtkTextView *view = GTK_TEXT_VIEW (activity_widget ("activity-view"));
+        GtkTextIter end;
+        GdkRectangle visible, last;
+
+        gtk_text_buffer_get_end_iter (gtk_text_view_get_buffer (view), &end);
+        gtk_text_view_get_visible_rect (view, &visible);
+        gtk_text_view_get_iter_location (view, &end, &last);
+        CHECK (last.y >= visible.y &&
+               last.y + last.height <= visible.y + visible.height);
+      }
+      {
+        gchar *before = activity_text ();
+        gchar *after;
+
+        type_text ("Unsaved change. ");
+        write_as_another_program (sample_path, OTHER);
+        click_later ("_Cancel");
+        win_action ("save");
+        after = activity_text ();
+        CHECK (g_str_equal (before, after));
+        g_free (after);
+        g_free (before);
+        click_later ("_Reload");
+        win_action ("reload");
+      }
+      /* Disabling while the strip is open removes every log widget. */
+      app_toggle ("activity-log", FALSE);
+      check_activity_off ();
+      app_toggle ("activity-log", TRUE);
+      CHECK (!gtk_revealer_get_reveal_child (
+          GTK_REVEALER (activity_widget ("activity-revealer"))));
+      gtk_toggle_button_set_active (
+          GTK_TOGGLE_BUTTON (activity_widget ("activity-button")), TRUE);
+      break;
+
+    case 47:
+      {
+        gchar *text = activity_text ();
+
+        CHECK (strstr (text, "Saved sample.txt") != NULL);
+        g_free (text);
+      }
+      gtk_toggle_button_set_active (
+          GTK_TOGGLE_BUTTON (activity_widget ("activity-button")), FALSE);
+      break;
+
+    case 48:
+      CHECK (!gtk_widget_get_mapped (activity_widget ("activity-view")));
+      /* A transient message expires even with the strip closed. */
+      win_action ("save");
+      break;
+
+    case 49:
+    case 50:
+    case 51:
+    case 52:
+    case 53:
+    case 54:
+    case 55:
+    case 56:
+      break;
+
+    case 57:
+      CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
+      app_toggle ("activity-log", FALSE);
+      check_activity_off ();
+      /* Restore the final cursor fixture used by the shutdown check. */
+      open_file (windows_path);
+      editor_set_cursor (editor (), 2, 5);
       break;
 
     default:

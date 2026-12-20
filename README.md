@@ -83,7 +83,8 @@ GTK itself. The interface is in English.
   Yaru-purple-dark, or Adwaita)
 - Several files in one window, each in a tab. With a single document there
   is no tab bar at all. A file that is already open is brought to the front,
-  not opened twice
+  not opened twice. Tabs have softly raised, rounded edges; the active tab
+  is lit and meets the page in its chosen colour, in light and dark themes
 - Two files side by side (*View › Compare With…*, or the menu of a tab):
   scrolling one scrolls the other to the same line, until *Scroll together*
   is unticked. Each side is a document as any other: typed in, saved,
@@ -99,16 +100,27 @@ GTK itself. The interface is in English.
   saved as, sixteen a line with the text beside them. Selecting bytes on
   one side marks them on the other: the digits of the characters selected,
   the characters of the digits
-- The page is white with dark text whatever the theme: the dark theme
+- The page keeps its chosen colours whatever the theme: the dark theme
   darkens the menus and the bars, not the page
 - A file changed by another program is noticed when the window comes back
   to the front: a bar offers to read it again. And saving never writes over
   such a change without asking: overwrite, reload from disk, or cancel.
   The same for a file that did not exist when its document was started and
   that another program has created since
-- A status bar with the path of the file, line and column, how many
-  characters and lines are selected (in a column block too), the kind of
-  line endings and the encoding
+- A status bar with separate inset fields for the path of the file, line
+  and column, how many characters and lines are selected (in a column
+  block too), the kind of line endings and the encoding
+- *View › Activity Log* enables an optional activity history (off by
+  default). The small **Activity** button in the status bar slides the
+  strip open and closed; new messages appear briefly in the path field.
+  Each entry has a local time and records a completed action: opening,
+  saving, reloading (including changes on disk), closing a tab, restoring
+  a session, changing encoding or line endings, or discarding edits.
+  Each window keeps its last 200 entries in memory, including while the
+  log is hidden; entries are never written to disk and disappear when
+  the window closes. Only the visibility preference is saved, as
+  `activity-log` in the `[view]` group of `settings.ini`. Turning it off
+  removes the strip and its button entirely. Typing adds no log work
 - Reads UTF-8 (with or without a byte order mark), UTF-16 with a byte order
   mark, WINDOWS-1252 and ISO-8859-15, and saves a file back in the encoding it
   had. A binary file is not shown as garbage: it opens in the hexadecimal
@@ -179,10 +191,12 @@ To remove an installed copy: `sudo ninja -C build uninstall`.
 meson test -C build        # or: make test
 ```
 
-Six groups, none of which needs a display: the undo history (`test-undo`),
+Nine groups, none of which needs a display: the undo history (`test-undo`),
 encodings, files, line endings and the hexadecimal dump (`test-fileio`), the
 search (`test-search`), the preferences (`test-settings`), column editing
-(`test-column`) and the session kept across restarts (`test-session`). Each checks
+(`test-column`), the session kept across restarts (`test-session`), remembered
+positions (`test-positions`), text differences (`test-diff`) and the bounded
+activity history (`test-activity`). Each checks
 known inputs against the expected result, and the inputs that must be
 refused: among them, a save over a file that another program has changed.
 
@@ -196,12 +210,19 @@ dark, it checks that the program is light until told otherwise. It closes
 the window with a text not saved, then starts the program itself again with
 no file and stops it with SIGTERM, as a shutdown would: the text must come
 back and be kept again. It needs `broadwayd` (`libgtk-3-bin` on Debian and
-Ubuntu) and `dbus-run-session`.
+Ubuntu) and `dbus-run-session`. It also checks that the activity log takes no
+room when disabled, persists its visibility setting, records save/reload
+in order, keeps cancelled operations out, and expires its status message.
+The new appearance is captured in `build/snapshots/50-look-light.png`,
+`build/snapshots/51-look-dark.png` and `build/snapshots/52-activity-log.png`.
+For concurrent runs, select a separate Broadway display:
+`GUI_DISPLAY=:96 make test`.
 
 ## The source
 
 ```
 src/main.c       starts the application
+src/activity.c   the last 200 activity entries, held only in memory
 src/app.c        the application: actions, menu bar, shortcuts, settings
 src/window.c     a window: the tabs, opening and saving, the status bar
 src/document.c   a document: its file, its views, the watch on the disk

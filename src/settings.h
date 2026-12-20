@@ -17,6 +17,7 @@ typedef struct {
   gboolean highlight_line;
   gboolean line_endings;  /* show where the lines end */
   gboolean toolbar;       /* the bar of icons under the menus */
+  gboolean activity_log;  /* show the optional activity strip */
   gboolean dark_theme;
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
   /* A file opens again where it was left (else at its start). */

@@ -42,6 +42,7 @@ test_defaults (void)
   g_assert_true (s.highlight_line);
   g_assert_false (s.line_endings);
   g_assert_false (s.dark_theme);
+  g_assert_false (s.activity_log);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_true (s.reopen_where_left);
   g_assert_true (s.warn_unsaved);
@@ -62,6 +63,7 @@ test_round_trip (void)
   saved.highlight_line = FALSE;
   saved.line_endings = TRUE;
   saved.dark_theme = TRUE;
+  saved.activity_log = TRUE;
   saved.manzolo_icons = TRUE;
   saved.reopen_where_left = FALSE;
   saved.warn_unsaved = FALSE;
@@ -81,6 +83,7 @@ test_round_trip (void)
   g_assert_false (loaded.highlight_line);
   g_assert_true (loaded.line_endings);
   g_assert_true (loaded.dark_theme);
+  g_assert_true (loaded.activity_log);
   g_assert_true (loaded.manzolo_icons);
   g_assert_false (loaded.reopen_where_left);
   g_assert_false (loaded.warn_unsaved);
@@ -122,6 +125,7 @@ test_bad_values (void)
                                       "[view]\n"
                                       "font-size=999\n"
                                       "wrap=forse\n"
+                                      "activity-log=forse\n"
                                       "dark-theme=true\n"
                                       "[window]\n"
                                       "width=5\n"
@@ -137,6 +141,7 @@ test_bad_values (void)
   settings_load_from (&s, path);
   g_assert_cmpint (s.font_size, ==, SETTINGS_FONT_SIZE_MAX);
   g_assert_false (s.wrap);              /* unreadable: the default */
+  g_assert_false (s.activity_log);
   g_assert_true (s.dark_theme);         /* the good key is still read */
   g_assert_true (s.line_numbers);       /* missing: the default */
   g_assert_cmpint (s.width, ==, 300);   /* too small: the minimum */

@@ -31,6 +31,7 @@ add_project_arguments(
 # Everything but main() is a library, so that the tests can link it.
 core = static_library('notepad-core',
   'src/app.c',
+  'src/activity.c',
   'src/changes.c',
   'src/column.c',
   'src/compare.c',
@@ -67,7 +68,7 @@ install_data('data' / app_id + '.svg',
 
 # None of the tests needs a display.
 foreach name : ['undo', 'fileio', 'search', 'settings', 'column', 'session',
-               'positions', 'diff']
+               'positions', 'diff', 'activity']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

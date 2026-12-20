@@ -164,12 +164,16 @@ toggle_setting (const gchar *action_name)
     return &s->toolbar;
   if (g_str_equal (action_name, "line-endings"))
     return &s->line_endings;
+  if (g_str_equal (action_name, "activity-log"))
+    return &s->activity_log;
   if (g_str_equal (action_name, "dark-theme"))
     return &s->dark_theme;
   if (g_str_equal (action_name, "manzolo-icons"))
     return &s->manzolo_icons;
   return NULL;
 }
+
+static void save_settings_now (void);
 
 static void
 on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
@@ -183,6 +187,7 @@ on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
 
   apply_dark_theme ();
   apply_settings_to_windows (user_data);
+  save_settings_now ();
 }
 
 static void
@@ -782,6 +787,7 @@ static const GActionEntry app_actions[] = {
   { "highlight-line", NULL, NULL, "false", on_toggle_changed },
   { "line-endings", NULL, NULL, "false", on_toggle_changed },
   { "toolbar", NULL, NULL, "false", on_toggle_changed },
+  { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
 };
@@ -869,6 +875,7 @@ setup_menubar (GtkApplication *app)
   };
   static const MenuItem view_items[] = {
     { "_Toolbar", "app.toolbar" },
+    { "Activity _Log", "app.activity-log" },
     { "_Word Wrap", "app.wrap" },
     { "Line _Numbers", "app.line-numbers" },
     { "_Highlight Current Line", "app.highlight-line" },
@@ -957,9 +964,50 @@ static void
 load_chrome_style (void)
 {
   static const gchar css[] =
-      "notebook.notepad-tabs > header > tabs > tab {"
-      "  padding: 4px 10px;"
+      "notebook.notepad-tabs > header {"
+      "  padding: 5px 6px 0;"
+      "  background: shade(@theme_bg_color, 0.94);"
+      "  border-bottom: 1px solid alpha(@theme_fg_color, 0.22);"
+      "  box-shadow: inset 0 -1px alpha(@theme_fg_color, 0.06);"
       "}"
+      "notebook.notepad-tabs > header > tabs > tab {"
+      "  padding: 4px 10px; margin: 3px 2px 0;"
+      "  border: 1px solid alpha(@theme_fg_color, 0.20);"
+      "  border-radius: 7px 7px 0 0;"
+      "  background-image: linear-gradient(to bottom,"
+      "    shade(@theme_bg_color, 1.04), shade(@theme_bg_color, 0.94));"
+      "  color: alpha(@theme_fg_color, 0.78);"
+      "  box-shadow: inset 0 1px alpha(white, 0.18),"
+      "    0 -1px 3px alpha(black, 0.06);"
+      "}"
+      "notebook.notepad-tabs > header > tabs > tab:hover {"
+      "  color: @theme_fg_color;"
+      "  background-image: linear-gradient(to bottom,"
+      "    shade(@theme_bg_color, 1.10), @theme_bg_color);"
+      "}"
+      "notebook.notepad-tabs > header > tabs > tab:checked {"
+      "  margin-top: 0; padding-top: 7px;"
+      "  color: @theme_fg_color;"
+      "  border-bottom-color: @theme_bg_color;"
+      "  background-image: linear-gradient(to bottom,"
+      "    shade(@theme_bg_color, 1.16), @theme_bg_color);"
+      "  box-shadow: inset 0 2px alpha(@theme_selected_bg_color, 0.55),"
+      "    inset 0 1px alpha(white, 0.4), 0 -2px 5px alpha(black, 0.12);"
+      "}"
+      ".notepad-status-field {"
+      "  padding: 3px 8px; border-radius: 4px;"
+      "  border: 1px solid alpha(@theme_fg_color, 0.18);"
+      "  background: shade(@theme_bg_color, 0.96);"
+      "  box-shadow: inset 0 1px 3px alpha(black, 0.14),"
+      "    0 1px alpha(white, 0.12);"
+      "}"
+      "textview.notepad-activity, textview.notepad-activity text {"
+      "  background-color: @theme_base_color; color: @theme_text_color;"
+      "}"
+      "revealer.notepad-activity {"
+      "  border-top: 1px solid alpha(@theme_fg_color, 0.18);"
+      "}"
+      "button.notepad-activity { padding: 2px 8px; min-height: 0; }"
       "toolbar.notepad-toolbar {"
       "  padding: 2px 4px;"
       "}"
@@ -980,7 +1028,7 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = {
     "wrap", "line-numbers", "highlight-line", "line-endings", "toolbar",
-    "dark-theme", "manzolo-icons"
+    "dark-theme", "manzolo-icons", "activity-log"
   };
   gchar *path = settings_default_path ();
   gsize  i;

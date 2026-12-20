@@ -68,6 +68,13 @@ notify_state (Document *d)
 }
 
 static void
+notify_activity (Document *d, const gchar *event)
+{
+  if (d->callbacks.activity != NULL)
+    d->callbacks.activity (d, event, d->callbacks.user_data);
+}
+
+static void
 set_string (gchar **target, const gchar *value)
 {
   if (*target == value)
@@ -692,6 +699,7 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
   d->not_on_disk = FALSE;
   forget_disk_state (d, etag);
   editor_mark_saved (d->editor);
+  notify_activity (d, "Saved");
   if (d->hex)
     fill_hex_view (d);
   notify_state (d);
@@ -713,7 +721,10 @@ document_get_encoding (Document *d)
 void
 document_set_encoding (Document *d, const gchar *encoding)
 {
+  if (g_strcmp0 (d->encoding, encoding) == 0)
+    return;
   set_string (&d->encoding, encoding);
+  notify_activity (d, "Encoding changed");
   notify_state (d);
 }
 
@@ -784,7 +795,10 @@ document_convert_line_endings (Document *d, const gchar *line_ending)
   text = editor_get_text (d->editor);
   converted = fileio_convert_line_endings (text, line_ending);
   if (!g_str_equal (text, converted))
-    editor_replace_text (d->editor, converted);
+    {
+      editor_replace_text (d->editor, converted);
+      notify_activity (d, "Line endings changed");
+    }
   set_string (&d->line_ending, fileio_detect_line_ending (converted));
   g_free (converted);
   g_free (text);

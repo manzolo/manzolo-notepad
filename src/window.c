@@ -2,6 +2,7 @@
 #include "window.h"
 
 #include "app.h"
+#include "activity.h"
 #include "changes.h"
 #include "compare.h"
 #include "positions.h"
@@ -29,12 +30,20 @@ enum {
 typedef struct {
   GtkWidget *window;
   GtkWidget *notebook;
+  GtkCssProvider *tabs_css;
   GtkWidget *toolbar;
   SearchBar *search;
   GtkWidget *path_label;
   GtkWidget *position_label;
   GtkWidget *line_ending_label;
   GtkWidget *encoding_label;
+  Activity  *activity;
+  GtkWidget *activity_revealer;
+  GtkWidget *activity_view;
+  GtkWidget *activity_button;
+  GtkWidget *activity_message;
+  GtkWidget *status_stack;
+  guint      activity_timer;
   GPtrArray *documents;       /* Document*, one for each tab */
   gboolean   column_mode;     /* for every tab: see editor_set_column_mode */
   gboolean   closing;         /* the window is going away with its tabs */
@@ -51,9 +60,150 @@ notepad_window_free (gpointer data)
 {
   NotepadWindow *w = data;
 
+  if (w->activity_timer != 0)
+    g_source_remove (w->activity_timer);
+  activity_free (w->activity);
+  g_object_unref (w->tabs_css);
   search_bar_free (w->search);
   g_ptr_array_unref (w->documents);
   g_free (w);
+}
+
+/* ---- activity ---------------------------------------------------------- */
+
+static gboolean
+clear_activity_message (gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  w->activity_timer = 0;
+  gtk_stack_set_visible_child (GTK_STACK (w->status_stack), w->path_label);
+  return G_SOURCE_REMOVE;
+}
+
+/* The hidden strip does no rendering work when an event arrives. */
+static void
+refresh_activity (NotepadWindow *w)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (
+      GTK_TEXT_VIEW (w->activity_view));
+  GString *text = g_string_new (NULL);
+  GtkTextIter end;
+  guint i;
+
+  for (i = 0; i < activity_count (w->activity); i++)
+    {
+      if (i > 0)
+        g_string_append_c (text, '\n');
+      g_string_append (text, activity_get (w->activity, i));
+    }
+  gtk_text_buffer_set_text (buffer, text->str, -1);
+  gtk_text_buffer_get_end_iter (buffer, &end);
+  gtk_text_buffer_place_cursor (buffer, &end);
+  g_string_free (text, TRUE);
+}
+
+static void
+log_activity (NotepadWindow *w, const gchar *message)
+{
+  const gchar *line = activity_add (w->activity, message);
+
+  if (!settings_get ()->activity_log || w->closing)
+    return;
+  if (gtk_revealer_get_reveal_child (GTK_REVEALER (w->activity_revealer)))
+    refresh_activity (w);
+  gtk_label_set_text (GTK_LABEL (w->activity_message), line);
+  gtk_widget_set_tooltip_text (w->activity_message, line);
+  gtk_stack_set_visible_child (GTK_STACK (w->status_stack),
+                               w->activity_message);
+  if (w->activity_timer != 0)
+    g_source_remove (w->activity_timer);
+  w->activity_timer = g_timeout_add (4000, clear_activity_message, w);
+}
+
+static void
+on_document_activity (Document *d, const gchar *event, gpointer user_data)
+{
+  gchar *name = document_get_name (d);
+  gchar *message = g_strdup_printf ("%s %s", event, name);
+
+  log_activity (user_data, message);
+  g_free (message);
+  g_free (name);
+}
+
+static void
+on_activity_toggled (GtkToggleButton *button, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  gboolean open = gtk_toggle_button_get_active (button);
+
+  if (open)
+    refresh_activity (w);
+  gtk_revealer_set_reveal_child (GTK_REVEALER (w->activity_revealer), open);
+}
+
+static void
+apply_activity_setting (NotepadWindow *w)
+{
+  gboolean enabled = settings_get ()->activity_log;
+
+  if (!enabled)
+    {
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (w->activity_button),
+                                    FALSE);
+      if (w->activity_timer != 0)
+        g_source_remove (w->activity_timer);
+      clear_activity_message (w);
+    }
+  /* Hiding the revealer itself also removes its border and any animation
+   * allocation immediately when the feature is switched off. */
+  gtk_widget_set_visible (w->activity_revealer, enabled);
+  gtk_widget_set_visible (w->activity_button, enabled);
+}
+
+static void
+on_activity_size_changed (GtkAdjustment *adjustment, gpointer user_data)
+{
+  /* TextView lays out the new lines later. Follow the newest entry after
+   * the scroll range is known, including when the strip first opens. */
+  gtk_adjustment_set_value (adjustment,
+                             gtk_adjustment_get_upper (adjustment) -
+                             gtk_adjustment_get_page_size (adjustment));
+}
+
+static GtkWidget *
+build_activity_strip (NotepadWindow *w)
+{
+  GtkWidget *scroller = gtk_scrolled_window_new (NULL, NULL);
+
+  w->activity_view = gtk_text_view_new ();
+  gtk_widget_set_name (w->activity_view, "activity-view");
+  gtk_style_context_add_class (
+      gtk_widget_get_style_context (w->activity_view), "notepad-activity");
+  gtk_text_view_set_editable (GTK_TEXT_VIEW (w->activity_view), FALSE);
+  gtk_text_view_set_cursor_visible (GTK_TEXT_VIEW (w->activity_view), FALSE);
+  gtk_text_view_set_left_margin (GTK_TEXT_VIEW (w->activity_view), 12);
+  gtk_text_view_set_right_margin (GTK_TEXT_VIEW (w->activity_view), 12);
+  gtk_text_view_set_top_margin (GTK_TEXT_VIEW (w->activity_view), 8);
+  gtk_text_view_set_bottom_margin (GTK_TEXT_VIEW (w->activity_view), 8);
+  gtk_widget_set_size_request (scroller, -1, 120);
+  gtk_container_add (GTK_CONTAINER (scroller), w->activity_view);
+  g_signal_connect (gtk_scrolled_window_get_vadjustment (
+                        GTK_SCROLLED_WINDOW (scroller)),
+                    "changed", G_CALLBACK (on_activity_size_changed), NULL);
+  w->activity_revealer = gtk_revealer_new ();
+  gtk_widget_set_name (w->activity_revealer, "activity-revealer");
+  gtk_style_context_add_class (
+      gtk_widget_get_style_context (w->activity_revealer), "notepad-activity");
+  gtk_revealer_set_transition_type (GTK_REVEALER (w->activity_revealer),
+                                    GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+  gtk_revealer_set_transition_duration (GTK_REVEALER (w->activity_revealer),
+                                        160);
+  gtk_container_add (GTK_CONTAINER (w->activity_revealer), scroller);
+  gtk_widget_show_all (scroller);
+  gtk_widget_set_no_show_all (w->activity_revealer, TRUE);
+  return w->activity_revealer;
 }
 
 /* The comparison a document is shown in, or NULL. */
@@ -598,9 +748,23 @@ static gboolean
 load_into (NotepadWindow *w, Document *d, GFile *file)
 {
   GError *error = NULL;
+  gboolean reload = document_get_file (d) != NULL;
+  gboolean discarded = document_is_modified (d);
+  gboolean changed = reload && document_check_disk (d);
 
   if (document_load (d, file, &error))
-    return TRUE;
+    {
+      gchar *name = document_get_name (d);
+      gchar *message = g_strdup_printf ("%s %s%s", reload ? "Reloaded" : "Opened",
+                                        name, changed ? " (changed on disk)" : "");
+
+      if (discarded)
+        on_document_activity (d, "Discarded changes to", w);
+      log_activity (w, message);
+      g_free (message);
+      g_free (name);
+      return TRUE;
+    }
 
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) &&
       document_get_file (d) == NULL)
@@ -608,6 +772,7 @@ load_into (NotepadWindow *w, Document *d, GFile *file)
       /* "manzolo-notepad new.txt": start the file that is not there yet. */
       g_error_free (error);
       document_start_new_file (d, file);
+      on_document_activity (d, "Started new file", w);
       return TRUE;
     }
   show_error (w, "Could not open the file", error);
@@ -874,6 +1039,11 @@ destroy_window (NotepadWindow *w)
                          &settings->height);
   for (i = 0; i < w->documents->len; i++)
     remember_position (g_ptr_array_index (w->documents, i));
+  if (w->activity_timer != 0)
+    {
+      g_source_remove (w->activity_timer);
+      w->activity_timer = 0;
+    }
   w->closing = TRUE;
   for (i = 0; i < w->documents->len; i++)
     {
@@ -899,8 +1069,14 @@ destroy_window (NotepadWindow *w)
 static void stop_compare (NotepadWindow *w, Compare *c);
 
 static void
-remove_document (NotepadWindow *w, Document *d)
+remove_document (NotepadWindow *w, Document *d, gboolean closed)
 {
+  if (closed)
+    {
+      if (document_is_modified (d))
+        on_document_activity (d, "Discarded changes to", w);
+      on_document_activity (d, "Closed tab", w);
+    }
   /* Out of a comparison first: the other side stays, in its own tab. */
   if (compare_of (d) != NULL)
     stop_compare (w, compare_of (d));
@@ -924,7 +1100,7 @@ static void
 close_document (NotepadWindow *w, Document *d)
 {
   if (confirm_discard (w, d))
-    remove_document (w, d);
+    remove_document (w, d, TRUE);
 }
 
 static void
@@ -944,8 +1120,8 @@ on_tab_close_clicked (GtkButton *button, gpointer user_data)
 
       if (confirm_discard (w, left) && confirm_discard (w, right))
         {
-          remove_document (w, left);
-          remove_document (w, right);
+          remove_document (w, left, TRUE);
+          remove_document (w, right, TRUE);
         }
       return;
     }
@@ -1160,7 +1336,7 @@ add_document (NotepadWindow *w)
 {
   DocumentCallbacks callbacks = {
     on_document_state_changed, on_document_cursor_moved,
-    on_document_reload_requested, w
+    on_document_reload_requested, w, on_document_activity
   };
   Document  *d = document_new (&callbacks);
   GtkWidget *child = document_get_widget (d);
@@ -1297,7 +1473,7 @@ on_pages_changed (GtkNotebook *notebook, GtkWidget *child, guint page_num,
 static void
 on_new (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  add_document (user_data);
+  on_document_activity (add_document (user_data), "New tab", user_data);
 }
 
 static void
@@ -1428,7 +1604,7 @@ close_tabs (NotepadWindow *w, gboolean only_right)
 
       if (!confirm_discard (w, d))
         break;
-      remove_document (w, d);
+      remove_document (w, d, TRUE);
     }
   g_ptr_array_free (going, TRUE);
   if (!w->closing)
@@ -1880,7 +2056,7 @@ build_toolbar (void)
 static GtkWidget *
 build_statusbar (NotepadWindow *w)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
 
   w->path_label = gtk_label_new ("");
   w->position_label = gtk_label_new ("");
@@ -1896,11 +2072,67 @@ build_statusbar (NotepadWindow *w)
 
   g_object_set (box, "margin-start", 10, "margin-end", 10, "margin-top", 5,
                 "margin-bottom", 5, NULL);
-  gtk_box_pack_start (GTK_BOX (box), w->path_label, TRUE, TRUE, 0);
+  w->status_stack = gtk_stack_new ();
+  w->activity_message = gtk_label_new ("");
+  gtk_widget_set_name (w->activity_message, "activity-message");
+  gtk_label_set_xalign (GTK_LABEL (w->activity_message), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (w->activity_message), PANGO_ELLIPSIZE_END);
+  gtk_stack_add_named (GTK_STACK (w->status_stack), w->path_label, "path");
+  gtk_stack_add_named (GTK_STACK (w->status_stack), w->activity_message,
+                       "activity");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->status_stack),
+                               "notepad-status-field");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->position_label),
+                               "notepad-status-field");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->line_ending_label),
+                               "notepad-status-field");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->encoding_label),
+                               "notepad-status-field");
+  gtk_box_pack_start (GTK_BOX (box), w->status_stack, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->position_label, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->line_ending_label, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->encoding_label, FALSE, FALSE, 0);
+  w->activity_button = gtk_toggle_button_new_with_label ("Activity");
+  gtk_widget_set_name (w->activity_button, "activity-button");
+  gtk_widget_set_tooltip_text (w->activity_button, "Show or hide the activity log");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->activity_button),
+                               "notepad-activity");
+  gtk_widget_set_no_show_all (w->activity_button, TRUE);
+  g_signal_connect (w->activity_button, "toggled",
+                    G_CALLBACK (on_activity_toggled), w);
+  gtk_box_pack_start (GTK_BOX (box), w->activity_button, FALSE, FALSE, 0);
   return box;
+}
+
+/* The selected tab meets the actual page colour, including a custom
+ * palette; only the chrome changes, never the editor's styling. */
+static void
+apply_tab_palette (NotepadWindow *w)
+{
+  const Palette *p = &settings_get ()->colors;
+  gchar *css = g_strdup_printf (
+      "notebook.notepad-tabs > header > tabs > tab:checked {"
+      " color: #%06x; border-bottom-color: #%06x;"
+      " background-image: linear-gradient(to bottom,"
+      " shade(#%06x, 1.06), #%06x); }",
+      p->text, p->page, p->page, p->page);
+
+  gtk_css_provider_load_from_data (w->tabs_css, css, -1, NULL);
+  g_free (css);
+}
+
+static void
+on_window_destroyed (GtkWidget *widget, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  /* A window can also be destroyed directly, while a message is timed. */
+  if (w->activity_timer != 0)
+    {
+      g_source_remove (w->activity_timer);
+      w->activity_timer = 0;
+    }
+  w->closing = TRUE;
 }
 
 GtkWidget *
@@ -1910,6 +2142,7 @@ notepad_window_new (GtkApplication *app)
   Settings      *settings = settings_get ();
   GtkWidget     *box;
 
+  w->activity = activity_new ();
   w->window = gtk_application_window_new (app);
   g_object_set_data_full (G_OBJECT (w->window), WINDOW_DATA_KEY, w,
                           notepad_window_free);
@@ -1921,6 +2154,11 @@ notepad_window_new (GtkApplication *app)
   w->search = search_bar_new (NULL);
 
   w->notebook = gtk_notebook_new ();
+  w->tabs_css = gtk_css_provider_new ();
+  gtk_style_context_add_provider (gtk_widget_get_style_context (w->notebook),
+                                   GTK_STYLE_PROVIDER (w->tabs_css),
+                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  apply_tab_palette (w);
   gtk_notebook_set_scrollable (GTK_NOTEBOOK (w->notebook), TRUE);
   gtk_notebook_set_show_border (GTK_NOTEBOOK (w->notebook), FALSE);
   gtk_notebook_set_show_tabs (GTK_NOTEBOOK (w->notebook), FALSE);
@@ -1933,6 +2171,7 @@ notepad_window_new (GtkApplication *app)
   gtk_box_pack_start (GTK_BOX (box), search_bar_get_widget (w->search),
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->notebook, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (box), build_activity_strip (w), FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
                       FALSE, FALSE, 0);
@@ -1955,12 +2194,15 @@ notepad_window_new (GtkApplication *app)
                     G_CALLBACK (on_pages_changed), w);
   g_signal_connect (w->window, "key-press-event",
                     G_CALLBACK (on_window_key_press), w);
+  g_signal_connect (w->window, "destroy",
+                    G_CALLBACK (on_window_destroyed), w);
   g_signal_connect (w->window, "delete-event",
                     G_CALLBACK (on_delete_event), w);
   g_signal_connect (w->window, "focus-in-event", G_CALLBACK (on_focus_in),
                     w);
 
   add_document (w);
+  apply_activity_setting (w);
   gtk_widget_set_visible (w->toolbar, settings_get ()->toolbar);
   update_window (w);
   return w->window;
@@ -1999,7 +2241,7 @@ notepad_window_open_file (GtkWidget *window, GFile *file)
     {
       /* Do not leave behind the empty tab made for it. */
       if (added)
-        remove_document (w, d);
+        remove_document (w, d, FALSE);
       return FALSE;
     }
   recall_position (d);
@@ -2099,7 +2341,7 @@ notepad_window_restore_session (GtkWidget *window)
           restored++;
         }
       else if (w->documents->len > 1)
-        remove_document (w, d);
+        remove_document (w, d, FALSE);
       g_clear_object (&file);
     }
 
@@ -2117,6 +2359,14 @@ notepad_window_restore_session (GtkWidget *window)
     }
   session_free (session);
   g_free (dir);
+  if (restored > 0)
+    {
+      gchar *message = g_strdup_printf ("Session restored (%d documents)",
+                                        restored);
+
+      log_activity (w, message);
+      g_free (message);
+    }
   return restored;
 }
 
@@ -2128,6 +2378,8 @@ notepad_window_apply_settings (GtkWidget *window)
 
   if (w == NULL)
     return;
+  apply_tab_palette (w);
+  apply_activity_setting (w);
   gtk_widget_set_visible (w->toolbar, settings_get ()->toolbar);
   for (i = 0; i < w->documents->len; i++)
     document_apply_settings (g_ptr_array_index (w->documents, i));
@@ -2188,7 +2440,7 @@ notepad_window_compare_with (GtkWidget *window, GFile *file)
       other = add_document (w);
       if (!load_into (w, other, file))
         {
-          remove_document (w, other);
+          remove_document (w, other, FALSE);
           gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook),
                                          page_num_of (w, d));
           return FALSE;

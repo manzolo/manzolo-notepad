@@ -28,6 +28,7 @@ settings_set_defaults (Settings *s)
   s->highlight_line = TRUE;
   s->line_endings = FALSE;
   s->toolbar = TRUE;
+  s->activity_log = FALSE;
   s->dark_theme = FALSE;
   s->manzolo_icons = FALSE;
   s->reopen_where_left = TRUE;
@@ -110,6 +111,8 @@ settings_load_from (Settings *s, const gchar *path)
       s->line_endings = read_boolean (kf, GROUP_VIEW, "line-endings",
                                       s->line_endings);
       s->toolbar = read_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
+      s->activity_log = read_boolean (kf, GROUP_VIEW, "activity-log",
+                                      s->activity_log);
       s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
                                     s->dark_theme);
       s->manzolo_icons = read_boolean (kf, GROUP_VIEW, "manzolo-icons",
@@ -152,6 +155,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "highlight-line", s->highlight_line);
   g_key_file_set_boolean (kf, GROUP_VIEW, "line-endings", s->line_endings);
   g_key_file_set_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "activity-log", s->activity_log);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
   g_key_file_set_boolean (kf, GROUP_FILES, "reopen-where-left",

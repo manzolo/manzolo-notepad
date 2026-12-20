@@ -24,6 +24,9 @@ typedef struct {
    * read it again. */
   void (*reload_requested) (Document *document, gpointer user_data);
   gpointer user_data;
+  /* A completed operation, never cursor movement or typing. */
+  void (*activity) (Document *document, const gchar *event,
+                    gpointer user_data);
 } DocumentCallbacks;
 
 Document *document_new  (const DocumentCallbacks *callbacks);
