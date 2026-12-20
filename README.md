@@ -49,11 +49,14 @@ button opens a strip with what happened, each with its time: opened,
 saved, reloaded, closed, changes discarded. The newest shows for a moment
 in the status bar.
 
-![The View menu](docs/screenshots/view-menu.png)
+![The Preferences window](docs/screenshots/preferences.png)
 
-**The View menu.** Toolbar, word wrap, line numbers, invisible characters,
-dark theme, the Manzolo icons, font and colours, the hexadecimal view,
-full screen (F11) and zoom.
+**Preferences (Edit › Preferences…).** What is chosen once: dark theme,
+Manzolo icons, the highlight of the current line, font and colours; and
+how files open and close. Every choice takes effect, and is kept, at
+once. The View menu keeps what is switched while working: toolbar, word
+wrap, line numbers, invisible characters, the activity log, the
+hexadecimal view, full screen (F11) and zoom.
 
 ## What it does
 
@@ -93,7 +96,7 @@ full screen (F11) and zoom.
   and pasting puts one line on each line of the block, or the same text on
   all of them. Any other key, a click or Esc ends it
 - A bar of icons under the menus for the commands used most (*View ›
-  Toolbar* hides it), with the desktop's icons. *View › Manzolo Icons*
+  Toolbar* hides it), with the desktop's icons. *Edit › Preferences… › Manzolo icons*
   switches to the [Manzolo icon theme](https://github.com/manzolo/manzolo-icons), the dark variant
   with a dark interface: offered when that theme is installed
 - A menu on the right button of a tab: copy the path or the name of its
@@ -106,7 +109,7 @@ full screen (F11) and zoom.
 - Offered in *Open With* for text files of many kinds: logs, Markdown,
   CSV, JSON, YAML, source code, scripts. *File › Make Default Text
   Editor…* makes it the program those files open in, after asking
-- *View › Font…* picks the font and its size among the monospaced ones
+- *Font* in *Edit › Preferences…* picks the font and its size among the monospaced ones
   (column selection and the invisible characters count on letters all as
   wide); *Default* goes back to the desktop's monospace font
 - Every file opens again where it was left: line and column, with the
@@ -121,10 +124,11 @@ full screen (F11) and zoom.
 - A soft page: cream instead of white, line numbers on a grey column of
   their own, a light selection that keeps the text dark and readable, the
   column block in a colour of its own. Every colour can be changed in
-  *View › Colors…*, and *Restore Defaults* brings these back; they are
+  *Colors* in *Edit › Preferences…*, and *Restore Defaults* brings these back; they are
   kept in the `[colors]` group of the settings file
-- Line numbers, highlight of the current line, word wrap, dark theme, text
-  size: all in the *View* menu, and remembered between runs. The theme is
+- Line numbers, word wrap and text size in the *View* menu; the dark theme
+  and the highlight of the current line in *Edit › Preferences…*; all
+  remembered between runs. The theme is
   the program's own choice: with the dark theme off it is light even on a
   dark desktop (the light twin of the desktop's theme, as Yaru-purple for
   Yaru-purple-dark, or Adwaita)

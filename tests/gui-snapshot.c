@@ -1152,6 +1152,153 @@ toolbar_icons_found (void)
   return all;
 }
 
+/* ---- the Preferences window ------------------------------------------- */
+
+/* Does any item of this menu, or of the menus inside it, run `action`? */
+static gboolean
+menu_runs (GMenuModel *menu, const gchar *action)
+{
+  gint i;
+
+  for (i = 0; i < g_menu_model_get_n_items (menu); i++)
+    {
+      gchar          *name = NULL;
+      GMenuLinkIter  *links;
+      const gchar    *link;
+      GMenuModel     *inside;
+      gboolean        found = FALSE;
+
+      if (g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_ACTION,
+                                           "s", &name))
+        found = g_strcmp0 (name, action) == 0;
+      g_free (name);
+      links = g_menu_model_iterate_item_links (menu, i);
+      while (!found && g_menu_link_iter_get_next (links, &link, &inside))
+        {
+          found = menu_runs (inside, action);
+          g_object_unref (inside);
+        }
+      g_object_unref (links);
+      if (found)
+        return TRUE;
+    }
+  return FALSE;
+}
+
+static gboolean
+app_state (const gchar *name)
+{
+  GVariant *state = g_action_group_get_action_state (G_ACTION_GROUP (app),
+                                                     name);
+  gboolean  on = state != NULL && g_variant_get_boolean (state);
+
+  if (state != NULL)
+    g_variant_unref (state);
+  return on;
+}
+
+/* The look is chosen in Preferences, not in the View menu: the boxes
+ * follow the program's own state both ways, the buttons open the font and
+ * colour windows. */
+static void
+test_preferences_look (void)
+{
+  static const gchar *const moved[] = {
+    "app.dark-theme", "app.manzolo-icons", "app.font", "app.colors",
+    "app.highlight-line",
+  };
+  GMenuModel *bar = gtk_application_get_menubar (app);
+  Settings   *s = settings_get ();
+  GtkWidget  *dialog, *dark, *icons, *line, *font, *colors, *opened;
+  gchar      *font_now;
+  guint       i;
+
+  for (i = 0; i < G_N_ELEMENTS (moved); i++)
+    {
+      CHECK (!menu_runs (bar, moved[i]));
+      if (menu_runs (bar, moved[i]))
+        g_printerr ("still in the menus: %s\n", moved[i]);
+    }
+  CHECK (menu_runs (bar, "app.preferences"));
+  CHECK (menu_runs (bar, "app.line-endings"));     /* stays in View */
+
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preferences", NULL);
+  dialog = find_toplevel (GTK_TYPE_DIALOG);
+  CHECK (dialog != NULL);
+  if (dialog == NULL)
+    return;
+  CHECK (g_list_find (gtk_application_get_windows (app), dialog) == NULL);
+  {
+    gint least, natural;
+
+    /* Wrapped explanations once made it taller than needed. */
+    gtk_widget_get_preferred_height (dialog, &least, &natural);
+    CHECK (natural < 700);
+    if (natural >= 700)
+      g_printerr ("preferences: %d pixels tall\n", natural);
+  }
+  dark = find_widget (dialog, is_toggle_labelled, "_Dark theme");
+  icons = find_widget (dialog, is_toggle_labelled, "_Manzolo icons");
+  line = find_widget (dialog, is_toggle_labelled,
+                      "_Highlight the current line");
+  CHECK (dark != NULL && icons != NULL && line != NULL);
+  font_now = s->font_family[0] != '\0'
+                 ? g_strdup_printf ("%s %d", s->font_family, s->font_size)
+                 : g_strdup_printf ("Desktop monospace %d", s->font_size);
+  font = find_widget (dialog, is_button_labelled, font_now);
+  colors = find_widget (dialog, is_button_labelled, "Page, text, selection…");
+  CHECK (font != NULL && colors != NULL);
+  if (dark != NULL && icons != NULL && line != NULL)
+    {
+      gboolean was_dark = s->dark_theme, was_line = s->highlight_line;
+
+      /* A click turns the setting on, and keeps it. */
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (dark), !was_dark);
+      CHECK (s->dark_theme == !was_dark && app_state ("dark-theme") == !was_dark);
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (dark), was_dark);
+      CHECK (s->dark_theme == was_dark);
+      /* Changed elsewhere, the box follows. */
+      app_toggle ("highlight-line", !was_line);
+      wait_ms (50);
+      CHECK (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (line)) ==
+             !was_line);
+      app_toggle ("highlight-line", was_line);
+      wait_ms (50);
+      CHECK (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (line)) ==
+             was_line);
+      /* Offered only where the Manzolo theme is installed. */
+      CHECK (gtk_widget_get_sensitive (icons) ==
+             g_action_group_get_action_enabled (G_ACTION_GROUP (app),
+                                                "manzolo-icons"));
+    }
+  if (font != NULL)
+    {
+      gtk_button_clicked (GTK_BUTTON (font));
+      opened = find_toplevel (GTK_TYPE_FONT_CHOOSER_DIALOG);
+      CHECK (opened != NULL);
+      if (opened != NULL)
+        gtk_dialog_response (GTK_DIALOG (opened), GTK_RESPONSE_CANCEL);
+    }
+  if (colors != NULL)
+    {
+      GList *tops, *l;
+
+      gtk_button_clicked (GTK_BUTTON (colors));
+      opened = NULL;
+      tops = gtk_window_list_toplevels ();
+      for (l = tops; l != NULL; l = l->next)
+        if (GTK_IS_DIALOG (l->data) && gtk_widget_get_visible (l->data) &&
+            g_strcmp0 (gtk_window_get_title (l->data), "Colors") == 0)
+          opened = l->data;
+      g_list_free (tops);
+      CHECK (opened != NULL);
+      if (opened != NULL)
+        gtk_dialog_response (GTK_DIALOG (opened), GTK_RESPONSE_CLOSE);
+    }
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+  g_free (font_now);
+}
+
 /* Edit > Preferences, one choice set, the dialog closed. */
 static void
 set_preference (const gchar *label, gboolean on)
@@ -2922,6 +3069,7 @@ next_step (gpointer user_data)
       break;
 
     case 57:
+      test_preferences_look ();
       CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
       app_toggle ("activity-log", FALSE);
       check_activity_off ();
