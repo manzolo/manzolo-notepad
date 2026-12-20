@@ -44,4 +44,9 @@ void column_paste (GtkTextBuffer *buffer, ColumnRect *rect,
 void column_backspace      (GtkTextBuffer *buffer, ColumnRect *rect);
 void column_delete_forward (GtkTextBuffer *buffer, ColumnRect *rect);
 
+/* How many spaces take a cursor after `before` (the line up to it) to the
+ * next tab stop, stops every `width` columns, a tab in `before` reaching
+ * the stop after it: what Tab inserts when it inserts spaces. */
+gint column_spaces_to_tab_stop (const gchar *before, gint width);
+
 #endif

@@ -49,12 +49,14 @@ button opens a strip with what happened, each with its time: opened,
 saved, reloaded, closed, changes discarded. The newest shows for a moment
 in the status bar.
 
-![The Preferences window](docs/screenshots/preferences.png)
+![The Preferences window, on its Files tab](docs/screenshots/preferences.png)
 
-**Preferences (Edit › Preferences…).** What is chosen once: dark theme,
-Manzolo icons, the highlight of the current line, font and colours; and
-how files open and close. Every choice takes effect, and is kept, at
-once. The View menu keeps what is switched while working: toolbar, word
+**Preferences (Edit › Preferences…).** What is chosen once, on four tabs:
+the look (dark theme, Manzolo icons, the highlight of the current line,
+font and colours), editing (tab width, and whether Tab types spaces), files
+(the encoding and line endings of new files; how files open and close) and
+search (whether searches are remembered). Every choice takes effect, and is
+kept, at once. The View menu keeps what is switched while working: toolbar, word
 wrap, line numbers, invisible characters, the activity log, the
 hexadecimal view, full screen (F11) and zoom.
 
@@ -87,6 +89,18 @@ hexadecimal view, full screen (F11) and zoom.
   Ctrl+Enter and Ctrl+Shift+Enter, or from the right button. Selected text
   goes in the box with them already there. Esc closes the bar, from its
   boxes or from the text
+- Searches remembered: the last 20 searched for and the last 20 replacements,
+  most recent first. Up and Down in the boxes go through them and back to
+  what was being typed; typing suggests from them. They are kept for the
+  next start in `~/.local/share/manzolo-notepad/searches.ini` (readable by
+  the owner only); with *Remember searches* off they last until the program
+  closes and the file is removed
+- Tabs: the width of a tab (1 to 16 spaces, 8 by default) and, if chosen,
+  Tab types the spaces that reach the next tab stop, undone in one step;
+  tabs already in the text stay tabs
+- New files in the encoding and line endings chosen (UTF-8, with or without
+  BOM, Windows-1252, ISO-8859-15; LF or CRLF). Enter writes the line ending
+  of the file, so a Windows file stays CRLF and never becomes mixed
 - Column selection: hold Alt and drag, or Alt+Shift+arrows from the
   keyboard; or turn on *Edit › Column Selection* (also an icon of the bar),
   and a plain drag and Shift+arrows select columns. The block shows whole,
@@ -244,8 +258,8 @@ meson test -C build        # or: make test
 
 Nine groups, none of which needs a display: the undo history (`test-undo`),
 encodings, files, line endings and the hexadecimal dump (`test-fileio`), the
-search (`test-search`), the preferences (`test-settings`), column editing
-(`test-column`), the session kept across restarts (`test-session`), remembered
+search (`test-search`), the remembered searches (`test-history`), the
+preferences (`test-settings`), column editing and tab stops (`test-column`), the session kept across restarts (`test-session`), remembered
 positions (`test-positions`), text differences (`test-diff`) and the bounded
 activity history (`test-activity`). Each checks
 known inputs against the expected result, and the inputs that must be
@@ -285,6 +299,7 @@ src/editor.c     the text area: line numbers, current line, line endings,
 src/column.c     what the column selection does to the text
 src/undo.c       the undo history of a text buffer
 src/search.c     find text, and the search bar
+src/history.c    the searches remembered, in ~/.local/share/manzolo-notepad/
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini
 data/            desktop entry and icon

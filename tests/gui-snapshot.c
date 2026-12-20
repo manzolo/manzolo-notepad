@@ -17,6 +17,7 @@
 #include "app.h"
 #include "changes.h"
 #include "compare.h"
+#include "search.h"
 #include "document.h"
 #include "positions.h"
 #include "editor.h"
@@ -1297,6 +1298,264 @@ test_preferences_look (void)
     }
   gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
   g_free (font_now);
+}
+
+/* The text view of the tab in front. */
+static GtkWidget *
+front_view (void)
+{
+  return find_descendant (page (), GTK_TYPE_TEXT_VIEW);
+}
+
+/* Where the first tab stop of the front view is, in widths of a space. */
+static gint
+tab_stop_in_spaces (void)
+{
+  GtkWidget     *view = front_view ();
+  PangoTabArray *tabs = gtk_text_view_get_tabs (GTK_TEXT_VIEW (view));
+  PangoLayout   *layout = gtk_widget_create_pango_layout (view, " ");
+  gint           space = 1, at = 0;
+
+  pango_layout_get_pixel_size (layout, &space, NULL);
+  g_object_unref (layout);
+  if (tabs == NULL)
+    return -1;
+  pango_tab_array_get_tab (tabs, 0, NULL, &at);
+  pango_tab_array_free (tabs);
+  return space > 0 ? at / space : -1;
+}
+
+static gchar *
+front_text (void)
+{
+  GtkTextIter start, end;
+
+  gtk_text_buffer_get_bounds (buffer (), &start, &end);
+  return gtk_text_buffer_get_text (buffer (), &start, &end, TRUE);
+}
+
+static gboolean
+front_text_is (const gchar *expected)
+{
+  gchar   *text = front_text ();
+  gboolean same = g_strcmp0 (text, expected) == 0;
+
+  if (!same)
+    g_printerr ("text: \"%s\", expected \"%s\"\n", text, expected);
+  g_free (text);
+  return same;
+}
+
+/* Open Preferences, pass its window to `change`, close it. */
+static void
+with_preferences (void (*change) (GtkWidget *dialog, gconstpointer data),
+                  gconstpointer data)
+{
+  GtkWidget *dialog;
+
+  g_action_group_activate_action (G_ACTION_GROUP (app), "preferences", NULL);
+  dialog = find_toplevel (GTK_TYPE_DIALOG);
+  CHECK (dialog != NULL);
+  if (dialog == NULL)
+    return;
+  change (dialog, data);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+}
+
+static void
+set_tab_width (GtkWidget *dialog, gconstpointer width)
+{
+  GtkWidget *spin = find_widget (dialog, is_named, "tab-width");
+
+  CHECK (spin != NULL);
+  if (spin != NULL)
+    gtk_spin_button_set_value (GTK_SPIN_BUTTON (spin),
+                               GPOINTER_TO_INT (width));
+}
+
+static void
+set_tab_spaces (GtkWidget *dialog, gconstpointer on)
+{
+  GtkWidget *check = find_widget (dialog, is_toggle_labelled,
+                                  "Tab inserts _spaces");
+
+  CHECK (check != NULL);
+  if (check != NULL)
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check),
+                                  GPOINTER_TO_INT (on));
+}
+
+/* "encoding|ending" */
+static void
+set_new_files (GtkWidget *dialog, gconstpointer both)
+{
+  gchar    **parts = g_strsplit (both, "|", 2);
+  GtkWidget *encoding = find_widget (dialog, is_named, "new-encoding");
+  GtkWidget *ending = find_widget (dialog, is_named, "new-line-ending");
+
+  CHECK (encoding != NULL && ending != NULL);
+  if (encoding != NULL && ending != NULL)
+    {
+      CHECK (gtk_combo_box_set_active_id (GTK_COMBO_BOX (encoding), parts[0]));
+      CHECK (gtk_combo_box_set_active_id (GTK_COMBO_BOX (ending), parts[1]));
+    }
+  g_strfreev (parts);
+}
+
+static void
+set_remember (GtkWidget *dialog, gconstpointer on)
+{
+  GtkWidget *check = find_widget (dialog, is_toggle_labelled,
+                                  "Re_member searches");
+
+  CHECK (check != NULL);
+  if (check != NULL)
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check),
+                                  GPOINTER_TO_INT (on));
+}
+
+/* A new tab, typed in, then closed without saving. */
+static void
+close_front_unsaved (void)
+{
+  gtk_text_buffer_set_modified (buffer (), FALSE);
+  win_action ("close-tab");
+}
+
+static gboolean
+history_is (gboolean replacements, const gchar *expected)
+{
+  GPtrArray *items = search_history_get (replacements);
+  GString   *text = g_string_new (NULL);
+  gboolean   same;
+  guint      i;
+
+  for (i = 0; i < items->len; i++)
+    g_string_append_printf (text, "%s%s", i > 0 ? "|" : "",
+                            (const gchar *) g_ptr_array_index (items, i));
+  same = g_str_equal (text->str, expected);
+  if (!same)
+    g_printerr ("history: \"%s\", expected \"%s\"\n", text->str, expected);
+  g_string_free (text, TRUE);
+  return same;
+}
+
+static GtkWidget *
+search_box (void)
+{
+  return find_descendant (window (), GTK_TYPE_SEARCH_ENTRY);
+}
+
+/* Tab width and spaces, the encoding and line ending of new files, Enter
+ * in a Windows file, the searches remembered. */
+static void
+test_editing_preferences (void)
+{
+  gchar *searches = g_build_filename (g_get_user_data_dir (),
+                                      "manzolo-notepad", "searches.ini",
+                                      NULL);
+  gchar *kept = NULL;
+
+  win_action ("new");
+  CHECK (tab_stop_in_spaces () == 8);             /* GTK's own, by default */
+  with_preferences (set_tab_width, GINT_TO_POINTER (4));
+  CHECK (settings_get ()->tab_width == 4);
+  CHECK (tab_stop_in_spaces () == 4);
+
+  /* Tab: a tab, then, with the choice on, spaces to the next stop. */
+  type_text ("ab");
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("ab\t"));
+  with_preferences (set_tab_spaces, GINT_TO_POINTER (TRUE));
+  CHECK (settings_get ()->tab_spaces);
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("ab\t    "));
+  type_text ("c");
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("ab\t    c   "));
+  win_action ("undo");                           /* one step */
+  CHECK (front_text_is ("ab\t    c"));
+  with_preferences (set_tab_spaces, GINT_TO_POINTER (FALSE));
+  with_preferences (set_tab_width, GINT_TO_POINTER (8));
+  CHECK (tab_stop_in_spaces () == 8);
+  close_front_unsaved ();
+
+  /* New files as chosen; Enter in them writes CRLF, so the file does not
+   * become one of mixed endings. */
+  with_preferences (set_new_files, "WINDOWS-1252|CRLF");
+  CHECK (g_str_equal (settings_get ()->new_encoding, "WINDOWS-1252"));
+  CHECK (g_str_equal (settings_get ()->new_line_ending, "CRLF"));
+  win_action ("new");
+  {
+    Document *d = notepad_window_get_current_document (window ());
+
+    CHECK (g_strcmp0 (document_get_encoding (d), "WINDOWS-1252") == 0);
+    CHECK (g_strcmp0 (document_get_line_ending (d), "CRLF") == 0);
+    type_text ("x");
+    send_key (front_view (), GDK_KEY_Return, 0);
+    type_text ("y");
+    CHECK (front_text_is ("x\r\ny"));
+    win_action ("undo");
+    win_action ("undo");
+    win_action ("undo");
+    CHECK (g_strcmp0 (document_get_line_ending (d), "CRLF") == 0);
+  }
+  close_front_unsaved ();
+  with_preferences (set_new_files, "UTF-8|LF");
+  win_action ("new");
+  CHECK (g_strcmp0 (document_get_line_ending (
+                        notepad_window_get_current_document (window ())),
+                    "LF") == 0);
+  type_text ("x");
+  send_key (front_view (), GDK_KEY_Return, 0);
+  CHECK (front_text_is ("x\n"));
+  close_front_unsaved ();
+
+  /* Searches: kept as they are looked for, most recent first; Up and Down
+   * go through them and back to what was typed. */
+  win_action ("find");
+  CHECK (search_box () != NULL);
+  if (search_box () != NULL)
+    {
+      GtkWidget *box = search_box ();
+
+      /* From an empty list: earlier steps searched too. */
+      g_ptr_array_set_size (search_history_get (FALSE), 0);
+      gtk_entry_set_text (GTK_ENTRY (box), "alpha");
+      g_signal_emit_by_name (box, "activate");
+      gtk_entry_set_text (GTK_ENTRY (box), "beta");
+      g_signal_emit_by_name (box, "activate");
+      gtk_entry_set_text (GTK_ENTRY (box), "alpha");
+      g_signal_emit_by_name (box, "activate");
+      CHECK (history_is (FALSE, "alpha|beta"));
+      gtk_entry_set_text (GTK_ENTRY (box), "gam");
+      send_key (box, GDK_KEY_Up, 0);
+      CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (box)), "alpha") == 0);
+      send_key (box, GDK_KEY_Up, 0);
+      CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (box)), "beta") == 0);
+      send_key (box, GDK_KEY_Up, 0);              /* the oldest: stays */
+      CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (box)), "beta") == 0);
+      send_key (box, GDK_KEY_Down, 0);
+      send_key (box, GDK_KEY_Down, 0);
+      CHECK (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (box)), "gam") == 0);
+      /* Closing the bar keeps what was typed. */
+      win_action ("find");
+      gtk_entry_set_text (GTK_ENTRY (box), "delta");
+      gtk_search_bar_set_search_mode (
+          GTK_SEARCH_BAR (gtk_widget_get_ancestor (box, GTK_TYPE_SEARCH_BAR)),
+          FALSE);
+      CHECK (history_is (FALSE, "delta|alpha|beta"));
+    }
+  /* On disk while remembered, owner only; gone when not. */
+  CHECK (g_file_get_contents (searches, &kept, NULL, NULL));
+  CHECK (kept != NULL && strstr (kept, "delta;alpha;beta;") != NULL);
+  g_free (kept);
+  with_preferences (set_remember, GINT_TO_POINTER (FALSE));
+  CHECK (!g_file_test (searches, G_FILE_TEST_EXISTS));
+  CHECK (history_is (FALSE, "delta|alpha|beta"));  /* still, for this run */
+  with_preferences (set_remember, GINT_TO_POINTER (TRUE));
+  CHECK (g_file_test (searches, G_FILE_TEST_EXISTS));
+  g_free (searches);
 }
 
 /* Edit > Preferences, one choice set, the dialog closed. */
@@ -3069,8 +3328,9 @@ next_step (gpointer user_data)
       break;
 
     case 57:
-      test_preferences_look ();
       CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
+      test_preferences_look ();
+      test_editing_preferences ();
       app_toggle ("activity-log", FALSE);
       check_activity_off ();
       /* Restore the final cursor fixture used by the shutdown check. */

@@ -49,6 +49,15 @@ guint search_replace_all (GtkTextBuffer *buffer,
 gchar *search_unescape (const gchar *text);
 gchar *search_escape   (const gchar *text);
 
+/* What was searched and put instead, for every window: Up and Down in the
+ * boxes go through it, typing suggests from it. With `remember` it is
+ * read from `path` and written there at each change; without, it lasts
+ * for this run and the file is removed. */
+void       search_history_init         (const gchar *path, gboolean remember);
+void       search_history_set_remember (const gchar *path, gboolean remember);
+/* The list itself (gchar*), most recent first: searches or replacements. */
+GPtrArray *search_history_get          (gboolean replacements);
+
 typedef struct _SearchBar SearchBar;
 
 SearchBar *search_bar_new  (Editor *editor);

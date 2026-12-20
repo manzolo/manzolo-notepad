@@ -21,6 +21,9 @@ struct _Editor {
   gboolean        highlight_line;
   gboolean        show_line_endings;
   gint            gutter_digits;  /* digits the gutter is sized for */
+  gint            tab_width;      /* columns between tab stops */
+  gboolean        tab_spaces;     /* Tab types spaces up to the stop */
+  gchar          *newline;        /* what Enter types: "\n" or "\r\n" */
   gint            current_line;
 
   /* The column selection (Alt+drag, Alt+Shift+arrows): from the anchor
@@ -179,12 +182,30 @@ editor_refresh_colors (Editor *e)
 }
 
 /* The theme or the font changed: the page keeps its colours. */
+/* Tab stops every tab_width spaces of the font in use. */
+static void
+apply_tabs (Editor *e)
+{
+  PangoLayout   *layout = gtk_widget_create_pango_layout (GTK_WIDGET (e->view),
+                                                          " ");
+  PangoTabArray *tabs;
+  gint           space = 0;
+
+  pango_layout_get_pixel_size (layout, &space, NULL);
+  g_object_unref (layout);
+  tabs = pango_tab_array_new_with_positions (1, TRUE, PANGO_TAB_LEFT,
+                                             MAX (space, 1) * e->tab_width);
+  gtk_text_view_set_tabs (e->view, tabs);
+  pango_tab_array_free (tabs);
+}
+
 static void
 on_style_updated (GtkWidget *widget, gpointer user_data)
 {
   Editor *e = user_data;
 
   apply_tag_colors (e);
+  apply_tabs (e);
 
   update_gutter (e, TRUE);
 }
@@ -640,6 +661,64 @@ on_column_button_release (GtkWidget *widget, GdkEventButton *event,
   return TRUE;
 }
 
+/* Enter in a file whose lines end as in Windows: "\r\n", so that the
+ * file does not become one of mixed endings. */
+static gboolean
+on_enter_key_press (GtkWidget *widget, GdkEventKey *event,
+                    gpointer user_data)
+{
+  Editor *e = user_data;
+
+  if ((event->keyval != GDK_KEY_Return && event->keyval != GDK_KEY_KP_Enter) ||
+      (event->state & gtk_accelerator_get_default_mod_mask () &
+       ~GDK_SHIFT_MASK) != 0 ||
+      g_strcmp0 (e->newline, "\n") == 0 ||
+      !gtk_text_view_get_editable (e->view) || e->column_active)
+    return FALSE;
+  gtk_text_buffer_begin_user_action (e->buffer);
+  gtk_text_buffer_delete_selection (e->buffer, TRUE, TRUE);
+  gtk_text_buffer_insert_interactive_at_cursor (e->buffer, e->newline, -1,
+                                                TRUE);
+  gtk_text_buffer_end_user_action (e->buffer);
+  gtk_text_view_scroll_mark_onscreen (e->view,
+                                      gtk_text_buffer_get_insert (e->buffer));
+  return TRUE;
+}
+
+/* Tab, when it types spaces: as many as reach the next stop, over the
+ * selection if there is one on a single line. A selection over several
+ * lines keeps GTK's own Tab. */
+static gboolean
+on_tab_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+  Editor     *e = user_data;
+  GtkTextIter start, end, line_start;
+  gchar      *before, *spaces;
+  gint        n;
+
+  if (!e->tab_spaces || event->keyval != GDK_KEY_Tab ||
+      (event->state & gtk_accelerator_get_default_mod_mask ()) != 0 ||
+      !gtk_text_view_get_editable (e->view) || e->column_active)
+    return FALSE;
+  gtk_text_buffer_get_selection_bounds (e->buffer, &start, &end);
+  if (gtk_text_iter_get_line (&start) != gtk_text_iter_get_line (&end))
+    return FALSE;
+  line_start = start;
+  gtk_text_iter_set_line_offset (&line_start, 0);
+  before = gtk_text_buffer_get_text (e->buffer, &line_start, &start, TRUE);
+  n = column_spaces_to_tab_stop (before, e->tab_width);
+  spaces = g_strnfill (n, ' ');
+  gtk_text_buffer_begin_user_action (e->buffer);
+  gtk_text_buffer_delete_selection (e->buffer, TRUE, TRUE);
+  gtk_text_buffer_insert_interactive_at_cursor (e->buffer, spaces, n, TRUE);
+  gtk_text_buffer_end_user_action (e->buffer);
+  gtk_text_view_scroll_mark_onscreen (e->view,
+                                      gtk_text_buffer_get_insert (e->buffer));
+  g_free (spaces);
+  g_free (before);
+  return TRUE;
+}
+
 static gboolean
 on_column_key_press (GtkWidget *widget, GdkEventKey *event,
                      gpointer user_data)
@@ -862,6 +941,9 @@ editor_new (void)
 {
   Editor *e = g_new0 (Editor, 1);
 
+  e->tab_width = 8;       /* GTK's own, until the settings say */
+  e->newline = g_strdup ("\n");
+
   e->buffer = gtk_text_buffer_new (NULL);
   e->view = GTK_TEXT_VIEW (gtk_text_view_new_with_buffer (e->buffer));
   g_object_ref_sink (e->view);
@@ -908,6 +990,10 @@ editor_new (void)
                     G_CALLBACK (on_column_button_release), e);
   g_signal_connect (e->view, "key-press-event",
                     G_CALLBACK (on_column_key_press), e);
+  g_signal_connect (e->view, "key-press-event",
+                    G_CALLBACK (on_tab_key_press), e);
+  g_signal_connect (e->view, "key-press-event",
+                    G_CALLBACK (on_enter_key_press), e);
   g_signal_connect (e->view, "copy-clipboard", G_CALLBACK (on_column_copy), e);
   g_signal_connect (e->view, "cut-clipboard", G_CALLBACK (on_column_cut), e);
   g_signal_connect (e->view, "paste-clipboard",
@@ -941,6 +1027,7 @@ editor_free (Editor *e)
   g_object_unref (e->font_css);
   g_object_unref (e->view);
   g_object_unref (e->buffer);
+  g_free (e->newline);
   g_free (e);
 }
 
@@ -1117,6 +1204,29 @@ editor_view_css (const gchar *family, gint points)
       palette.selection, palette.selection_text);
   g_free (families);
   return css;
+}
+
+void
+editor_set_tabs (Editor *e, gint width, gboolean spaces)
+{
+  e->tab_width = CLAMP (width, 1, 16);
+  e->tab_spaces = spaces;
+  apply_tabs (e);
+}
+
+void
+editor_set_newline (Editor *e, const gchar *newline)
+{
+  if (g_strcmp0 (e->newline, newline) == 0)
+    return;
+  g_free (e->newline);
+  e->newline = g_strdup (newline);
+}
+
+gint
+editor_get_tab_width (Editor *e)
+{
+  return e->tab_width;
 }
 
 void

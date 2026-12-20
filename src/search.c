@@ -1,6 +1,8 @@
 /* search.c - "find text". See search.h. */
+#include <glib/gstdio.h>
 #include <string.h>
 
+#include "history.h"
 #include "search.h"
 
 /* A longer selection is not taken into the bar. */
@@ -15,7 +17,162 @@ struct _SearchBar {
   GtkWidget *replace_entry;
   GtkWidget *replace_button;
   GtkWidget *replace_all_button;
+  /* Up and Down walking through what was typed before: where (-1, the
+   * box's own text) and that text, kept to come back to. */
+  gint       find_step, replace_step;
+  gchar     *find_typed, *replace_typed;
+  gboolean   stepping;           /* the box changed by a step, not typing */
+  gchar     *last_sought;        /* the last text searched for, typed or
+                                  * not: the bar empties its box on closing */
 };
+
+/* ---- what was typed before -------------------------------------------- */
+
+/* Shared by every window: the searches and the replacements, most recent
+ * first, and the models the boxes suggest from. */
+static GPtrArray    *find_history, *replace_history;
+static GtkListStore *find_model, *replace_model;
+static gchar        *history_path;      /* NULL: kept for this run only */
+
+static void
+ensure_history (void)
+{
+  if (find_history != NULL)
+    return;
+  find_history = g_ptr_array_new_with_free_func (g_free);
+  replace_history = g_ptr_array_new_with_free_func (g_free);
+  find_model = gtk_list_store_new (1, G_TYPE_STRING);
+  replace_model = gtk_list_store_new (1, G_TYPE_STRING);
+}
+
+static void
+fill_model (GtkListStore *model, GPtrArray *items)
+{
+  guint i;
+
+  gtk_list_store_clear (model);
+  for (i = 0; i < items->len; i++)
+    gtk_list_store_insert_with_values (model, NULL, -1, 0,
+                                       g_ptr_array_index (items, i), -1);
+}
+
+static void
+history_changed (void)
+{
+  fill_model (find_model, find_history);
+  fill_model (replace_model, replace_history);
+  if (history_path != NULL)
+    history_save (history_path, find_history, replace_history);
+}
+
+void
+search_history_init (const gchar *path, gboolean remember)
+{
+  ensure_history ();
+  g_free (history_path);
+  history_path = g_strdup (path);
+  if (remember)
+    history_load (path, find_history, replace_history);
+  else
+    {
+      g_clear_pointer (&history_path, g_free);
+      g_unlink (path);
+    }
+  fill_model (find_model, find_history);
+  fill_model (replace_model, replace_history);
+}
+
+void
+search_history_set_remember (const gchar *path, gboolean remember)
+{
+  ensure_history ();
+  g_clear_pointer (&history_path, g_free);
+  if (remember)
+    {
+      history_path = g_strdup (path);
+      history_save (path, find_history, replace_history);
+    }
+  else
+    g_unlink (path);   /* nothing of it stays on disk */
+}
+
+GPtrArray *
+search_history_get (gboolean replacements)
+{
+  ensure_history ();
+  return replacements ? replace_history : find_history;
+}
+
+static void
+remember_box (GtkWidget *entry, GPtrArray *items)
+{
+  history_add (items, gtk_entry_get_text (GTK_ENTRY (entry)), HISTORY_MAX);
+  history_changed ();
+}
+
+/* Suggestions from the history while typing. */
+static void
+add_completion (GtkWidget *entry, GtkListStore *model)
+{
+  GtkEntryCompletion *completion = gtk_entry_completion_new ();
+
+  gtk_entry_completion_set_model (completion, GTK_TREE_MODEL (model));
+  gtk_entry_completion_set_text_column (completion, 0);
+  gtk_entry_completion_set_minimum_key_length (completion, 1);
+  gtk_entry_completion_set_inline_completion (completion, FALSE);
+  gtk_entry_completion_set_popup_single_match (completion, TRUE);
+  gtk_entry_set_completion (GTK_ENTRY (entry), completion);
+  g_object_unref (completion);
+}
+
+/* Up: an older one; Down: a newer one, then back to what was typed. */
+static gboolean
+step_history (SearchBar *sb, GtkWidget *entry, gboolean older)
+{
+  gboolean   find = entry == sb->entry;
+  GPtrArray *items = find ? find_history : replace_history;
+  gint      *step = find ? &sb->find_step : &sb->replace_step;
+  gchar    **typed = find ? &sb->find_typed : &sb->replace_typed;
+  gint       next = *step + (older ? 1 : -1);
+
+  if (next >= (gint) items->len || next < -1)
+    return TRUE;          /* at either end: stay */
+  if (*step == -1)
+    {
+      g_free (*typed);
+      *typed = g_strdup (gtk_entry_get_text (GTK_ENTRY (entry)));
+    }
+  *step = next;
+  sb->stepping = TRUE;
+  gtk_entry_set_text (GTK_ENTRY (entry),
+                      next == -1 ? *typed
+                                 : (const gchar *) g_ptr_array_index (items,
+                                                                      next));
+  sb->stepping = FALSE;
+  gtk_editable_set_position (GTK_EDITABLE (entry), -1);
+  return TRUE;
+}
+
+static void
+on_box_changed (GtkEditable *editable, gpointer user_data)
+{
+  SearchBar   *sb = user_data;
+  const gchar *text = gtk_entry_get_text (GTK_ENTRY (editable));
+
+  /* At once, not after the pause of "search-changed": closing the bar
+   * right after typing must not lose it. */
+  if (GTK_WIDGET (editable) == sb->entry && *text != '\0')
+    {
+      g_free (sb->last_sought);
+      sb->last_sought = g_strdup (text);
+    }
+  if (sb->stepping)
+    return;
+  if (GTK_WIDGET (editable) == sb->entry)
+    sb->find_step = -1;
+  else
+    sb->replace_step = -1;
+}
 
 /* Can the text of the editor be changed? A large file is shown read-only,
  * and the replace row, open from another tab, must not change it. */
@@ -100,6 +257,13 @@ static gboolean
 on_box_key_press (GtkWidget *entry, GdkEventKey *event, gpointer user_data)
 {
   GdkModifierType mods = event->state & gtk_accelerator_get_default_mod_mask ();
+
+  if (mods == 0 && (event->keyval == GDK_KEY_Up ||
+                    event->keyval == GDK_KEY_KP_Up))
+    return step_history (user_data, entry, TRUE);
+  if (mods == 0 && (event->keyval == GDK_KEY_Down ||
+                    event->keyval == GDK_KEY_KP_Down))
+    return step_history (user_data, entry, FALSE);
 
   if (event->keyval != GDK_KEY_Return && event->keyval != GDK_KEY_KP_Enter)
     return FALSE;
@@ -321,13 +485,19 @@ on_search_changed (GtkSearchEntry *entry, gpointer user_data)
 static void
 on_next (GtkWidget *widget, gpointer user_data)
 {
-  run_search (user_data, TRUE, FALSE);
+  SearchBar *sb = user_data;
+
+  remember_box (sb->entry, find_history);
+  run_search (sb, TRUE, FALSE);
 }
 
 static void
 on_previous (GtkWidget *widget, gpointer user_data)
 {
-  run_search (user_data, FALSE, FALSE);
+  SearchBar *sb = user_data;
+
+  remember_box (sb->entry, find_history);
+  run_search (sb, FALSE, FALSE);
 }
 
 /* The bar was closed (Esc, or its close button): back to the text. */
@@ -336,8 +506,16 @@ on_search_mode_changed (GObject *object, GParamSpec *pspec, gpointer user_data)
 {
   SearchBar *sb = user_data;
 
-  if (!gtk_search_bar_get_search_mode (GTK_SEARCH_BAR (sb->bar)) &&
-      sb->editor != NULL)
+  if (gtk_search_bar_get_search_mode (GTK_SEARCH_BAR (sb->bar)))
+    return;
+  /* What was being looked for, even if only typed, is kept. */
+  if (sb->last_sought != NULL)
+    {
+      history_add (find_history, sb->last_sought, HISTORY_MAX);
+      history_changed ();
+      g_clear_pointer (&sb->last_sought, g_free);
+    }
+  if (sb->editor != NULL)
     editor_grab_focus (sb->editor);
 }
 
@@ -379,6 +557,8 @@ on_replace (GtkWidget *widget, gpointer user_data)
   if (*gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
     return;
   buffer = editor_get_buffer (sb->editor);
+  remember_box (sb->entry, find_history);
+  remember_box (sb->replace_entry, replace_history);
   needle = box_text (sb, sb->entry);
   replacement = box_text (sb, sb->replace_entry);
   search_replace (buffer, needle, replacement, &wrapped);
@@ -408,6 +588,8 @@ on_replace_all (GtkWidget *widget, gpointer user_data)
     }
   if (*gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
     return;
+  remember_box (sb->entry, find_history);
+  remember_box (sb->replace_entry, replace_history);
   needle = box_text (sb, sb->entry);
   replacement = box_text (sb, sb->replace_entry);
   count = search_replace_all (editor_get_buffer (sb->editor), needle,
@@ -427,7 +609,9 @@ search_bar_new (Editor *editor)
   SearchBar *sb = g_new0 (SearchBar, 1);
   GtkWidget *box, *rows, *previous, *next, *replace, *replace_all;
 
+  ensure_history ();
   sb->editor = editor;
+  sb->find_step = sb->replace_step = -1;
   sb->bar = gtk_search_bar_new ();
   sb->entry = gtk_search_entry_new ();
   sb->status = gtk_label_new ("");
@@ -512,6 +696,11 @@ search_bar_new (Editor *editor)
   gtk_widget_set_tooltip_text (
       sb->replace_entry,
       "↵ is a line break (Ctrl+Enter), ⇥ a tab (Ctrl+Shift+Enter)");
+  add_completion (sb->entry, find_model);
+  add_completion (sb->replace_entry, replace_model);
+  g_signal_connect (sb->entry, "changed", G_CALLBACK (on_box_changed), sb);
+  g_signal_connect (sb->replace_entry, "changed",
+                    G_CALLBACK (on_box_changed), sb);
   g_signal_connect (replace, "clicked", G_CALLBACK (on_replace), sb);
   g_signal_connect (replace_all, "clicked", G_CALLBACK (on_replace_all), sb);
 
@@ -524,6 +713,9 @@ search_bar_new (Editor *editor)
 void
 search_bar_free (SearchBar *sb)
 {
+  g_free (sb->last_sought);
+  g_free (sb->find_typed);
+  g_free (sb->replace_typed);
   g_free (sb);
 }
 

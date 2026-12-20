@@ -6,6 +6,7 @@
 #include <gio/gdesktopappinfo.h>
 #include <string.h>
 
+#include "search.h"
 #include "settings.h"
 #include "window.h"
 
@@ -408,6 +409,14 @@ on_shortcuts (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
 /* ---- colours of the page ------------------------------------------------ */
 
+/* Where the searches typed are kept, when they are. */
+static gchar *
+searches_path (void)
+{
+  return g_build_filename (g_get_user_data_dir (), "manzolo-notepad",
+                           "searches.ini", NULL);
+}
+
 static void
 save_settings_now (void)
 {
@@ -714,6 +723,97 @@ section_title (const gchar *text)
 }
 
 static void
+on_tab_width_changed (GtkSpinButton *spin, gpointer app)
+{
+  settings_get ()->tab_width = gtk_spin_button_get_value_as_int (spin);
+  apply_settings_to_windows (app);
+  save_settings_now ();
+}
+
+static void
+on_tab_spaces_toggled (GtkToggleButton *button, gpointer app)
+{
+  settings_get ()->tab_spaces = gtk_toggle_button_get_active (button);
+  apply_settings_to_windows (app);
+  save_settings_now ();
+}
+
+static void
+on_remember_toggled (GtkToggleButton *button, gpointer app)
+{
+  gchar *path = searches_path ();
+
+  settings_get ()->remember_searches = gtk_toggle_button_get_active (button);
+  search_history_set_remember (path, settings_get ()->remember_searches);
+  save_settings_now ();
+  g_free (path);
+}
+
+/* A choice among a few words: the settings field it fills. */
+static void
+on_choice_changed (GtkComboBox *combo, gpointer target)
+{
+  const gchar *id = gtk_combo_box_get_active_id (combo);
+
+  if (id == NULL)
+    return;
+  g_strlcpy (target, id, GPOINTER_TO_SIZE (g_object_get_data (
+                             G_OBJECT (combo), "target-size")));
+  save_settings_now ();
+}
+
+static GtkWidget *
+choice (const gchar *const *ids, const gchar *const *labels, gchar *target,
+        gsize size)
+{
+  GtkWidget *combo = gtk_combo_box_text_new ();
+  gsize      i;
+
+  for (i = 0; ids[i] != NULL; i++)
+    gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (combo), ids[i], labels[i]);
+  gtk_combo_box_set_active_id (GTK_COMBO_BOX (combo), target);
+  g_object_set_data (G_OBJECT (combo), "target-size", GSIZE_TO_POINTER (size));
+  g_signal_connect (combo, "changed", G_CALLBACK (on_choice_changed), target);
+  return combo;
+}
+
+/* A check box with its explanation, on a setting that needs more than
+ * being kept when it changes. */
+static GtkWidget *
+preference_with (const gchar *label, const gchar *meaning, gboolean on,
+                 GCallback toggled, gpointer data)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *check = gtk_check_button_new_with_mnemonic (label);
+  GtkWidget *words = gtk_label_new (meaning);
+
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), on);
+  g_signal_connect (check, "toggled", toggled, data);
+  gtk_label_set_line_wrap (GTK_LABEL (words), TRUE);
+  gtk_label_set_width_chars (GTK_LABEL (words), 44);
+  gtk_label_set_max_width_chars (GTK_LABEL (words), 52);
+  gtk_label_set_xalign (GTK_LABEL (words), 0.0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (words),
+                               "dim-label");
+  g_object_set (words, "margin-start", 26, NULL);
+  gtk_box_pack_start (GTK_BOX (box), check, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), words, FALSE, FALSE, 0);
+  return box;
+}
+
+/* A tab of the Preferences window: a column of choices. */
+static GtkWidget *
+preferences_page (GtkWidget *pages, const gchar *title)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+
+  g_object_set (box, "margin", 16, NULL);
+  gtk_notebook_append_page (GTK_NOTEBOOK (pages), box,
+                            gtk_label_new_with_mnemonic (title));
+  return box;
+}
+
+static void
 on_preferences_destroy (GtkWidget *dialog, gpointer user_data)
 {
   preferences_font = NULL;
@@ -728,17 +828,15 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
   GtkWidget *dialog = gtk_dialog_new_with_buttons (
       "Preferences", gtk_application_get_active_window (user_data),
       GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE, NULL);
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+  GtkWidget *pages = gtk_notebook_new ();
+  GtkWidget *box = NULL, *files;
   GtkWidget *colors;
 
   /* Its boxes are the program's actions: "app." must reach them. Not
    * gtk_window_set_application(): then it would count as a window of
    * documents (the session, Quit, the active window). */
   gtk_widget_insert_action_group (dialog, "app", G_ACTION_GROUP (user_data));
-  g_object_set (box, "margin", 16, NULL);
-
-  gtk_box_pack_start (GTK_BOX (box), section_title ("Appearance"), FALSE,
-                      FALSE, 0);
+  box = preferences_page (pages, "_Appearance");
   gtk_box_pack_start (
       GTK_BOX (box),
       action_preference ("_Dark theme",
@@ -773,8 +871,72 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
   gtk_box_pack_start (GTK_BOX (box), button_preference ("C_olors", colors),
                       FALSE, FALSE, 0);
 
-  gtk_box_pack_start (GTK_BOX (box), section_title ("Files"), FALSE, FALSE,
-                      6);
+  box = preferences_page (pages, "_Editing");
+  {
+    GtkWidget *spin = gtk_spin_button_new_with_range (SETTINGS_TAB_WIDTH_MIN,
+                                                      SETTINGS_TAB_WIDTH_MAX,
+                                                      1);
+
+    gtk_spin_button_set_value (GTK_SPIN_BUTTON (spin), s->tab_width);
+    gtk_widget_set_name (spin, "tab-width");
+    g_signal_connect (spin, "value-changed",
+                      G_CALLBACK (on_tab_width_changed), user_data);
+    gtk_box_pack_start (GTK_BOX (box),
+                        button_preference ("_Tab width", spin), FALSE, FALSE,
+                        0);
+  }
+  gtk_box_pack_start (
+      GTK_BOX (box),
+      preference_with ("Tab inserts _spaces",
+                       "As many as reach the next tab stop. Tabs already in "
+                       "the text stay tabs.",
+                       s->tab_spaces, G_CALLBACK (on_tab_spaces_toggled),
+                       user_data),
+      FALSE, FALSE, 0);
+
+  box = files = preferences_page (pages, "_Files");
+  gtk_box_pack_start (GTK_BOX (box), section_title ("New files"), FALSE,
+                      FALSE, 0);
+  {
+    static const gchar *const encoding_labels[] = {
+      "UTF-8", "UTF-8 with BOM", "Windows-1252 (Western)",
+      "ISO-8859-15 (Western)",
+    };
+    static const gchar *const ending_labels[] = {
+      "LF (Linux, macOS)", "CRLF (Windows)",
+    };
+    GtkWidget *encoding = choice (settings_new_encodings, encoding_labels,
+                                  s->new_encoding, sizeof s->new_encoding);
+    GtkWidget *ending = choice (settings_new_line_endings, ending_labels,
+                                s->new_line_ending,
+                                sizeof s->new_line_ending);
+
+    gtk_widget_set_name (encoding, "new-encoding");
+    gtk_widget_set_name (ending, "new-line-ending");
+    gtk_box_pack_start (GTK_BOX (box),
+                        button_preference ("_Encoding", encoding), FALSE,
+                        FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (box),
+                        button_preference ("Line _endings", ending), FALSE,
+                        FALSE, 0);
+  }
+
+  box = preferences_page (pages, "_Search");
+  gtk_box_pack_start (
+      GTK_BOX (box),
+      preference_with ("Re_member searches",
+                       "The last 20 searches and replacements, for the next "
+                       "start: Up and Down in the boxes go through them, "
+                       "typing suggests from them. Off: they last until the "
+                       "program closes, and the file that kept them is "
+                       "removed.",
+                       s->remember_searches, G_CALLBACK (on_remember_toggled),
+                       user_data),
+      FALSE, FALSE, 0);
+
+  box = files;
+  gtk_box_pack_start (GTK_BOX (box), section_title ("Opening and closing"),
+                      FALSE, FALSE, 6);
   gtk_box_pack_start (
       GTK_BOX (box),
       preference ("_Reopen files where they were left",
@@ -791,8 +953,9 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
                   "chance to save them.",
                   &s->warn_unsaved),
       FALSE, FALSE, 0);
+  g_object_set (pages, "margin", 8, NULL);
   gtk_box_pack_start (
-      GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), box,
+      GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), pages,
       TRUE, TRUE, 0);
   g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy), NULL);
   g_signal_connect (dialog, "destroy", G_CALLBACK (on_preferences_destroy),
@@ -1174,6 +1337,9 @@ on_startup (GApplication *app, gpointer user_data)
   g_unix_signal_add (SIGINT, on_terminate, app);
 
   settings_load_from (settings_get (), path);
+  g_free (path);
+  path = searches_path ();
+  search_history_init (path, settings_get ()->remember_searches);
   g_free (path);
 
   g_action_map_add_action_entries (G_ACTION_MAP (app), app_actions,

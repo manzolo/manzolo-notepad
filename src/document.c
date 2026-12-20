@@ -63,6 +63,12 @@ struct _Document {
 static void
 notify_state (Document *d)
 {
+  /* Enter types the line ending the file has. */
+  if (d->editor != NULL)
+    editor_set_newline (d->editor,
+                        g_strcmp0 (d->line_ending, FILEIO_EOL_CRLF) == 0
+                            ? "\r\n"
+                            : "\n");
   if (d->callbacks.state_changed != NULL)
     d->callbacks.state_changed (d, d->callbacks.user_data);
 }
@@ -646,8 +652,8 @@ document_start_new_file (Document *d, GFile *file)
   apply_read_only (d);
   update_large_bar (d);
   editor_set_text (d->editor, "");
-  set_string (&d->line_ending, FILEIO_EOL_LF);
-  set_string (&d->encoding, FILEIO_UTF8);
+  set_string (&d->line_ending, settings_get ()->new_line_ending);
+  set_string (&d->encoding, settings_get ()->new_encoding);
   g_set_object (&d->file, file);
   d->not_on_disk = TRUE;
   forget_disk_state (d, NULL);
@@ -816,7 +822,10 @@ document_update_line_ending (Document *d)
   if (d->binary != NULL)
     return;
   text = editor_get_text (d->editor);
-  set_string (&d->line_ending, fileio_detect_line_ending (text));
+  /* A text with no line break yet keeps the ending it was given (a new
+   * file's, from the preferences). */
+  if (strpbrk (text, "\r\n") != NULL)
+    set_string (&d->line_ending, fileio_detect_line_ending (text));
   g_free (text);
   notify_state (d);
 }
@@ -837,6 +846,7 @@ document_apply_settings (Document *d)
   editor_set_highlight_line (d->editor, settings->highlight_line);
   editor_set_show_line_endings (d->editor, settings->line_endings);
   editor_set_font (d->editor, settings->font_family, settings->font_size);
+  editor_set_tabs (d->editor, settings->tab_width, settings->tab_spaces);
 
   gtk_css_provider_load_from_data (d->hex_css, css, -1, NULL);
   g_free (css);
@@ -904,8 +914,8 @@ document_new (const DocumentCallbacks *callbacks)
 
   if (callbacks != NULL)
     d->callbacks = *callbacks;
-  d->encoding = g_strdup (FILEIO_UTF8);
-  d->line_ending = g_strdup (FILEIO_EOL_LF);
+  d->encoding = g_strdup (settings_get ()->new_encoding);
+  d->line_ending = g_strdup (settings_get ()->new_line_ending);
   d->editor = editor_new ();
 
   /* The bar that appears when the file changes on disk. */

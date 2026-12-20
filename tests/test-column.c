@@ -171,11 +171,41 @@ test_backspace_and_delete (void)
   g_object_unref (buffer);
 }
 
+/* Spaces to the next tab stop: known lines, known counts. */
+static void
+test_spaces_to_tab_stop (void)
+{
+  static const struct {
+    const gchar *before;
+    gint         width;
+    gint         spaces;
+  } cases[] = {
+    { "", 4, 4 },
+    { "a", 4, 3 },
+    { "abc", 4, 1 },
+    { "abcd", 4, 4 },
+    { "\t", 4, 4 },          /* a tab already reaches the stop */
+    { "a\t", 4, 4 },
+    { "a\tb", 4, 3 },
+    { "ab\tcdefg", 8, 3 },   /* 8 + 5 = 13: three to 16 */
+    { "àè", 2, 2 },          /* characters, not bytes */
+    { "x", 1, 1 },
+    { "xy", 0, 1 },          /* a width below 1 counts as 1 */
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    g_assert_cmpint (column_spaces_to_tab_stop (cases[i].before,
+                                                cases[i].width),
+                     ==, cases[i].spaces);
+}
+
 int
 main (int argc, char *argv[])
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/column/corners", test_corners);
+  g_test_add_func ("/column/spaces-to-tab-stop", test_spaces_to_tab_stop);
   g_test_add_func ("/column/get-text", test_get_text);
   g_test_add_func ("/column/delete-is-one-step", test_delete_is_one_step);
   g_test_add_func ("/column/insert-pads-short-lines",

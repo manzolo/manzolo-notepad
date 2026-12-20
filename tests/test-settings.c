@@ -46,6 +46,11 @@ test_defaults (void)
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_true (s.reopen_where_left);
   g_assert_true (s.warn_unsaved);
+  g_assert_cmpint (s.tab_width, ==, 8);         /* GTK's own */
+  g_assert_false (s.tab_spaces);
+  g_assert_cmpstr (s.new_encoding, ==, "UTF-8");
+  g_assert_cmpstr (s.new_line_ending, ==, "LF");
+  g_assert_true (s.remember_searches);
   g_assert_cmpint (s.font_size, ==, 11);
   g_assert_cmpint (s.width, ==, 800);
   g_assert_cmpint (s.height, ==, 600);
@@ -68,6 +73,11 @@ test_round_trip (void)
   saved.reopen_where_left = FALSE;
   saved.warn_unsaved = FALSE;
   saved.font_size = 14;
+  saved.tab_width = 4;
+  saved.tab_spaces = TRUE;
+  g_strlcpy (saved.new_encoding, "WINDOWS-1252", sizeof saved.new_encoding);
+  g_strlcpy (saved.new_line_ending, "CRLF", sizeof saved.new_line_ending);
+  saved.remember_searches = FALSE;
   saved.width = 1024;
   saved.height = 700;
   g_strlcpy (saved.font_family, "DejaVu Sans Mono",
@@ -88,6 +98,11 @@ test_round_trip (void)
   g_assert_false (loaded.reopen_where_left);
   g_assert_false (loaded.warn_unsaved);
   g_assert_cmpint (loaded.font_size, ==, 14);
+  g_assert_cmpint (loaded.tab_width, ==, 4);
+  g_assert_true (loaded.tab_spaces);
+  g_assert_cmpstr (loaded.new_encoding, ==, "WINDOWS-1252");
+  g_assert_cmpstr (loaded.new_line_ending, ==, "CRLF");
+  g_assert_false (loaded.remember_searches);
   g_assert_cmpint (loaded.width, ==, 1024);
   g_assert_cmpint (loaded.height, ==, 700);
   g_assert_cmpstr (loaded.font_family, ==, "DejaVu Sans Mono");
@@ -134,7 +149,15 @@ test_bad_values (void)
                                       "page=#FFEEDD\n"
                                       "text=nero\n"
                                       "selection=#12345\n"
-                                      "column=#12345g\n",
+                                      "column=#12345g\n"
+                                      "[editing]\n"
+                                      "tab-width=0\n"
+                                      "tab-spaces=boh\n"
+                                      "[files]\n"
+                                      "new-encoding=KOI8-R\n"
+                                      "new-line-ending=CR\n"
+                                      "[search]\n"
+                                      "remember=false\n",
                                       -1, NULL));
 
   settings_set_defaults (&s);
@@ -145,6 +168,11 @@ test_bad_values (void)
   g_assert_true (s.dark_theme);         /* the good key is still read */
   g_assert_true (s.line_numbers);       /* missing: the default */
   g_assert_cmpint (s.width, ==, 300);   /* too small: the minimum */
+  g_assert_cmpint (s.tab_width, ==, 1);
+  g_assert_false (s.tab_spaces);
+  g_assert_cmpstr (s.new_encoding, ==, "UTF-8");   /* not offered */
+  g_assert_cmpstr (s.new_line_ending, ==, "LF");
+  g_assert_false (s.remember_searches);
   g_assert_cmpint (s.height, ==, 600);
   g_assert_cmphex (s.colors.page, ==, 0xffeedd);  /* upper case is fine */
   g_assert_cmphex (s.colors.text, ==, palette_defaults ()->text);

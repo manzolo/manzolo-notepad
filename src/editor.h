@@ -51,6 +51,12 @@ void editor_set_highlight_line (Editor *editor, gboolean highlight);
 /* Marks the end of every line: an arrow, with "CR" before it where the
  * line ends as in Windows files. */
 void editor_set_show_line_endings (Editor *editor, gboolean show);
+/* Tab stops every `width` columns (1 to 16); `spaces`: the Tab key types
+ * spaces up to the next stop instead of a tab. */
+void editor_set_tabs           (Editor *editor, gint width, gboolean spaces);
+gint editor_get_tab_width      (Editor *editor);
+/* What Enter types: "\n", or "\r\n" in a file of Windows line endings. */
+void editor_set_newline        (Editor *editor, const gchar *newline);
 /* `family` NULL or empty: the desktop's monospace font. */
 void editor_set_font           (Editor *editor, const gchar *family,
                                 gint points);

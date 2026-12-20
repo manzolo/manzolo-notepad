@@ -162,3 +162,16 @@ column_delete_forward (GtkTextBuffer *buffer, ColumnRect *rect)
     rect->end_col++;
   column_delete (buffer, rect);
 }
+
+gint
+column_spaces_to_tab_stop (const gchar *before, gint width)
+{
+  const gchar *p;
+  gint         col = 0;
+
+  if (width < 1)
+    width = 1;
+  for (p = before; p != NULL && *p != '\0'; p = g_utf8_next_char (p))
+    col += g_utf8_get_char (p) == '\t' ? width - col % width : 1;
+  return width - col % width;
+}
