@@ -117,6 +117,7 @@ GTK itself. The interface is in English.
 | Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+Shift+X | Hexadecimal view |
+| F11 | Full screen, and back |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
 | Ctrl+F | Find |

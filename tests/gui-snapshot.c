@@ -1033,6 +1033,33 @@ fake_icon_theme (const gchar *name)
   g_free (dir);
 }
 
+/* The desktop tells the window it is now (or no longer) full screen. */
+static void
+window_state_says (GdkWindowState state)
+{
+  GdkEvent *event = gdk_event_new (GDK_WINDOW_STATE);
+
+  event->window_state.window =
+      g_object_ref (gtk_widget_get_window (window ()));
+  event->window_state.changed_mask = GDK_WINDOW_STATE_FULLSCREEN;
+  event->window_state.new_window_state = state;
+  gtk_widget_event (window (), event);
+  gdk_event_free (event);
+}
+
+/* The state of a check item of the window: ticked or not. */
+static gboolean
+win_state (const gchar *name)
+{
+  GVariant *state = g_action_group_get_action_state (
+      G_ACTION_GROUP (window ()), name);
+  gboolean  on = state != NULL && g_variant_get_boolean (state);
+
+  if (state != NULL)
+    g_variant_unref (state);
+  return on;
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -1641,6 +1668,14 @@ next_step (gpointer user_data)
       break;
 
     case 27:    /* the "View" toggles */
+      /* F11; the check in the menu says what the window is (Broadway
+       * has no full screen: the desktop's word is played here). */
+      CHECK (has_accel ("win.fullscreen", "F11"));
+      CHECK (!win_state ("fullscreen"));
+      window_state_says (GDK_WINDOW_STATE_FULLSCREEN);
+      CHECK (win_state ("fullscreen"));
+      window_state_says (0);
+      CHECK (!win_state ("fullscreen"));
       app_toggle ("dark-theme", TRUE);
       /* Manzolo installed: offered, the dark set with the dark theme, the
        * light one without, and back to the desktop's when unticked. */
