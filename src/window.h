@@ -46,7 +46,12 @@ void notepad_window_check_disk (GtkWidget *window);
 typedef gboolean (*NotepadFolderOpener) (const gchar *uri, GError **error);
 void notepad_window_set_folder_opener (NotepadFolderOpener opener);
 
-/* How many tabs are open. */
+/* The document in front and `file` side by side in one tab, scrolling
+ * together (see compare.h); `file` is opened if it is not open yet.
+ * FALSE if it could not be opened, or it is the one in front. */
+gboolean notepad_window_compare_with (GtkWidget *window, GFile *file);
+
+/* How many documents are open. */
 gint notepad_window_get_n_documents (GtkWidget *window);
 
 /* The document of the tab in front. */

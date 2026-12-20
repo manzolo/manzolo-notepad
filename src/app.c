@@ -783,6 +783,7 @@ setup_menubar (GtkApplication *app)
     { "_Colors…", "app.colors" },
     { NULL },
     { "He_xadecimal View (Read-Only)", "win.hex-view" },
+    { "Co_mpare With…", "win.compare" },
     { NULL },
     { "Ne_xt Tab", "win.next-tab" },
     { "Pre_vious Tab", "win.previous-tab" },

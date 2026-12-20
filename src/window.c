@@ -2,6 +2,7 @@
 #include "window.h"
 
 #include "app.h"
+#include "compare.h"
 #include "positions.h"
 #include "document.h"
 #include "fileio.h"
@@ -12,6 +13,7 @@
 #define WINDOW_DATA_KEY   "notepad-window"
 #define DOCUMENT_DATA_KEY "notepad-document"
 #define TAB_LABEL_KEY     "notepad-tab-label"
+#define COMPARE_DATA_KEY  "notepad-compare"
 #define APP_TITLE         "Manzolo Notepad"
 
 enum {
@@ -51,12 +53,53 @@ notepad_window_free (gpointer data)
   g_free (w);
 }
 
-/* The document of the tab in front; NULL only while the window is closing. */
+/* The comparison a document is shown in, or NULL. */
+static Compare *
+compare_of (Document *d)
+{
+  return g_object_get_data (G_OBJECT (document_get_widget (d)),
+                            COMPARE_DATA_KEY);
+}
+
+/* The notebook page that shows `d`: its own, or the comparison's. */
+static GtkWidget *
+page_of (Document *d)
+{
+  Compare *c = compare_of (d);
+
+  return c != NULL ? compare_get_widget (c) : document_get_widget (d);
+}
+
+static gint
+page_num_of (NotepadWindow *w, Document *d)
+{
+  return gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook), page_of (d));
+}
+
+/* The documents a page shows: one, or the two compared. */
+static guint
+documents_of_page (GtkWidget *child, Document *out[2])
+{
+  Compare *c = g_object_get_data (G_OBJECT (child), COMPARE_DATA_KEY);
+
+  if (c != NULL)
+    {
+      out[0] = compare_get_left (c);
+      out[1] = compare_get_right (c);
+      return 2;
+    }
+  out[0] = g_object_get_data (G_OBJECT (child), DOCUMENT_DATA_KEY);
+  return out[0] != NULL ? 1 : 0;
+}
+
+/* The document of the tab in front (of a comparison, the side last
+ * typed in); NULL only while the window is closing. */
 static Document *
 current_document (NotepadWindow *w)
 {
   gint       page;
   GtkWidget *child;
+  Compare   *c;
 
   if (w->closing)
     return NULL;
@@ -64,6 +107,9 @@ current_document (NotepadWindow *w)
   if (page < 0)
     return NULL;
   child = gtk_notebook_get_nth_page (GTK_NOTEBOOK (w->notebook), page);
+  c = g_object_get_data (G_OBJECT (child), COMPARE_DATA_KEY);
+  if (c != NULL)
+    return compare_get_active (c);
   return g_object_get_data (G_OBJECT (child), DOCUMENT_DATA_KEY);
 }
 
@@ -216,19 +262,64 @@ on_text_changed (GtkTextBuffer *buffer, gpointer user_data)
   session_changed ();
 }
 
+/* GtkNotebook gives a tab the least its label asks for: that is the
+ * name's length here, within bounds. */
+static void
+set_tab_text (GtkWidget *label, const gchar *text, gint most)
+{
+  gint chars = CLAMP ((gint) g_utf8_strlen (text, -1), 6, most);
+
+  gtk_label_set_text (GTK_LABEL (label), text);
+  gtk_label_set_width_chars (GTK_LABEL (label), chars);
+  gtk_label_set_max_width_chars (GTK_LABEL (label), chars);
+}
+
 static void
 update_tab_label (Document *d)
 {
-  GtkWidget *label = g_object_get_data (G_OBJECT (document_get_widget (d)),
+  GtkWidget *label = g_object_get_data (G_OBJECT (page_of (d)),
                                         TAB_LABEL_KEY);
+  Compare   *c = compare_of (d);
   gchar     *name, *path, *text;
 
+  if (c != NULL)
+    {
+      /* "left ⇆ right", each name with its star. */
+      Document *side[2] = { compare_get_left (c), compare_get_right (c) };
+      gchar    *names[2], *paths[2];
+      gint      i;
+
+      compare_update_names (c);
+      if (label == NULL)
+        return;
+      for (i = 0; i < 2; i++)
+        {
+          gchar *plain = document_get_name (side[i]);
+
+          names[i] = g_strdup_printf (
+              "%s%s", document_is_modified (side[i]) ? "*" : "", plain);
+          paths[i] = document_get_path (side[i]);
+          g_free (plain);
+        }
+      text = g_strdup_printf ("%s ⇆ %s", names[0], names[1]);
+      path = g_strdup_printf ("%s\n%s", paths[0], paths[1]);
+      set_tab_text (label, text, 44);
+      gtk_widget_set_tooltip_text (label, path);
+      g_free (text);
+      g_free (path);
+      for (i = 0; i < 2; i++)
+        {
+          g_free (names[i]);
+          g_free (paths[i]);
+        }
+      return;
+    }
   if (label == NULL)
     return;
   name = document_get_name (d);
   path = document_get_path (d);
   text = g_strdup_printf ("%s%s", document_is_modified (d) ? "*" : "", name);
-  gtk_label_set_text (GTK_LABEL (label), text);
+  set_tab_text (label, text, 28);
   gtk_widget_set_tooltip_text (label, path);
   g_free (text);
   g_free (path);
@@ -316,6 +407,7 @@ update_window (NotepadWindow *w)
                                               !document_is_read_only (d));
   set_action_enabled (w, "hex-view", !document_is_binary (d) &&
                                           !document_is_windowed (d));
+  set_action_enabled (w, "compare", compare_of (d) == NULL);
 
   hex = g_action_map_lookup_action (G_ACTION_MAP (w->window), "hex-view");
   g_simple_action_set_state (G_SIMPLE_ACTION (hex),
@@ -624,8 +716,7 @@ confirm_discard (NotepadWindow *w, Document *d)
   /* Show what the question is about. */
   gtk_notebook_set_current_page (
       GTK_NOTEBOOK (w->notebook),
-      gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
-                             document_get_widget (d)));
+      page_num_of (w, d));
 
   name = document_get_name (d);
   question = g_strdup_printf ("Save the changes to “%s”?", name);
@@ -657,14 +748,35 @@ destroy_window (NotepadWindow *w)
   for (i = 0; i < w->documents->len; i++)
     remember_position (g_ptr_array_index (w->documents, i));
   w->closing = TRUE;
+  for (i = 0; i < w->documents->len; i++)
+    {
+      Document *d = g_ptr_array_index (w->documents, i);
+      Compare  *c = compare_of (d);
+
+      if (c != NULL)
+        {
+          g_object_set_data (G_OBJECT (document_get_widget (
+                                 compare_get_left (c))),
+                             COMPARE_DATA_KEY, NULL);
+          g_object_set_data (G_OBJECT (document_get_widget (
+                                 compare_get_right (c))),
+                             COMPARE_DATA_KEY, NULL);
+          compare_free (c);
+        }
+    }
   gtk_widget_destroy (w->window);
 }
 
 /* Removes the tab of `d`, without asking. The window goes with its last
  * tab, and the session forgets it: the user closed it. */
+static void stop_compare (NotepadWindow *w, Compare *c);
+
 static void
 remove_document (NotepadWindow *w, Document *d)
 {
+  /* Out of a comparison first: the other side stays, in its own tab. */
+  if (compare_of (d) != NULL)
+    stop_compare (w, compare_of (d));
   if (w->documents->len == 1)
     {
       GtkApplication *app = gtk_window_get_application (GTK_WINDOW (w->window));
@@ -677,8 +789,7 @@ remove_document (NotepadWindow *w, Document *d)
   remember_position (d);
   gtk_notebook_remove_page (
       GTK_NOTEBOOK (w->notebook),
-      gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
-                             document_get_widget (d)));
+      page_num_of (w, d));
   g_ptr_array_remove (w->documents, d);       /* which frees it */
 }
 
@@ -696,25 +807,38 @@ on_tab_close_clicked (GtkButton *button, gpointer user_data)
   GtkWidget     *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (button));
   NotepadWindow *w = get_data (toplevel);
 
-  if (w != NULL)
-    close_document (w, d);
+  if (w == NULL)
+    return;
+  if (compare_of (d) != NULL)
+    {
+      /* The tab of a comparison: both files go. */
+      Document *left = compare_get_left (compare_of (d));
+      Document *right = compare_get_right (compare_of (d));
+
+      if (confirm_discard (w, left) && confirm_discard (w, right))
+        {
+          remove_document (w, left);
+          remove_document (w, right);
+        }
+      return;
+    }
+  close_document (w, d);
 }
 
 static gboolean on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
                                      gpointer user_data);
 
 static GtkWidget *
-build_tab_label (Document *d)
+build_tab_label (GtkWidget *page, Document *d)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
   GtkWidget *label = gtk_label_new ("");
   GtkWidget *button = gtk_button_new_from_icon_name ("window-close-symbolic",
                                                      GTK_ICON_SIZE_MENU);
 
-  /* As wide as the name, between bounds: short names make short tabs. */
+  /* As wide as the name, between bounds (set_tab_text): short names make
+   * short tabs, a long one is cut in the middle. */
   gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_MIDDLE);
-  gtk_label_set_width_chars (GTK_LABEL (label), 6);
-  gtk_label_set_max_width_chars (GTK_LABEL (label), 28);
   gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
   gtk_widget_set_focus_on_click (button, FALSE);
   gtk_widget_set_tooltip_text (button, "Close tab");
@@ -724,7 +848,7 @@ build_tab_label (Document *d)
   gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
   gtk_widget_show_all (box);
 
-  g_object_set_data (G_OBJECT (document_get_widget (d)), TAB_LABEL_KEY, label);
+  g_object_set_data (G_OBJECT (page), TAB_LABEL_KEY, label);
 
   {
     /* A box gets no clicks of its own: an event box around it does. */
@@ -793,14 +917,14 @@ on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
     return FALSE;
   gtk_notebook_set_current_page (
       GTK_NOTEBOOK (w->notebook),
-      gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
-                             document_get_widget (d)));
+      page_num_of (w, d));
 
   model = g_menu_new ();
   section = g_menu_new ();
   g_menu_append (section, "Copy _Path", "win.copy-path");
   g_menu_append (section, "Copy _Name", "win.copy-name");
   g_menu_append (section, "Open Containing _Folder", "win.open-folder");
+  g_menu_append (section, "Co_mpare With…", "win.compare");
   g_menu_append_section (model, NULL, G_MENU_MODEL (section));
   g_object_unref (section);
   section = g_menu_new ();
@@ -890,6 +1014,19 @@ on_view_scroll (GtkWidget *widget, GdkEventScroll *event, gpointer user_data)
   return TRUE;
 }
 
+/* A page for `child` with a tab named after `d`, at `position` (-1: the
+ * end). Returns where it went. */
+static gint
+insert_page (NotepadWindow *w, GtkWidget *child, Document *d, gint position)
+{
+  gint page = gtk_notebook_insert_page (GTK_NOTEBOOK (w->notebook), child,
+                                        build_tab_label (child, d), position);
+
+  gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (w->notebook), child, TRUE);
+  update_tab_label (d);
+  return page;
+}
+
 /* A new tab with an empty document, brought to the front. */
 static Document *
 add_document (NotepadWindow *w)
@@ -909,13 +1046,94 @@ add_document (NotepadWindow *w)
                     G_CALLBACK (on_text_changed), NULL);
   g_signal_connect (editor_get_view (document_get_editor (d)), "scroll-event",
                     G_CALLBACK (on_view_scroll), w);
-  page = gtk_notebook_append_page (GTK_NOTEBOOK (w->notebook), child,
-                                   build_tab_label (d));
-  gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (w->notebook), child, TRUE);
-  update_tab_label (d);
+  page = insert_page (w, child, d, -1);
   gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook), page);
   document_grab_focus (d);
   return d;
+}
+
+/* ---- comparing two documents -------------------------------------------- */
+
+static void
+on_compare_active_changed (Compare *c, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  search_bar_set_editor (w->search,
+                         document_get_editor (compare_get_active (c)));
+  update_window (w);
+}
+
+static void
+on_compare_stop_requested (Compare *c, gpointer user_data)
+{
+  stop_compare (user_data, c);
+}
+
+/* Takes a document's page out of the notebook; the document lives on. */
+static gint
+take_out (NotepadWindow *w, Document *d)
+{
+  gint page = page_num_of (w, d);
+
+  gtk_notebook_remove_page (GTK_NOTEBOOK (w->notebook), page);
+  /* Its tab's label went with the page. */
+  g_object_set_data (G_OBJECT (document_get_widget (d)), TAB_LABEL_KEY, NULL);
+  return page;
+}
+
+/* `left` and `right`, each in its own tab now, side by side in one: where
+ * `left` was. */
+static void
+start_compare (NotepadWindow *w, Document *left, Document *right)
+{
+  CompareCallbacks callbacks = {
+    on_compare_active_changed, on_compare_stop_requested, w
+  };
+  Compare *c;
+  gint     page;
+
+  take_out (w, right);
+  page = take_out (w, left);
+  c = compare_new (left, right, &callbacks);
+  g_object_set_data (G_OBJECT (compare_get_widget (c)), COMPARE_DATA_KEY, c);
+  g_object_set_data (G_OBJECT (document_get_widget (left)), COMPARE_DATA_KEY,
+                     c);
+  g_object_set_data (G_OBJECT (document_get_widget (right)), COMPARE_DATA_KEY,
+                     c);
+  page = insert_page (w, compare_get_widget (c), left, page);
+  gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook), page);
+  search_bar_set_editor (w->search, document_get_editor (left));
+  document_grab_focus (left);
+  update_window (w);
+}
+
+/* Back to a tab each, where the comparison was; the side in use in front. */
+static void
+stop_compare (NotepadWindow *w, Compare *c)
+{
+  Document *left = compare_get_left (c);
+  Document *right = compare_get_right (c);
+  Document *active = compare_get_active (c);
+  gint      page = gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
+                                          compare_get_widget (c));
+  gboolean  in_front =
+      page == gtk_notebook_get_current_page (GTK_NOTEBOOK (w->notebook));
+
+  g_object_set_data (G_OBJECT (document_get_widget (left)), COMPARE_DATA_KEY,
+                     NULL);
+  g_object_set_data (G_OBJECT (document_get_widget (right)), COMPARE_DATA_KEY,
+                     NULL);
+  gtk_notebook_remove_page (GTK_NOTEBOOK (w->notebook), page);
+  compare_free (c);
+  insert_page (w, document_get_widget (left), left, page);
+  insert_page (w, document_get_widget (right), right, page + 1);
+  if (in_front && !w->closing)
+    {
+      gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook),
+                                     page_num_of (w, active));
+      document_grab_focus (active);
+    }
 }
 
 /* Connected "after": the notebook has already changed its current page. */
@@ -966,6 +1184,23 @@ on_open (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       notepad_window_open_file (w->window, file);
       g_object_unref (file);
     }
+}
+
+/* Compare With…: another file beside the one in front. */
+static void
+on_compare (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  GFile         *file;
+
+  if (d == NULL || compare_of (d) != NULL)
+    return;
+  file = choose_file (w, d, FALSE);
+  if (file == NULL)
+    return;
+  notepad_window_compare_with (w->window, file);
+  g_object_unref (file);
 }
 
 static void
@@ -1034,10 +1269,13 @@ close_tabs (NotepadWindow *w, gboolean only_right)
     {
       GtkWidget *child = gtk_notebook_get_nth_page (GTK_NOTEBOOK (w->notebook),
                                                     page);
-      Document  *d = g_object_get_data (G_OBJECT (child), DOCUMENT_DATA_KEY);
+      Document  *shown[2];
+      guint      n = documents_of_page (child, shown), k;
 
-      if (d != front && (!only_right || page > front_page))
-        g_ptr_array_add (going, d);
+      /* The tab in front stays whole: both sides of a comparison. */
+      if (page != front_page && (!only_right || page > front_page))
+        for (k = 0; k < n; k++)
+          g_ptr_array_add (going, shown[k]);
     }
   for (i = 0; i < going->len; i++)
     {
@@ -1052,8 +1290,7 @@ close_tabs (NotepadWindow *w, gboolean only_right)
     {
       gtk_notebook_set_current_page (
           GTK_NOTEBOOK (w->notebook),
-          gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
-                                 document_get_widget (front)));
+          page_num_of (w, front));
       document_grab_focus (front);
     }
 }
@@ -1335,6 +1572,7 @@ static const GActionEntry window_actions[] = {
   { "save-as", on_save_as },
   { "reload", on_reload },
   { "close-tab", on_close_tab },
+  { "compare", on_compare },
   { "close-others", on_close_others },
   { "close-right", on_close_right },
   { "copy-path", on_copy_path },
@@ -1555,8 +1793,7 @@ notepad_window_open_file (GtkWidget *window, GFile *file)
         {
           gtk_notebook_set_current_page (
               GTK_NOTEBOOK (w->notebook),
-              gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
-                                     document_get_widget (open)));
+              page_num_of (w, open));
           document_grab_focus (open);
           return TRUE;
         }
@@ -1673,8 +1910,7 @@ notepad_window_restore_session (GtkWidget *window)
   if (front != NULL)
     gtk_notebook_set_current_page (
         GTK_NOTEBOOK (w->notebook),
-        gtk_notebook_page_num (GTK_NOTEBOOK (w->notebook),
-                               document_get_widget (front)));
+        page_num_of (w, front));
   session_restoring = FALSE;
   /* What the window did before (its first empty tab) changed nothing
    * either: the session is still the one just read. */
@@ -1723,4 +1959,45 @@ notepad_window_get_n_documents (GtkWidget *window)
   NotepadWindow *w = get_data (window);
 
   return w != NULL ? (gint) w->documents->len : 0;
+}
+
+gboolean
+notepad_window_compare_with (GtkWidget *window, GFile *file)
+{
+  NotepadWindow *w = get_data (window);
+  Document      *d = current_document (w);
+  Document      *other = NULL;
+  guint          i;
+
+  if (d == NULL || compare_of (d) != NULL)
+    return FALSE;
+  /* Already open: that tab, not a second copy. */
+  for (i = 0; i < w->documents->len && other == NULL; i++)
+    {
+      Document *open = g_ptr_array_index (w->documents, i);
+
+      if (document_get_file (open) != NULL &&
+          g_file_equal (document_get_file (open), file))
+        other = open;
+    }
+  if (other == d)
+    {
+      show_error (w, "This file is the one already shown", NULL);
+      return FALSE;
+    }
+  if (other != NULL && compare_of (other) != NULL)
+    stop_compare (w, compare_of (other));
+  if (other == NULL)
+    {
+      other = add_document (w);
+      if (!load_into (w, other, file))
+        {
+          remove_document (w, other);
+          gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook),
+                                         page_num_of (w, d));
+          return FALSE;
+        }
+    }
+  start_compare (w, d, other);
+  return TRUE;
 }

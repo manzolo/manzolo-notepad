@@ -15,6 +15,7 @@
 #include <utime.h>
 
 #include "app.h"
+#include "compare.h"
 #include "document.h"
 #include "positions.h"
 #include "editor.h"
@@ -2099,7 +2100,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 39:    /* a file opened again: the cursor where it was left */
+    case 40:    /* a file opened again: the cursor where it was left */
       {
         gint line, column;
 
@@ -2152,6 +2153,169 @@ next_step (gpointer user_data)
         close_tab_of (windows_path);
         open_file (windows_path);
         editor_set_cursor (editor (), 2, 5);
+      }
+      break;
+
+    case 39:    /* View > Compare With…: two files, scrolling together */
+      {
+        gchar     *dir = g_path_get_dirname (sample_path);
+        gchar     *a = g_build_filename (dir, "first.txt", NULL);
+        gchar     *b = g_build_filename (dir, "second.txt", NULL);
+        GString   *lines = g_string_new (NULL);
+        GFile     *file;
+        Compare   *c;
+        Document  *left, *right;
+        GtkWidget *anchor, *label;
+        gint       n, k, tabs;
+
+        for (k = 0; k < 300; k++)
+          g_string_append_printf (lines, "first %03d\n", k);
+        g_file_set_contents (a, lines->str, -1, NULL);
+        g_string_truncate (lines, 0);
+        for (k = 0; k < 300; k++)
+          g_string_append_printf (lines, "second %03d\n", k);
+        g_file_set_contents (b, lines->str, -1, NULL);
+        g_string_free (lines, TRUE);
+
+        open_file (a);
+        n = notepad_window_get_n_documents (window ());
+        tabs = gtk_notebook_get_n_pages (notebook ());
+        CHECK (win_action_enabled ("compare"));
+        file = g_file_new_for_path (b);
+        CHECK (notepad_window_compare_with (window (), file));
+        g_object_unref (file);
+        /* One document more, in the same tab: the tabs are as many. */
+        CHECK (notepad_window_get_n_documents (window ()) == n + 1);
+        CHECK (gtk_notebook_get_n_pages (notebook ()) == tabs);
+        c = g_object_get_data (G_OBJECT (page ()), "notepad-compare");
+        CHECK (c != NULL);
+        if (c == NULL)
+          break;
+        left = compare_get_left (c);
+        right = compare_get_right (c);
+        CHECK (tab_shows (a));                 /* the left one in use */
+        CHECK (!win_action_enabled ("compare"));
+        label = find_widget (gtk_notebook_get_tab_label (notebook (), page ()),
+                             is_label_saying, "first.txt ⇆ second.txt");
+        CHECK (label != NULL);
+        wait_ms (100);
+        /* Whole on its tab, not cut: there is room for it. */
+        if (label != NULL)
+          CHECK (!pango_layout_is_ellipsized (
+              gtk_label_get_layout (GTK_LABEL (label))));
+        wait_ms (600);
+
+        /* Down on the left: the right one follows, line for line. */
+        {
+          GtkTextView   *lv = editor_get_view (document_get_editor (left));
+          GtkTextView   *rv = editor_get_view (document_get_editor (right));
+          GtkAdjustment *ladj = gtk_scrollable_get_vadjustment (
+              GTK_SCROLLABLE (lv));
+          GtkAdjustment *radj = gtk_scrollable_get_vadjustment (
+              GTK_SCROLLABLE (rv));
+          GtkTextIter    there;
+          gint           y, h;
+
+          gtk_text_buffer_get_iter_at_line (gtk_text_view_get_buffer (lv),
+                                            &there, 149);
+          gtk_text_view_get_line_yrange (lv, &there, &y, &h);
+          gtk_adjustment_set_value (ladj, y);
+          CHECK (compare_top_line (left) == 150);
+          CHECK (compare_top_line (right) == 150);
+
+          /* Up on the right: the left one follows. */
+          gtk_text_buffer_get_iter_at_line (gtk_text_view_get_buffer (rv),
+                                            &there, 39);
+          gtk_text_view_get_line_yrange (rv, &there, &y, &h);
+          gtk_adjustment_set_value (radj, y);
+          CHECK (compare_top_line (right) == 40);
+          CHECK (compare_top_line (left) == 40);
+
+          /* The anchor off: each on its own. */
+          anchor = find_widget (page (), is_toggle_labelled,
+                                "_Scroll together");
+          CHECK (anchor != NULL && gtk_widget_get_mapped (anchor));
+          if (anchor != NULL)
+            gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (anchor), FALSE);
+          gtk_text_buffer_get_iter_at_line (gtk_text_view_get_buffer (lv),
+                                            &there, 249);
+          gtk_text_view_get_line_yrange (lv, &there, &y, &h);
+          gtk_adjustment_set_value (ladj, y);
+          CHECK (compare_top_line (left) == 250);
+          CHECK (compare_top_line (right) == 40);
+          /* On again: the right one catches up. */
+          if (anchor != NULL)
+            gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (anchor), TRUE);
+          CHECK (compare_top_line (right) == 250);
+          wait_ms (300);
+          take_snapshot ("39-compare.png");
+
+          /* Into the right one: it is now the one the window works on. */
+          gtk_widget_grab_focus (GTK_WIDGET (rv));
+          wait_ms (100);
+          CHECK (tab_shows (b));
+          CHECK (title_starts_with ("second.txt"));
+          gtk_text_buffer_insert_at_cursor (gtk_text_view_get_buffer (rv),
+                                            "x", -1);
+          CHECK (find_widget (gtk_notebook_get_tab_label (notebook (), page ()),
+                              is_label_saying,
+                              "first.txt ⇆ *second.txt") != NULL);
+          gtk_text_buffer_set_modified (gtk_text_view_get_buffer (rv), FALSE);
+        }
+
+        /* Close Tab closes the side in use; the other stays, alone. */
+        win_action ("close-tab");
+        CHECK (notepad_window_get_n_documents (window ()) == n);
+        CHECK (gtk_notebook_get_n_pages (notebook ()) == tabs);
+        CHECK (g_object_get_data (G_OBJECT (page ()), "notepad-compare")
+               == NULL);
+        CHECK (tab_shows (a));
+        CHECK (win_action_enabled ("compare"));
+
+        /* Again, then Stop Comparing: a tab each, the left one first. */
+        file = g_file_new_for_path (b);
+        CHECK (notepad_window_compare_with (window (), file));
+        g_object_unref (file);
+        {
+          GtkWidget *stop = find_widget (page (), is_button_labelled,
+                                         "S_top Comparing");
+          gint       at = gtk_notebook_get_current_page (notebook ());
+
+          CHECK (stop != NULL);
+          if (stop != NULL)
+            gtk_button_clicked (GTK_BUTTON (stop));
+          CHECK (gtk_notebook_get_n_pages (notebook ()) == tabs + 1);
+          CHECK (notepad_window_get_n_documents (window ()) == n + 1);
+          CHECK (gtk_notebook_get_current_page (notebook ()) == at);
+          CHECK (tab_shows (a));
+          gtk_notebook_set_current_page (notebook (), at + 1);
+          CHECK (tab_shows (b));
+        }
+
+        /* A file already in a tab: that tab joins, no second copy. */
+        close_tab_of (a);
+        open_file (a);
+        file = g_file_new_for_path (b);
+        CHECK (notepad_window_compare_with (window (), file));
+        g_object_unref (file);
+        CHECK (notepad_window_get_n_documents (window ()) == n + 1);
+        CHECK (gtk_notebook_get_n_pages (notebook ()) == tabs);
+
+        /* The tab's close button: both go. */
+        {
+          GtkWidget *close = find_widget (
+              gtk_notebook_get_tab_label (notebook (), page ()), is_of_type,
+              GSIZE_TO_POINTER (GTK_TYPE_BUTTON));
+
+          CHECK (close != NULL);
+          if (close != NULL)
+            gtk_button_clicked (GTK_BUTTON (close));
+          CHECK (notepad_window_get_n_documents (window ()) == n - 1);
+          CHECK (gtk_notebook_get_n_pages (notebook ()) == tabs - 1);
+        }
+        g_free (a);
+        g_free (b);
+        g_free (dir);
       }
       break;
 

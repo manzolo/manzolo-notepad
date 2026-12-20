@@ -32,6 +32,7 @@ add_project_arguments(
 core = static_library('notepad-core',
   'src/app.c',
   'src/column.c',
+  'src/compare.c',
   'src/document.c',
   'src/editor.c',
   'src/fileio.c',

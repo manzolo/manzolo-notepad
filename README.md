@@ -75,6 +75,12 @@ GTK itself. The interface is in English.
 - Several files in one window, each in a tab. With a single document there
   is no tab bar at all. A file that is already open is brought to the front,
   not opened twice
+- Two files side by side (*View › Compare With…*, or the menu of a tab):
+  scrolling one scrolls the other to the same line, until *Scroll together*
+  is unticked. Each side is a document as any other: typed in, saved,
+  searched (the side last clicked is the one the commands work on). *Close
+  Tab* closes that side and leaves the other; *Stop Comparing* puts each
+  file back in its own tab
 - Invisible characters can be shown (*View › Show Invisible Characters*):
   `·` for a space, `⇥` for a tab, an arrow at the end of each line for a
   Unix line feed, `CR` before it for the carriage return of Windows files. The status bar says which kind the file has (LF, CRLF, CR
@@ -174,6 +180,7 @@ src/main.c       starts the application
 src/app.c        the application: actions, menu bar, shortcuts, settings
 src/window.c     a window: the tabs, opening and saving, the status bar
 src/document.c   a document: its file, its views, the watch on the disk
+src/compare.c    two documents side by side, scrolling together
 src/editor.c     the text area: line numbers, current line, line endings,
                  the column selection on screen
 src/column.c     what the column selection does to the text
@@ -206,6 +213,8 @@ from GtkSourceView. Here they are a few hundred lines in `undo.c` and
   column selection comes from the keyboard, or Alt is left to the program in
   the desktop's settings. Columns count characters, and a tab is one: with
   tabs in the text, a block lines up by characters, not on the screen.
+- Compare shows the two files line by line, without marking where they
+  differ: lines added on one side shift the rest.
 - No regular expressions, no syntax highlighting: it is a notepad.
 
 ## License
