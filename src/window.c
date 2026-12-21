@@ -1189,15 +1189,11 @@ close_document (NotepadWindow *w, Document *d)
     remove_document (w, d, TRUE);
 }
 
+/* The × of a tab, or a click on it with the middle button: asks first if
+ * there are changes. */
 static void
-on_tab_close_clicked (GtkButton *button, gpointer user_data)
+close_tab_of_document (NotepadWindow *w, Document *d)
 {
-  Document      *d = user_data;
-  GtkWidget     *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (button));
-  NotepadWindow *w = get_data (toplevel);
-
-  if (w == NULL)
-    return;
   if (compare_of (d) != NULL)
     {
       /* The tab of a comparison: both files go. */
@@ -1212,6 +1208,15 @@ on_tab_close_clicked (GtkButton *button, gpointer user_data)
       return;
     }
   close_document (w, d);
+}
+
+static void
+on_tab_close_clicked (GtkButton *button, gpointer user_data)
+{
+  NotepadWindow *w = get_data (gtk_widget_get_toplevel (GTK_WIDGET (button)));
+
+  if (w != NULL)
+    close_tab_of_document (w, user_data);
 }
 
 static gboolean on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
@@ -1331,8 +1336,14 @@ on_tab_button_press (GtkWidget *widget, GdkEventButton *event,
   GMenu         *model, *section;
   GtkWidget     *menu;
 
-  if (w == NULL || event->type != GDK_BUTTON_PRESS ||
-      event->button != GDK_BUTTON_SECONDARY)
+  if (w == NULL || event->type != GDK_BUTTON_PRESS)
+    return FALSE;
+  if (event->button == GDK_BUTTON_MIDDLE)       /* closes, like its × */
+    {
+      close_tab_of_document (w, d);
+      return TRUE;
+    }
+  if (event->button != GDK_BUTTON_SECONDARY)
     return FALSE;
   gtk_notebook_set_current_page (
       GTK_NOTEBOOK (w->notebook),
@@ -1522,9 +1533,22 @@ on_view_drag_drop (GtkWidget *view, GdkDragContext *context, gint x, gint y,
 {
   if (!drag_has_files (context))
     return FALSE;
+  GdkAtom        uris = gdk_atom_intern_static_string ("text/uri-list");
+  GtkTargetList *targets = gtk_drag_dest_get_target_list (view);
+
   g_signal_stop_emission_by_name (view, "drag-drop");
-  gtk_drag_get_data (view, context,
-                     gdk_atom_intern_static_string ("text/uri-list"), time);
+  /* GTK hands the data on only in a target the widget accepts, and the
+   * view keeps making its list again without files: put them in now, or
+   * the drop ends in nothing. */
+  if (targets == NULL)
+    {
+      targets = gtk_target_list_new (NULL, 0);
+      gtk_drag_dest_set_target_list (view, targets);
+      gtk_target_list_unref (targets);
+    }
+  if (!gtk_target_list_find (targets, uris, NULL))
+    gtk_target_list_add_uri_targets (targets, 0);
+  gtk_drag_get_data (view, context, uris, time);
   return TRUE;
 }
 

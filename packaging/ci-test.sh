@@ -17,7 +17,7 @@ apt-get install -y -qq --no-install-recommends \
   build-essential meson ninja-build pkg-config libgtk-3-dev \
   libgtksourceview-4-dev libgtk-3-bin \
   dbus bash fonts-dejavu-core shared-mime-info adwaita-icon-theme \
-  librsvg2-common >/dev/null
+  librsvg2-common xvfb xauth xdotool >/dev/null
 
 # As a user, not as root: root reads even a file nobody may read, and the
 # tests try that.

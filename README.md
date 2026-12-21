@@ -154,7 +154,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
   with a dark interface: offered when that theme is installed
 - A menu on the right button of a tab: copy the path or the name of its
   file, open the folder that holds it, close it, the others, or those to
-  its right
+  its right. The middle button on a tab closes it, as its ×
 - Ctrl+mouse wheel zooms the text, as Ctrl+plus and Ctrl+minus
 - English throughout, GTK's own words too (the About window, the file
   chooser), whatever the language of the system; *Help › Keyboard
@@ -309,6 +309,10 @@ language (`test-format`), and the list of files closed lately and its store
 (`test-recent`). Each checks
 known inputs against the expected result, and the inputs that must be
 refused: among them, a save over a file that another program has changed.
+
+`tests/drag-drop.sh` drags a file with the mouse, for real, from another
+window onto the text, on an X server nobody sees (Xvfb, driven by
+`xdotool`): it must open in a tab. Skipped where either is missing.
 
 `tests/gui-snapshot.sh` is a smoke test of the window itself: it opens the real
 application on a Broadway display (GTK's own, drawn in memory, so nothing

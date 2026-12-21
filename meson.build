@@ -97,6 +97,19 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
   is_parallel: false,
 )
 
+# A real drag with the mouse, on Xvfb: skipped where it or xdotool is
+# missing. See tests/drag-drop.sh.
+drag_source = executable('drag-source', 'tests' / 'drag-source.c',
+  dependencies: dependency('gtk+-3.0'),
+  build_by_default: false,
+)
+test('drag-drop', find_program('tests' / 'drag-drop.sh'),
+  env: ['GUI_SNAPSHOT_BUILD=' + meson.current_build_dir()],
+  depends: [drag_source, notepad_exe],
+  timeout: 60,
+  is_parallel: false,
+)
+
 # Icons the standard themes lack: the program's own, looked at last.
 install_data(
   'data' / 'icons' / 'edit-select-column.svg',

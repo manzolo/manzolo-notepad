@@ -716,18 +716,25 @@ static gboolean tab_menu_seen;
 /* The right button on the label of a tab. With `close_menu` the menu it
  * opened is closed again. */
 static void
-send_tab_click (GtkWidget *label, gboolean close_menu)
+send_tab_button (GtkWidget *label, guint button)
 {
   GdkEvent  *event = gdk_event_new (GDK_BUTTON_PRESS);
   GdkSeat   *seat = gdk_display_get_default_seat (gdk_display_get_default ());
-  GtkWidget *popover;
 
   event->any.window = g_object_ref (gtk_widget_get_window (label));
   event->any.send_event = TRUE;
   gdk_event_set_device (event, gdk_seat_get_pointer (seat));
-  event->button.button = GDK_BUTTON_SECONDARY;
+  event->button.button = button;
   gtk_widget_event (label, event);
   gdk_event_free (event);
+}
+
+static void
+send_tab_click (GtkWidget *label, gboolean close_menu)
+{
+  GtkWidget *popover;
+
+  send_tab_button (label, GDK_BUTTON_SECONDARY);
 
   popover = find_descendant (window (), GTK_TYPE_POPOVER);
   tab_menu_seen = popover != NULL;
@@ -2778,6 +2785,21 @@ next_step (gpointer user_data)
         CHECK (gtk_notebook_get_current_page (notebook ()) == 0);
         CHECK (win_action_enabled ("copy-path"));
         CHECK (win_action_enabled ("close-right"));
+
+        /* The middle button on a tab closes that one, not the one in
+         * front; a new tab with no text goes without asking. */
+        {
+          gint       pages = gtk_notebook_get_n_pages (notebook ());
+          GtkWidget *last = gtk_notebook_get_nth_page (notebook (), pages - 1);
+
+          send_tab_button (gtk_notebook_get_tab_label (notebook (), last),
+                           GDK_BUTTON_MIDDLE);
+          CHECK (gtk_notebook_get_n_pages (notebook ()) == pages - 1);
+          CHECK (gtk_notebook_page_num (notebook (), last) == -1);
+          CHECK (gtk_notebook_get_current_page (notebook ()) == 0);
+          win_action ("new");                   /* three again */
+          gtk_notebook_set_current_page (notebook (), 0);
+        }
 
         /* "Close" from the menu of a tab: the tab goes, the menu too. */
         win_action ("new");
