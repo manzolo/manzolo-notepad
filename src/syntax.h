@@ -23,5 +23,9 @@ void syntax_configure (GtkTextBuffer *buffer, const gchar *filename,
                        guint64 file_size, gboolean unavailable,
                        gboolean enabled);
 const gchar *syntax_label (GtkTextBuffer *buffer);
+/* The language found by the last syntax_configure(), as a GtkSourceView id
+ * ("json", "c"...), even when its colours are off or blocked; NULL if
+ * none. */
+const gchar *syntax_language_id (GtkTextBuffer *buffer);
 
 #endif

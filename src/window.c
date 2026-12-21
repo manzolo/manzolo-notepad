@@ -8,6 +8,7 @@
 #include "positions.h"
 #include "document.h"
 #include "fileio.h"
+#include "format.h"
 #include "search.h"
 #include "session.h"
 #include "settings.h"
@@ -31,6 +32,7 @@ enum {
 
 typedef struct {
   GtkWidget *window;
+  GCancellable *formatting;     /* a formatter at work; cancelled on close */
   GtkWidget *notebook;
   GtkCssProvider *tabs_css;
   GtkWidget *toolbar;
@@ -65,6 +67,11 @@ notepad_window_free (gpointer data)
 
   if (w->activity_timer != 0)
     g_source_remove (w->activity_timer);
+  if (w->formatting != NULL)
+    {
+      g_cancellable_cancel (w->formatting);
+      g_object_unref (w->formatting);
+    }
   activity_free (w->activity);
   gtk_style_context_remove_provider_for_screen (
       gdk_screen_get_default (), GTK_STYLE_PROVIDER (w->tabs_css));
@@ -602,6 +609,9 @@ update_window (NotepadWindow *w)
                                             !document_is_read_only (d));
   set_action_enabled (w, "convert-crlf", text_shown &&
                                               !document_is_read_only (d));
+  set_action_enabled (w, "format", text_shown && !document_is_read_only (d) &&
+                                        !document_is_windowed (d) &&
+                                        w->formatting == NULL);
   set_action_enabled (w, "hex-view", !document_is_binary (d) &&
                                           !document_is_windowed (d));
   set_action_enabled (w, "compare", compare_of (d) == NULL);
@@ -1460,25 +1470,50 @@ on_view_drag_received (GtkWidget *view, GdkDragContext *context, gint x,
   gtk_drag_finish (context, open_dropped (user_data, data), FALSE, time);
 }
 
-/* The view's targets with the file list in front, so that GTK asks for
- * the files and not for their names as text. */
+/* Does the drag carry files? Then the text view must not paste them. */
+static gboolean
+drag_has_files (GdkDragContext *context)
+{
+  GList *l;
+
+  for (l = gdk_drag_context_list_targets (context); l != NULL; l = l->next)
+    if (l->data == gdk_atom_intern_static_string ("text/uri-list"))
+      return TRUE;
+  return FALSE;
+}
+
+static gboolean
+on_view_drag_motion (GtkWidget *view, GdkDragContext *context, gint x,
+                     gint y, guint time, gpointer user_data)
+{
+  if (!drag_has_files (context))
+    return FALSE;                       /* text: the view's own */
+  g_signal_stop_emission_by_name (view, "drag-motion");
+  gdk_drag_status (context, GDK_ACTION_COPY, time);
+  return TRUE;
+}
+
+static gboolean
+on_view_drag_drop (GtkWidget *view, GdkDragContext *context, gint x, gint y,
+                   guint time, gpointer user_data)
+{
+  if (!drag_has_files (context))
+    return FALSE;
+  g_signal_stop_emission_by_name (view, "drag-drop");
+  gtk_drag_get_data (view, context,
+                     gdk_atom_intern_static_string ("text/uri-list"), time);
+  return TRUE;
+}
+
+/* Files dropped on the text open in tabs. Not through the view's targets:
+ * GtkTextView makes them again from the buffer's, and GtkSourceView adds
+ * its own, so a list of files put in front was gone by the first drop and
+ * the names were pasted as text (2026-12-21). The drag is taken before. */
 static void
 accept_files_on_view (NotepadWindow *w, GtkWidget *view)
 {
-  GtkTargetList  *old = gtk_drag_dest_get_target_list (view);
-  GtkTargetList  *list = gtk_target_list_new (NULL, 0);
-  GtkTargetEntry *table;
-  gint            n = 0;
-
-  gtk_target_list_add_uri_targets (list, 0);
-  if (old != NULL)
-    {
-      table = gtk_target_table_new_from_list (old, &n);
-      gtk_target_list_add_table (list, table, n);
-      gtk_target_table_free (table, n);
-    }
-  gtk_drag_dest_set_target_list (view, list);
-  gtk_target_list_unref (list);
+  g_signal_connect (view, "drag-motion", G_CALLBACK (on_view_drag_motion), w);
+  g_signal_connect (view, "drag-drop", G_CALLBACK (on_view_drag_drop), w);
   g_signal_connect (view, "drag-data-received",
                     G_CALLBACK (on_view_drag_received), w);
 }
@@ -2017,6 +2052,207 @@ on_convert_crlf (GSimpleAction *action, GVariant *parameter,
   document_convert_line_endings (current_document (w), FILEIO_EOL_CRLF);
 }
 
+/* ---- Tools > Format Document --------------------------------------------- */
+
+typedef struct {
+  NotepadWindow *w;
+  Document      *d;
+  gchar         *before;    /* the text given to the formatter */
+  gchar         *program;
+  gint           ok_status;
+} FormatJob;
+
+static void
+format_job_free (FormatJob *job)
+{
+  g_free (job->before);
+  g_free (job->program);
+  g_free (job);
+}
+
+/* The formatted text in place of the old, in one step of Undo, with the
+ * document's line endings. */
+static void
+apply_formatted (NotepadWindow *w, Document *d, const gchar *before,
+                 const gchar *formatted, const gchar *how)
+{
+  gchar *text = fileio_convert_line_endings (formatted,
+                                             document_get_line_ending (d));
+  gchar *name = document_get_name (d);
+  gchar *message;
+
+  if (g_str_equal (text, before))
+    message = g_strdup_printf ("%s is already formatted (%s)", name, how);
+  else
+    {
+      editor_replace_text (document_get_editor (d), text);
+      message = g_strdup_printf ("Formatted %s (%s)", name, how);
+    }
+  log_activity (w, message);
+  g_free (message);
+  g_free (name);
+  g_free (text);
+}
+
+static void
+on_formatter_done (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  FormatJob     *job = user_data;
+  NotepadWindow *w = job->w;
+  GSubprocess   *process = G_SUBPROCESS (source);
+  GError        *error = NULL;
+  gchar         *out = NULL, *err = NULL;
+
+  if (!g_subprocess_communicate_utf8_finish (process, result, &out, &err,
+                                             &error) &&
+      g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+      g_error_free (error);             /* the window is gone */
+      format_job_free (job);
+      return;
+    }
+  g_clear_object (&w->formatting);
+
+  if (error == NULL &&
+      (!g_subprocess_get_if_exited (process) ||
+       g_subprocess_get_exit_status (process) > job->ok_status ||
+       out == NULL || *out == '\0'))
+    g_set_error (&error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s",
+                 err != NULL && *g_strstrip (err) != '\0'
+                     ? err : "It gave back no text.");
+  if (!g_ptr_array_find (w->documents, job->d, NULL))
+    ;                                   /* its tab was closed meanwhile */
+  else if (error != NULL)
+    {
+      gchar *summary = g_strdup_printf ("%s could not format the document",
+                                        job->program);
+
+      show_error (w, summary, error);
+      g_free (summary);
+    }
+  else
+    {
+      gchar *now = editor_get_text (document_get_editor (job->d));
+
+      if (g_str_equal (now, job->before))
+        apply_formatted (w, job->d, job->before, out, job->program);
+      else
+        log_activity (w, "Not formatted: the text changed meanwhile");
+      g_free (now);
+    }
+  g_clear_error (&error);
+  g_free (out);
+  g_free (err);
+  format_job_free (job);
+  update_window (w);
+}
+
+static gchar *
+find_formatter (const gchar *program)
+{
+  return g_find_program_in_path (program);
+}
+
+static void
+on_format (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  Settings      *settings = settings_get ();
+  GtkTextBuffer *buffer = editor_get_buffer (document_get_editor (d));
+  const gchar   *language = syntax_language_id (buffer);
+  GFile         *file = document_get_file (d);
+  gchar         *path = file != NULL ? g_file_get_path (file) : NULL;
+  gchar         *text = editor_get_text (document_get_editor (d));
+  gchar         *missing = NULL;
+  FormatCommand *command = NULL;
+  GError        *error = NULL;
+
+  switch (format_plan (language, path, settings->tab_width,
+                       settings->tab_spaces, find_formatter, &command,
+                       &missing))
+    {
+    case FORMAT_BUILT_IN:
+      {
+        gchar *indent = settings->tab_spaces
+                            ? g_strnfill (settings->tab_width, ' ')
+                            : g_strdup ("\t");
+        gchar *formatted = format_json (text, indent, &error);
+
+        if (formatted != NULL)
+          apply_formatted (w, d, text, formatted, "JSON");
+        else
+          show_error (w, "The document was not formatted", error);
+        g_free (formatted);
+        g_free (indent);
+      }
+      break;
+    case FORMAT_MISSING:
+      g_set_error (&error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "No formatter for %s is installed: install %s.",
+                   language, missing);
+      show_error (w, "The document was not formatted", error);
+      break;
+    case FORMAT_UNKNOWN:
+      g_set_error (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                   language != NULL
+                       ? "There is no formatter for %s."
+                       : "The language of this document is not known%s.",
+                   language != NULL ? language : "");
+      show_error (w, "The document was not formatted", error);
+      break;
+    case FORMAT_COMMAND:
+      {
+        GSubprocessLauncher *launcher = g_subprocess_launcher_new (
+            G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+            G_SUBPROCESS_FLAGS_STDERR_PIPE);
+        GSubprocess         *process;
+
+        if (command->env != NULL)
+          {
+            gchar **pair = g_strsplit (command->env, "=", 2);
+
+            g_subprocess_launcher_setenv (launcher, pair[0], pair[1], TRUE);
+            g_strfreev (pair);
+          }
+        if (path != NULL)               /* where a project's settings are */
+          {
+            gchar *folder = g_path_get_dirname (path);
+
+            g_subprocess_launcher_set_cwd (launcher, folder);
+            g_free (folder);
+          }
+        process = g_subprocess_launcher_spawnv (
+            launcher, (const gchar *const *) command->argv, &error);
+        if (process == NULL)
+          show_error (w, "The document was not formatted", error);
+        else
+          {
+            FormatJob *job = g_new0 (FormatJob, 1);
+
+            job->w = w;
+            job->d = d;
+            job->before = g_strdup (text);
+            job->program = g_strdup (command->program);
+            job->ok_status = command->ok_status;
+            w->formatting = g_cancellable_new ();
+            g_subprocess_communicate_utf8_async (process, text,
+                                                 w->formatting,
+                                                 on_formatter_done, job);
+            g_object_unref (process);
+            update_window (w);
+          }
+        g_object_unref (launcher);
+      }
+      break;
+    }
+  g_clear_error (&error);
+  format_command_free (command);
+  g_free (missing);
+  g_free (text);
+  g_free (path);
+}
+
 static void
 switch_tab (NotepadWindow *w, gint step)
 {
@@ -2112,6 +2348,7 @@ static const GActionEntry window_actions[] = {
   { "column-mode", NULL, NULL, "false", on_column_mode_changed },
   { "convert-lf", on_convert_lf },
   { "convert-crlf", on_convert_crlf },
+  { "format", on_format },
   { "next-tab", on_next_tab },
   { "previous-tab", on_previous_tab },
 };

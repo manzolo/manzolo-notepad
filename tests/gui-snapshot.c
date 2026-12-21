@@ -986,6 +986,23 @@ draw_time (void)
   return start;
 }
 
+/* The error shown by the window, read and closed by a timer (its dialog
+ * runs a loop of its own). */
+static gchar *error_seen;
+
+static gboolean
+read_error_and_close (gpointer user_data)
+{
+  GtkWidget *dialog = find_toplevel (GTK_TYPE_MESSAGE_DIALOG);
+
+  g_clear_pointer (&error_seen, g_free);
+  if (dialog == NULL)
+    return G_SOURCE_CONTINUE;           /* not up yet */
+  g_object_get (dialog, "secondary-text", &error_seen, NULL);
+  gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CLOSE);
+  return G_SOURCE_REMOVE;
+}
+
 /* A mouse button event, put in GDK's queue as the window system would. */
 static void
 put_button (GdkWindow *window, GdkEventType type, gint x, gint y)
@@ -3752,6 +3769,84 @@ next_step (gpointer user_data)
           close_tab_of (tight);
           g_string_free (keys, TRUE);
           g_free (tight);
+        }
+        /* Tools > Format Document: a JSON laid out with the editor's indent
+         * (a tab), undone in one step; a broken one told, and left alone;
+         * another language through its formatter, found in PATH. */
+        {
+          gchar       *messy = g_build_filename (folder, "messy.json", NULL);
+          gchar       *script = g_build_filename (folder, "script.sh", NULL);
+          gchar       *bin = g_build_filename (folder, "bin", NULL);
+          gchar       *fake = g_build_filename (bin, "shfmt", NULL);
+          gchar       *old_path = g_strdup (g_getenv ("PATH"));
+          gchar       *text, *new_path;
+          GMenuModel  *bar = gtk_application_get_menubar (app);
+          gint64       until;
+          const gchar *json = "{\"a\":[1,2],\"b\":{\"c\":true}}";
+
+          CHECK (menu_runs (bar, "win.format"));
+          CHECK (menu_runs (bar, "win.convert-lf"));
+          CHECK (menu_runs (bar, "win.convert-crlf"));
+          CHECK (g_file_set_contents (messy, json, -1, NULL));
+          open_file (messy);
+          win_action ("format");
+          text = buffer_text (buffer ());
+          CHECK (g_str_equal (text, "{\n\t\"a\": [\n\t\t1,\n\t\t2\n\t],\n"
+                                    "\t\"b\": {\n\t\t\"c\": true\n\t}\n}"));
+          g_free (text);
+          win_action ("undo");
+          text = buffer_text (buffer ());
+          CHECK (g_str_equal (text, json));
+          g_free (text);
+
+          gtk_text_buffer_set_text (buffer (), "{\"a\":}", -1);
+          g_timeout_add (100, read_error_and_close, NULL);
+          win_action ("format");
+          CHECK (error_seen != NULL &&
+                 strstr (error_seen, "line 1, column 6") != NULL);
+          text = buffer_text (buffer ());
+          CHECK (g_str_equal (text, "{\"a\":}"));
+          g_free (text);
+          gtk_text_buffer_set_text (buffer (), json, -1);
+          win_action ("save");
+          close_tab_of (messy);
+
+          g_mkdir_with_parents (bin, 0700);
+          CHECK (g_file_set_contents (fake, "#!/bin/sh\ntr a-z A-Z\n", -1,
+                                      NULL));
+          g_chmod (fake, 0700);
+          new_path = g_strconcat (bin, ":", old_path, NULL);
+          g_setenv ("PATH", new_path, TRUE);
+          CHECK (g_file_set_contents (script, "#!/bin/sh\necho hi\n", -1,
+                                      NULL));
+          open_file (script);
+          win_action ("format");
+          until = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+          do
+            {
+              g_main_context_iteration (NULL, FALSE);
+              text = buffer_text (buffer ());
+              if (strstr (text, "ECHO") != NULL ||
+                  g_get_monotonic_time () > until)
+                break;
+              g_free (text);
+              g_usleep (10 * 1000);
+            }
+          while (TRUE);
+          CHECK (g_str_equal (text, "#!/BIN/SH\nECHO HI\n"));
+          g_free (text);
+          CHECK (win_action_enabled ("format"));   /* ready again */
+          g_setenv ("PATH", old_path, TRUE);
+          win_action ("undo");
+          close_tab_of (script);
+          g_remove (fake);
+          g_rmdir (bin);
+          g_free (new_path);
+          g_free (old_path);
+          g_free (fake);
+          g_free (bin);
+          g_free (script);
+          g_free (messy);
         }
         /* A line under the limit that wraps past the bottom of the screen
          * has its spaces marked on the rows that show (it had none: the

@@ -1182,9 +1182,6 @@ setup_menubar (GtkApplication *app)
     { "Select _All", "win.select-all" },
     { "Co_lumn Selection", "win.column-mode" },
     { NULL },
-    { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
-    { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
-    { NULL },
     { "Pr_eferences…", "app.preferences" },
   };
   static const MenuItem search_items[] = {
@@ -1212,6 +1209,12 @@ setup_menubar (GtkApplication *app)
     { "Zoom _Out", "app.zoom-out" },
     { "_Reset Zoom", "app.zoom-reset" },
   };
+  static const MenuItem tools_items[] = {
+    { "_Format Document", "win.format" },
+    { NULL },
+    { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
+    { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
+  };
   static const MenuItem help_items[] = {
     { "_Keyboard Shortcuts", "app.shortcuts" },
     { "_About", "app.about" },
@@ -1222,6 +1225,7 @@ setup_menubar (GtkApplication *app)
   append_submenu (bar, "_Edit", edit_items, G_N_ELEMENTS (edit_items));
   append_submenu (bar, "_Search", search_items, G_N_ELEMENTS (search_items));
   append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
+  append_submenu (bar, "_Tools", tools_items, G_N_ELEMENTS (tools_items));
   append_submenu (bar, "_Help", help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
@@ -1246,6 +1250,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.hex-view", { "<Primary><Shift>x" } },
     { "win.fullscreen", { "F11" } },
     { "win.show-changes", { "<Primary><Shift>d" } },
+    { "win.format", { "<Primary><Shift>i" } },
     { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
     { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
                             "<Primary>ISO_Left_Tab" } },

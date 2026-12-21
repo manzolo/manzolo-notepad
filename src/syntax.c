@@ -177,3 +177,13 @@ syntax_label (GtkTextBuffer *buffer)
 
   return s->label;
 }
+
+const gchar *
+syntax_language_id (GtkTextBuffer *buffer)
+{
+  Syntax *s = g_object_get_data (G_OBJECT (buffer), "notepad-syntax");
+
+  return s != NULL && s->language != NULL
+             ? gtk_source_language_get_id (s->language)
+             : NULL;
+}
