@@ -986,6 +986,25 @@ draw_time (void)
   return start;
 }
 
+/* A mouse button event, put in GDK's queue as the window system would. */
+static void
+put_button (GdkWindow *window, GdkEventType type, gint x, gint y)
+{
+  GdkEvent *event = gdk_event_new (type);
+  GdkSeat  *seat = gdk_display_get_default_seat (
+      gdk_window_get_display (window));
+
+  event->button.window = g_object_ref (window);
+  event->button.time = (guint32) (g_get_monotonic_time () / 1000);
+  event->button.x = x;
+  event->button.y = y;
+  event->button.button = 1;
+  event->button.state = type == GDK_BUTTON_RELEASE ? GDK_BUTTON1_MASK : 0;
+  gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+  gdk_event_put (event);
+  gdk_event_free (event);
+}
+
 /* The editor as it is drawn now, in a picture to compare. */
 static cairo_surface_t *
 draw_view (void)
@@ -3610,29 +3629,6 @@ next_step (gpointer user_data)
             G_ACTION_GROUP (app), "wrap")));
         CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) !=
                GTK_WRAP_NONE);
-        /* Ctrl+arrows go by words as GtkTextView does, and fast on the
-         * long line (GtkSourceView's own way took 116 ms a step there). */
-        {
-          GtkTextBuffer *b = buffer ();
-          GtkTextIter    at, expected;
-          gint64         start;
-          gint           moves;
-
-          gtk_text_buffer_get_iter_at_offset (b, &at, 10000);
-          gtk_text_buffer_place_cursor (b, &at);
-          expected = at;
-          gtk_text_iter_forward_word_end (&expected);
-          g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
-                                 GTK_MOVEMENT_WORDS, 1, FALSE);
-          gtk_text_buffer_get_iter_at_mark (b, &at,
-                                            gtk_text_buffer_get_insert (b));
-          CHECK (gtk_text_iter_equal (&at, &expected));
-          start = g_get_monotonic_time ();
-          for (moves = 0; moves < 10; moves++)
-            g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
-                                   GTK_MOVEMENT_WORDS, 1, FALSE);
-          CHECK (g_get_monotonic_time () - start < 400 * 1000);
-        }
         /* ...where it is turned off again, and the user's choice holds. */
         g_action_group_change_action_state (G_ACTION_GROUP (app), "wrap",
                                             g_variant_new_boolean (FALSE));
@@ -3675,6 +3671,88 @@ next_step (gpointer user_data)
         open_file (sample_path);
         CHECK (!settings_get ()->wrap);
         close_tab_of (path);
+        /* A double click on a key of a JSON of one line without spaces
+         * selects it at once: GtkSourceView's own way of selecting looks for
+         * the next space each time, 2.5 s a click there. */
+        {
+          gchar       *tight = g_build_filename (folder, "tight.json", NULL);
+          GString     *keys = g_string_new ("{");
+          GtkTextView *view;
+          GdkWindow   *text;
+          GtkTextIter  at, start, end;
+          GdkRectangle cell;
+          gint         x, y;
+          gint64       begin;
+          gchar       *word;
+
+          for (i = 0; i < 3000; i++)
+            g_string_append_printf (keys, "\"k%d\":%d,", i, i);
+          g_string_append (keys, "\"end\":0}");
+          CHECK (g_file_set_contents (tight, keys->str, keys->len, NULL));
+          app_toggle ("wrap", TRUE);
+          open_file (tight);
+          view = editor_get_view (editor ());
+          text = gtk_text_view_get_window (view, GTK_TEXT_WINDOW_TEXT);
+          gtk_text_buffer_get_iter_at_offset (buffer (), &at, 100);
+          while (gtk_text_iter_get_char (&at) != 'k')
+            gtk_text_iter_forward_char (&at);
+          gtk_text_iter_forward_char (&at);          /* inside "k12" */
+          gtk_text_buffer_place_cursor (buffer (), &at);
+          gtk_text_view_scroll_to_iter (view, &at, 0.0, TRUE, 0.0, 0.5);
+          while (gtk_events_pending ())
+            gtk_main_iteration ();
+          gtk_text_view_get_iter_location (view, &at, &cell);
+          gtk_text_view_buffer_to_window_coords (view, GTK_TEXT_WINDOW_TEXT,
+                                                 cell.x + 2,
+                                                 cell.y + cell.height / 2,
+                                                 &x, &y);
+          begin = g_get_monotonic_time ();
+          put_button (text, GDK_BUTTON_PRESS, x, y);
+          put_button (text, GDK_BUTTON_RELEASE, x, y);
+          put_button (text, GDK_BUTTON_PRESS, x, y);
+          put_button (text, GDK_2BUTTON_PRESS, x, y);
+          put_button (text, GDK_BUTTON_RELEASE, x, y);
+          while (gtk_events_pending ())
+            gtk_main_iteration ();
+          begin = g_get_monotonic_time () - begin;
+          if (begin >= 300 * 1000)
+            g_printerr ("double click: %" G_GINT64_FORMAT " us\n", begin);
+          CHECK (begin < 300 * 1000);
+          CHECK (gtk_text_buffer_get_selection_bounds (buffer (), &start,
+                                                       &end));
+          word = gtk_text_iter_get_text (&start, &end);
+          CHECK (word[0] == 'k' && g_ascii_isdigit (word[1]));
+          g_free (word);
+          /* Ctrl+arrows go by words as GtkTextView does, and fast on the
+           * line (GtkSourceView's own way took 116 ms a step on such). */
+          {
+            GtkTextBuffer *b = buffer ();
+            GtkTextIter    at, expected;
+            gint64         start;
+            gint           moves;
+
+            gtk_text_buffer_get_iter_at_offset (b, &at, 10000);
+            gtk_text_buffer_place_cursor (b, &at);
+            expected = at;
+            gtk_text_iter_forward_word_end (&expected);
+            g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
+                                   GTK_MOVEMENT_WORDS, 1, FALSE);
+            gtk_text_buffer_get_iter_at_mark (b, &at,
+                                              gtk_text_buffer_get_insert (b));
+            CHECK (gtk_text_iter_equal (&at, &expected));
+            start = g_get_monotonic_time ();
+            for (moves = 0; moves < 10; moves++)
+              g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
+                                     GTK_MOVEMENT_WORDS, 1, FALSE);
+            CHECK (g_get_monotonic_time () - start < 400 * 1000);
+          }
+          app_toggle ("wrap", FALSE);
+          while (gtk_events_pending ())   /* relaid out before it closes */
+            gtk_main_iteration ();
+          close_tab_of (tight);
+          g_string_free (keys, TRUE);
+          g_free (tight);
+        }
         /* A line under the limit that wraps past the bottom of the screen
          * has its spaces marked on the rows that show (it had none: the
          * marks stopped at the first line ending below the screen). */
@@ -3708,6 +3786,8 @@ next_step (gpointer user_data)
           cairo_surface_destroy (plain);
           cairo_surface_destroy (marked);
           app_toggle ("wrap", FALSE);
+          while (gtk_events_pending ())   /* relaid out before it closes */
+            gtk_main_iteration ();
           close_tab_of (wrapped);
           g_string_free (words, TRUE);
           g_free (wrapped);

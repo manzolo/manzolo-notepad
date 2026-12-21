@@ -1009,6 +1009,23 @@ on_source_move_cursor (GtkTextView *view, GtkMovementStep step, gint count,
   g_signal_stop_emission_by_name (view, "move-cursor");
 }
 
+/* Double and triple clicks select as GtkTextView does: GtkSourceView's own
+ * way took over half a second for a word on a JSON of one 27,000-character
+ * line (GtkTextView: 20 ms, measured with real clicks, 2026-12-21). */
+static gboolean
+on_source_extend_selection (GtkTextView *view,
+                            GtkTextExtendSelection granularity,
+                            const GtkTextIter *location, GtkTextIter *start,
+                            GtkTextIter *end, gpointer user_data)
+{
+  GtkTextViewClass *plain = g_type_class_peek (GTK_TYPE_TEXT_VIEW);
+  gboolean          handled;
+
+  handled = plain->extend_selection (view, granularity, location, start, end);
+  g_signal_stop_emission_by_name (view, "extend-selection");
+  return handled;
+}
+
 Editor *
 editor_new (void)
 {
@@ -1031,6 +1048,8 @@ editor_new (void)
   g_signal_connect (e->view, "redo", G_CALLBACK (on_source_redo), e);
   g_signal_connect (e->view, "move-cursor",
                     G_CALLBACK (on_source_move_cursor), e);
+  g_signal_connect (e->view, "extend-selection",
+                    G_CALLBACK (on_source_extend_selection), e);
   e->current_line = -1;
 
   /* Room around the text, as on a page: not so much that lines get short. */
