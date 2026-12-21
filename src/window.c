@@ -814,6 +814,15 @@ load_into (NotepadWindow *w, Document *d, GFile *file)
         on_document_activity (d, "Discarded changes to", w);
       log_activity (w, message);
       g_free (message);
+      {                                 /* open again: out of Recent */
+        GApplication *app = G_APPLICATION (
+            gtk_window_get_application (GTK_WINDOW (w->window)));
+        gchar        *path = g_file_get_path (file);
+
+        if (app != NULL)
+          notepad_app_recent_opened (app, path);
+        g_free (path);
+      }
       /* A line too long to scroll along, and slow to move in unwrapped:
        * Word Wrap goes on, where the View menu shows it and turns it off. */
       if (document_has_long_lines (d) && !settings_get ()->wrap)
@@ -1136,9 +1145,20 @@ remove_document (NotepadWindow *w, Document *d, gboolean closed)
 {
   if (closed)
     {
+      GFile *file = document_get_file (d);
+
       if (document_is_modified (d))
         on_document_activity (d, "Discarded changes to", w);
       on_document_activity (d, "Closed tab", w);
+      if (file != NULL)                 /* File > Open Recent */
+        {
+          gchar *path = g_file_get_path (file);
+
+          notepad_app_recent_closed (
+              G_APPLICATION (gtk_window_get_application (
+                  GTK_WINDOW (w->window))), path);
+          g_free (path);
+        }
     }
   /* Out of a comparison first: the other side stays, in its own tab. */
   if (compare_of (d) != NULL)
@@ -2052,6 +2072,53 @@ on_convert_crlf (GSimpleAction *action, GVariant *parameter,
   document_convert_line_endings (current_document (w), FILEIO_EOL_CRLF);
 }
 
+/* ---- File > Open Recent -------------------------------------------------- */
+
+/* A file of the list: opened, or told gone and taken out of the list. */
+static void
+open_recent (NotepadWindow *w, const gchar *path)
+{
+  GFile *file = g_file_new_for_path (path);
+
+  if (g_file_query_exists (file, NULL))
+    notepad_window_open_file (w->window, file);
+  else
+    {
+      GError *error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                                   "%s is no longer there: it was deleted, "
+                                   "moved or renamed.", path);
+
+      notepad_app_recent_opened (
+          G_APPLICATION (gtk_window_get_application (GTK_WINDOW (w->window))),
+          path);
+      show_error (w, "The file was not opened", error);
+      g_error_free (error);
+    }
+  g_object_unref (file);
+}
+
+static void
+on_open_recent (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  open_recent (user_data, g_variant_get_string (parameter, NULL));
+}
+
+/* Ctrl+Shift+T: the tab closed last, back. */
+static void
+on_reopen_closed (GSimpleAction *action, GVariant *parameter,
+                  gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  const gchar   *last = notepad_app_recent_last (G_APPLICATION (
+      gtk_window_get_application (GTK_WINDOW (w->window))));
+  gchar         *path = g_strdup (last);
+
+  if (path != NULL)
+    open_recent (w, path);
+  g_free (path);
+}
+
 /* ---- Tools > Format Document --------------------------------------------- */
 
 typedef struct {
@@ -2349,6 +2416,8 @@ static const GActionEntry window_actions[] = {
   { "convert-lf", on_convert_lf },
   { "convert-crlf", on_convert_crlf },
   { "format", on_format },
+  { "open-recent", on_open_recent, "s" },
+  { "reopen-closed", on_reopen_closed },
   { "next-tab", on_next_tab },
   { "previous-tab", on_previous_tab },
 };

@@ -52,6 +52,7 @@ Architecture: $arch
 Maintainer: Manzolo <manzolo@libero.it>
 Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
 Depends: $depends
+Suggests: clang-format, node-js-beautify, tidy, libxml2-utils, black, shfmt
 Section: editors
 Priority: optional
 Description: minimal, lightweight text editor

@@ -986,6 +986,47 @@ draw_time (void)
   return start;
 }
 
+/* The paths File > Open Recent offers, in order, joined by "|"; "" if
+ * none. */
+static gchar *
+recent_in_menu (void)
+{
+  GMenuModel *bar = gtk_application_get_menubar (app);
+  GMenuModel *file = g_menu_model_get_item_link (bar, 0, G_MENU_LINK_SUBMENU);
+  GMenuModel *first = g_menu_model_get_item_link (file, 0,
+                                                  G_MENU_LINK_SECTION);
+  GString    *paths = g_string_new (NULL);
+  gint        i, k;
+
+  for (i = 0; i < g_menu_model_get_n_items (first); i++)
+    {
+      GMenuModel *recent = g_menu_model_get_item_link (first, i,
+                                                       G_MENU_LINK_SUBMENU);
+      GMenuModel *items;
+
+      if (recent == NULL)
+        continue;
+      items = g_menu_model_get_item_link (recent, 0, G_MENU_LINK_SECTION);
+      for (k = 0; k < g_menu_model_get_n_items (items); k++)
+        {
+          GVariant *target = g_menu_model_get_item_attribute_value (
+              items, k, G_MENU_ATTRIBUTE_TARGET, G_VARIANT_TYPE_STRING);
+
+          if (target == NULL)
+            continue;                   /* "No Recent Files" */
+          if (paths->len > 0)
+            g_string_append_c (paths, '|');
+          g_string_append (paths, g_variant_get_string (target, NULL));
+          g_variant_unref (target);
+        }
+      g_object_unref (items);
+      g_object_unref (recent);
+    }
+  g_object_unref (first);
+  g_object_unref (file);
+  return g_string_free (paths, FALSE);
+}
+
 /* The error shown by the window, read and closed by a timer (its dialog
  * runs a loop of its own). */
 static gchar *error_seen;
@@ -3847,6 +3888,63 @@ next_step (gpointer user_data)
           g_free (bin);
           g_free (script);
           g_free (messy);
+        }
+        /* File > Open Recent: a closed tab goes first in it; Ctrl+Shift+T
+         * opens it again and takes it out; a file gone is told and taken
+         * out; Clear List empties it, and its store. */
+        {
+          gchar *one = g_build_filename (folder, "recent-one.txt", NULL);
+          gchar *two = g_build_filename (folder, "recent-two.txt", NULL);
+          gchar *store = g_build_filename (g_get_user_data_dir (),
+                                           "manzolo-notepad", "recent.ini",
+                                           NULL);
+          gchar *expected, *menu;
+
+          CHECK (g_file_set_contents (one, "one\n", -1, NULL));
+          CHECK (g_file_set_contents (two, "two\n", -1, NULL));
+          g_action_group_activate_action (G_ACTION_GROUP (app),
+                                          "clear-recent", NULL);
+          open_file (one);
+          open_file (two);
+          close_tab_of (one);
+          close_tab_of (two);
+          expected = g_strconcat (two, "|", one, NULL);
+          menu = recent_in_menu ();
+          CHECK (g_str_equal (menu, expected));
+          g_free (menu);
+          g_free (expected);
+          CHECK (g_file_test (store, G_FILE_TEST_IS_REGULAR));
+
+          win_action ("reopen-closed");
+          CHECK (tab_shows (two));
+          menu = recent_in_menu ();
+          CHECK (g_str_equal (menu, one));
+          g_free (menu);
+          close_tab_of (two);
+
+          g_remove (one);               /* one, gone: told, taken out */
+          g_timeout_add (100, read_error_and_close, NULL);
+          g_action_group_activate_action (G_ACTION_GROUP (window ()),
+                                          "open-recent",
+                                          g_variant_new_string (one));
+          CHECK (error_seen != NULL &&
+                 strstr (error_seen, "no longer there") != NULL);
+          menu = recent_in_menu ();
+          CHECK (g_str_equal (menu, two));
+          g_free (menu);
+
+          g_action_group_activate_action (G_ACTION_GROUP (app),
+                                          "clear-recent", NULL);
+          menu = recent_in_menu ();
+          CHECK (g_str_equal (menu, ""));
+          g_free (menu);
+          CHECK (!g_file_test (store, G_FILE_TEST_EXISTS));
+          CHECK (!g_action_group_get_action_enabled (G_ACTION_GROUP (app),
+                                                     "clear-recent"));
+          g_remove (two);
+          g_free (store);
+          g_free (two);
+          g_free (one);
         }
         /* A line under the limit that wraps past the bottom of the screen
          * has its spaces marked on the rows that show (it had none: the

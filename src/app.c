@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "search.h"
+#include "recent.h"
 #include "settings.h"
 #include "window.h"
 
@@ -1089,7 +1090,101 @@ on_make_default (GSimpleAction *action, GVariant *parameter,
     g_object_unref (now);
 }
 
+/* ---- File > Open Recent ------------------------------------------------- */
+
+static GPtrArray *recent_paths;     /* the last closed first */
+static GMenu     *recent_items;     /* the section of the menu with them */
+
+/* "name — folder", the folder with ~ for the home; underscores doubled,
+ * or GTK would take them for mnemonics. */
+static gchar *
+recent_label (const gchar *path)
+{
+  gchar       *name = g_path_get_basename (path);
+  gchar       *folder = g_path_get_dirname (path);
+  const gchar *home = g_get_home_dir ();
+  gchar       *shown, *label, **parts;
+
+  if (g_str_has_prefix (folder, home) &&
+      (folder[strlen (home)] == '\0' || folder[strlen (home)] == '/'))
+    shown = g_strconcat ("~", folder + strlen (home), NULL);
+  else
+    shown = g_strdup (folder);
+  label = g_strdup_printf ("%s — %s", name, shown);
+  parts = g_strsplit (label, "_", -1);
+  g_free (label);
+  label = g_strjoinv ("__", parts);
+  g_strfreev (parts);
+  g_free (shown);
+  g_free (folder);
+  g_free (name);
+  return label;
+}
+
+static void
+recent_changed (GApplication *app)
+{
+  GAction *clear = g_action_map_lookup_action (G_ACTION_MAP (app),
+                                               "clear-recent");
+  gchar   *store = recent_default_store ();
+  guint    i;
+
+  recent_save (store, recent_paths);
+  g_free (store);
+  g_menu_remove_all (recent_items);
+  for (i = 0; i < recent_paths->len; i++)
+    {
+      const gchar *path = g_ptr_array_index (recent_paths, i);
+      gchar       *label = recent_label (path);
+      GMenuItem   *item = g_menu_item_new (label, NULL);
+
+      g_menu_item_set_action_and_target_value (item, "win.open-recent",
+                                               g_variant_new_string (path));
+      g_menu_append_item (recent_items, item);
+      g_object_unref (item);
+      g_free (label);
+    }
+  if (recent_paths->len == 0)          /* an action nobody has: greyed */
+    g_menu_append (recent_items, "No Recent Files", "app.no-recent-files");
+  if (clear != NULL)
+    g_simple_action_set_enabled (G_SIMPLE_ACTION (clear),
+                                 recent_paths->len > 0);
+}
+
+void
+notepad_app_recent_closed (GApplication *app, const gchar *path)
+{
+  if (recent_paths == NULL || path == NULL)
+    return;
+  recent_add (recent_paths, path);
+  recent_changed (app);
+}
+
+void
+notepad_app_recent_opened (GApplication *app, const gchar *path)
+{
+  if (recent_paths != NULL && recent_remove (recent_paths, path))
+    recent_changed (app);
+}
+
+const gchar *
+notepad_app_recent_last (GApplication *app)
+{
+  return recent_paths != NULL && recent_paths->len > 0
+             ? g_ptr_array_index (recent_paths, 0)
+             : NULL;
+}
+
+static void
+on_clear_recent (GSimpleAction *action, GVariant *parameter,
+                 gpointer user_data)
+{
+  g_ptr_array_set_size (recent_paths, 0);
+  recent_changed (G_APPLICATION (user_data));
+}
+
 static const GActionEntry app_actions[] = {
+  { "clear-recent", on_clear_recent },
   { "font", on_font },
   { "make-default", on_make_default },
   { "colors", on_colors },
@@ -1220,8 +1315,24 @@ setup_menubar (GtkApplication *app)
     { "_About", "app.about" },
   };
   GMenu *bar = g_menu_new ();
+  GMenu *file_menu = build_menu (file_items, G_N_ELEMENTS (file_items));
+  GMenu *recent_menu = g_menu_new ();
+  GMenu *clear = g_menu_new ();
+  GMenu *first;
 
-  append_submenu (bar, "_File", file_items, G_N_ELEMENTS (file_items));
+  /* Open Recent, after Open: the files, then Clear List. */
+  recent_items = g_menu_new ();
+  g_menu_append_section (recent_menu, NULL, G_MENU_MODEL (recent_items));
+  g_menu_append (clear, "_Clear List", "app.clear-recent");
+  g_menu_append_section (recent_menu, NULL, G_MENU_MODEL (clear));
+  first = G_MENU (g_menu_model_get_item_link (G_MENU_MODEL (file_menu), 0,
+                                              G_MENU_LINK_SECTION));
+  g_menu_insert_submenu (first, 3, "Open _Recent", G_MENU_MODEL (recent_menu));
+  g_object_unref (first);
+  g_object_unref (clear);
+  g_object_unref (recent_menu);
+  g_menu_append_submenu (bar, "_File", G_MENU_MODEL (file_menu));
+  g_object_unref (file_menu);
   append_submenu (bar, "_Edit", edit_items, G_N_ELEMENTS (edit_items));
   append_submenu (bar, "_Search", search_items, G_N_ELEMENTS (search_items));
   append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
@@ -1251,6 +1362,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.fullscreen", { "F11" } },
     { "win.show-changes", { "<Primary><Shift>d" } },
     { "win.format", { "<Primary><Shift>i" } },
+    { "win.reopen-closed", { "<Primary><Shift>t" } },
     { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
     { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
                             "<Primary>ISO_Left_Tab" } },
@@ -1403,6 +1515,10 @@ on_startup (GApplication *app, gpointer user_data)
   load_chrome_style ();
   apply_dark_theme ();
   setup_menubar (GTK_APPLICATION (app));
+  path = recent_default_store ();
+  recent_paths = recent_load (path);
+  g_free (path);
+  recent_changed (app);
   setup_shortcuts (GTK_APPLICATION (app));
 }
 

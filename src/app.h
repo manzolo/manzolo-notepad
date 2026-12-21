@@ -12,6 +12,13 @@ GtkApplication *notepad_app_new (GApplicationFlags flags);
  * English this program sets for itself. Free with g_object_unref(). */
 GAppLaunchContext *notepad_app_launch_context (void);
 
+/* File > Open Recent, shared by every window: the file of a tab closed
+ * goes first in it, a file opened leaves it. The path last closed, or NULL.
+ * Kept in recent.ini, like the searches. */
+void         notepad_app_recent_closed (GApplication *app, const gchar *path);
+void         notepad_app_recent_opened (GApplication *app, const gchar *path);
+const gchar *notepad_app_recent_last   (GApplication *app);
+
 /* Which fonts the font chooser offers: the monospaced ones. */
 gboolean notepad_font_filter (const PangoFontFamily *family,
                               const PangoFontFace *face, gpointer data);

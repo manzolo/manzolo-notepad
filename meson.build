@@ -44,6 +44,7 @@ core = static_library('notepad-core',
   'src/history.c',
   'src/palette.c',
   'src/positions.c',
+  'src/recent.c',
   'src/search.c',
   'src/session.c',
   'src/settings.c',
@@ -72,7 +73,7 @@ install_data('data' / app_id + '.svg',
 
 # None of the tests needs a display.
 foreach name : ['undo', 'fileio', 'search', 'settings', 'column', 'session',
-               'positions', 'diff', 'activity', 'history', 'syntax', 'format']
+               'positions', 'diff', 'activity', 'history', 'syntax', 'format', 'recent']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

@@ -97,6 +97,24 @@ log, the hexadecimal view, full screen (F11) and zoom.
   each change with three lines around it and the rest folded; from there
   save, or discard the changes and go back to the file. Closing a tab with
   changes offers it too, before deciding
+- *File › Open Recent*: the files of the tabs closed lately, the last closed
+  first (ten at most), shared by every window; Ctrl+Shift+T opens the last
+  one again. A file opened again leaves the list, one no longer there is told
+  and taken out, and *Clear List* empties it. Kept in
+  `~/.local/share/manzolo-notepad/recent.ini`, readable by its owner only
+- *Tools › Format Document* (Ctrl+Shift+I): the document laid out again, in
+  one step of Undo. JSON is done by the editor itself, with the indent of
+  *Preferences › Editing* (a tab, or spaces), strings and numbers as written;
+  a broken JSON is told with its line and column and left as it is. Other
+  languages go to the formatter installed for them, if any: `clang-format`
+  for C, C++, Objective-C, Java, C#, JavaScript and TypeScript (the project's
+  `.clang-format` when it has one), `html-beautify` or `tidy` for HTML,
+  `css-beautify` for CSS, `xmllint` for XML, `black` for Python, `shfmt` for
+  shell scripts. When none is installed, the message names the package to
+  install (`clang-format`, `node-js-beautify`, `tidy`, `libxml2-utils`,
+  `black`, `shfmt`); for PHP, Debian and Ubuntu have none. *Tools* also
+  converts the line endings to LF (Unix) or CRLF (Windows)
+- Files dragged onto the window open in tabs, wherever they are dropped
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
 - Find (case is ignored), next and previous, going round at the end of the text
@@ -218,6 +236,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+O | Open |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
 | Ctrl+Shift+D | Show the changes not saved yet |
+| Ctrl+Shift+T | Open the tab closed last again |
+| Ctrl+Shift+I | Format the document |
 | F5 | Read the file again from disk |
 | Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
@@ -280,7 +300,9 @@ search (`test-search`), the remembered searches (`test-history`), the
 preferences (`test-settings`), column editing and tab stops (`test-column`), the session kept across restarts (`test-session`), remembered
 positions (`test-positions`), text differences (`test-diff`), the bounded
 activity history (`test-activity`), and syntax size/line limits and language
-detection (`test-syntax`). Each checks
+detection (`test-syntax`), JSON laid out and the formatter chosen for each
+language (`test-format`), and the list of files closed lately and its store
+(`test-recent`). Each checks
 known inputs against the expected result, and the inputs that must be
 refused: among them, a save over a file that another program has changed.
 
@@ -324,6 +346,8 @@ src/undo.c       the undo history of a text buffer
 src/syntax.c     language detection, colours and bounded parsing guards
 src/search.c     find text, and the search bar
 src/history.c    the searches remembered, in ~/.local/share/manzolo-notepad/
+src/recent.c     the files of the tabs closed lately, for File › Open Recent
+src/format.c     Tools › Format Document: JSON laid out, the other formatters
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini
 data/            desktop entry and icon
