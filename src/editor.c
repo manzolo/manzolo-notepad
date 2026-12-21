@@ -954,15 +954,37 @@ on_source_redo (GtkSourceView *view, gpointer user_data)
 /* Words, as GtkTextView moves by them: GtkSourceView's own way reads the
  * whole line at each step, 116 ms a step on a JSON of one 27,000-character
  * line (GtkTextView: under 3 ms). Its own class handler is skipped. */
+/* Beyond this many characters, a line is too long for Pango's visual
+ * cursor moves: each asks for the geometry of the whole paragraph, and an
+ * arrow key held down on a JSON of one 27,000-character line wrapped froze
+ * the editor (stack in pango_layout_move_cursor_visually, 2026-12-21). */
+#define LONG_LINE_MOVES 2000
+
+static gboolean
+cursor_line_is_long (GtkTextView *view)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (view);
+  GtkTextIter    end;
+
+  gtk_text_buffer_get_iter_at_mark (buffer, &end,
+                                    gtk_text_buffer_get_insert (buffer));
+  if (!gtk_text_iter_ends_line (&end))
+    gtk_text_iter_forward_to_line_end (&end);
+  return gtk_text_iter_get_line_offset (&end) > LONG_LINE_MOVES;
+}
+
 static void
 on_source_move_cursor (GtkTextView *view, GtkMovementStep step, gint count,
                        gboolean extend, gpointer user_data)
 {
-  GtkTextViewClass *plain;
+  GtkTextViewClass *plain = g_type_class_peek (GTK_TYPE_TEXT_VIEW);
 
-  if (step != GTK_MOVEMENT_WORDS)
+  /* Left and right on a very long line: by characters of the text, which
+   * is the same as on screen for any text written left to right. */
+  if (step == GTK_MOVEMENT_VISUAL_POSITIONS && cursor_line_is_long (view))
+    step = GTK_MOVEMENT_LOGICAL_POSITIONS;
+  else if (step != GTK_MOVEMENT_WORDS)
     return;
-  plain = g_type_class_peek (GTK_TYPE_TEXT_VIEW);
   plain->move_cursor (view, step, count, extend);
   g_signal_stop_emission_by_name (view, "move-cursor");
 }
