@@ -243,7 +243,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+Shift+L | Indent the document (Format) |
 | Ctrl+Shift+Alt+L | Compact a JSON document |
 | F5 | Read the file again from disk |
-| Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
+| Ctrl+W or Ctrl+F4 / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+Shift+X | Hexadecimal view |
 | F11 | Full screen, and back |

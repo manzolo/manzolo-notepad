@@ -927,6 +927,20 @@ send_key (GtkWidget *view, guint keyval, GdkModifierType state)
   event->any.window = g_object_ref (gtk_widget_get_window (view));
   event->key.keyval = keyval;
   event->key.state = state;
+  {
+    /* The key as the keyboard has it: GTK matches shortcuts by it. */
+    GdkKeymapKey *keys;
+    gint          n;
+
+    if (gdk_keymap_get_entries_for_keyval (
+            gdk_keymap_get_for_display (gtk_widget_get_display (view)),
+            keyval, &keys, &n))
+      {
+        event->key.hardware_keycode = keys[0].keycode;
+        event->key.group = keys[0].group;
+        g_free (keys);
+      }
+  }
   /* As the window system marks Shift, Ctrl, Alt and the like. */
   event->key.is_modifier = (keyval >= GDK_KEY_Shift_L &&
                             keyval <= GDK_KEY_Hyper_R) ||
@@ -2798,6 +2812,16 @@ next_step (gpointer user_data)
           CHECK (gtk_notebook_page_num (notebook (), last) == -1);
           CHECK (gtk_notebook_get_current_page (notebook ()) == 0);
           win_action ("new");                   /* three again */
+
+          /* Ctrl+F4, as Ctrl+W, closes the tab in front. */
+          CHECK (has_accel ("win.close-tab", "<Primary>F4"));
+          CHECK (has_accel ("win.close-tab", "<Primary>w"));
+          last = gtk_notebook_get_nth_page (
+              notebook (), gtk_notebook_get_current_page (notebook ()));
+          send_key (window (), GDK_KEY_F4, GDK_CONTROL_MASK);
+          CHECK (gtk_notebook_get_n_pages (notebook ()) == pages - 1);
+          CHECK (gtk_notebook_page_num (notebook (), last) == -1);
+          win_action ("new");
           gtk_notebook_set_current_page (notebook (), 0);
         }
 

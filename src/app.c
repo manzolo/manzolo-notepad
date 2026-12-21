@@ -1371,7 +1371,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.save", { "<Primary>s" } },
     { "win.save-as", { "<Primary><Shift>s" } },
     { "win.reload", { "F5" } },
-    { "win.close-tab", { "<Primary>w" } },
+    { "win.close-tab", { "<Primary>w", "<Primary>F4" } },
     { "win.close", { "<Primary><Shift>w" } },
     { "win.hex-view", { "<Primary><Shift>x" } },
     { "win.fullscreen", { "F11" } },
