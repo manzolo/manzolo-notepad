@@ -112,7 +112,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
   `css-beautify` for CSS, `xmllint` for XML, `black` for Python, `shfmt` for
   shell scripts. When none is installed, the message names the package to
   install (`clang-format`, `node-js-beautify`, `tidy`, `libxml2-utils`,
-  `black`, `shfmt`); for PHP, Debian and Ubuntu have none. *Tools › Format ›
+  `black`, `shfmt`); for PHP, Debian and Ubuntu have none; YAML is left alone on purpose
+  (`yamlfix`, the one packaged, rewrites values, not only the indent). *Tools › Format ›
   Compact JSON* (Ctrl+Shift+Alt+L) does the opposite: every space and line break
   between the values taken out, to make the file smaller. *Tools* also
   converts the line endings to LF (Unix) or CRLF (Windows)

@@ -129,6 +129,10 @@ test_plan (void)
   g_assert_null (c);
   g_assert_cmpint (format_plan ("php", NULL, 4, TRUE, fake_find, &c,
                                 &missing), ==, FORMAT_UNKNOWN);
+  /* YAML on purpose: yamlfix, the one packaged, rewrites values too
+   * ("80:80" loses its quotes, yes becomes true). */
+  g_assert_cmpint (format_plan ("yaml", NULL, 4, TRUE, fake_find, &c,
+                                &missing), ==, FORMAT_UNKNOWN);
   g_assert_cmpint (format_plan (NULL, NULL, 4, TRUE, fake_find, &c,
                                 &missing), ==, FORMAT_UNKNOWN);
 
