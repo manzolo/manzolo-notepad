@@ -102,7 +102,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
   one again. A file opened again leaves the list, one no longer there is told
   and taken out, and *Clear List* empties it. Kept in
   `~/.local/share/manzolo-notepad/recent.ini`, readable by its owner only
-- *Tools › Format Document* (Ctrl+Shift+I): the document laid out again, in
+- *Tools › Format › Indent Document* (Ctrl+Shift+L): the document laid out again, in
   one step of Undo. JSON is done by the editor itself, with the indent of
   *Preferences › Editing* (a tab, or spaces), strings and numbers as written;
   a broken JSON is told with its line and column and left as it is. Other
@@ -112,8 +112,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
   `css-beautify` for CSS, `xmllint` for XML, `black` for Python, `shfmt` for
   shell scripts. When none is installed, the message names the package to
   install (`clang-format`, `node-js-beautify`, `tidy`, `libxml2-utils`,
-  `black`, `shfmt`); for PHP, Debian and Ubuntu have none. *Tools › Compact
-  JSON* (Ctrl+Shift+Alt+I) does the opposite: every space and line break
+  `black`, `shfmt`); for PHP, Debian and Ubuntu have none. *Tools › Format ›
+  Compact JSON* (Ctrl+Shift+Alt+L) does the opposite: every space and line break
   between the values taken out, to make the file smaller. *Tools* also
   converts the line endings to LF (Unix) or CRLF (Windows)
 - Files dragged onto the window open in tabs, wherever they are dropped
@@ -239,8 +239,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
 | Ctrl+Shift+D | Show the changes not saved yet |
 | Ctrl+Shift+T | Open the tab closed last again |
-| Ctrl+Shift+I | Format the document |
-| Ctrl+Shift+Alt+I | Compact a JSON document |
+| Ctrl+Shift+L | Indent the document (Format) |
+| Ctrl+Shift+Alt+L | Compact a JSON document |
 | F5 | Read the file again from disk |
 | Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
@@ -350,7 +350,7 @@ src/syntax.c     language detection, colours and bounded parsing guards
 src/search.c     find text, and the search bar
 src/history.c    the searches remembered, in ~/.local/share/manzolo-notepad/
 src/recent.c     the files of the tabs closed lately, for File › Open Recent
-src/format.c     Tools › Format Document: JSON laid out, the other formatters
+src/format.c     Tools › Format: JSON laid out or compact, the other formatters
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini
 data/            desktop entry and icon

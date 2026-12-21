@@ -1305,9 +1305,6 @@ setup_menubar (GtkApplication *app)
     { "_Reset Zoom", "app.zoom-reset" },
   };
   static const MenuItem tools_items[] = {
-    { "_Format Document", "win.format" },
-    { "_Compact JSON", "win.compact" },
-    { NULL },
     { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
     { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
   };
@@ -1337,7 +1334,24 @@ setup_menubar (GtkApplication *app)
   append_submenu (bar, "_Edit", edit_items, G_N_ELEMENTS (edit_items));
   append_submenu (bar, "_Search", search_items, G_N_ELEMENTS (search_items));
   append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
-  append_submenu (bar, "_Tools", tools_items, G_N_ELEMENTS (tools_items));
+  {
+    /* Tools: Format, a submenu (laid out, or compact), then the line
+     * endings. */
+    static const MenuItem format_items[] = {
+      { "_Indent Document", "win.format" },
+      { "_Compact JSON", "win.compact" },
+    };
+    GMenu *tools = build_menu (tools_items, G_N_ELEMENTS (tools_items));
+    GMenu *format = build_menu (format_items, G_N_ELEMENTS (format_items));
+    GMenu *section = g_menu_new ();
+
+    g_menu_append_submenu (section, "_Format", G_MENU_MODEL (format));
+    g_menu_prepend_section (tools, NULL, G_MENU_MODEL (section));
+    g_menu_append_submenu (bar, "_Tools", G_MENU_MODEL (tools));
+    g_object_unref (section);
+    g_object_unref (format);
+    g_object_unref (tools);
+  }
   append_submenu (bar, "_Help", help_items, G_N_ELEMENTS (help_items));
 
   gtk_application_set_menubar (app, G_MENU_MODEL (bar));
@@ -1362,8 +1376,8 @@ setup_shortcuts (GtkApplication *app)
     { "win.hex-view", { "<Primary><Shift>x" } },
     { "win.fullscreen", { "F11" } },
     { "win.show-changes", { "<Primary><Shift>d" } },
-    { "win.format", { "<Primary><Shift>i" } },
-    { "win.compact", { "<Primary><Shift><Alt>i" } },
+    { "win.format", { "<Primary><Shift>l" } },
+    { "win.compact", { "<Primary><Shift><Alt>l" } },
     { "win.reopen-closed", { "<Primary><Shift>t" } },
     { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
     { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",

@@ -3848,6 +3848,24 @@ next_step (gpointer user_data)
           const gchar *json = "{\"a\":[1,2],\"b\":{\"c\":true}}";
 
           CHECK (menu_runs (bar, "win.format"));
+          {                             /* Tools > Format, a submenu */
+            GMenuModel *tools = g_menu_model_get_item_link (
+                bar, g_menu_model_get_n_items (bar) - 2, G_MENU_LINK_SUBMENU);
+            GMenuModel *first = g_menu_model_get_item_link (
+                tools, 0, G_MENU_LINK_SECTION);
+            GMenuModel *format = g_menu_model_get_item_link (
+                first, 0, G_MENU_LINK_SUBMENU);
+            gchar     **keys;
+
+            CHECK (format != NULL && menu_runs (format, "win.format") &&
+                   menu_runs (format, "win.compact"));
+            keys = gtk_application_get_accels_for_action (app, "win.format");
+            CHECK (keys[0] != NULL && g_str_equal (keys[0], "<Primary><Shift>l"));
+            g_strfreev (keys);
+            g_clear_object (&format);
+            g_object_unref (first);
+            g_object_unref (tools);
+          }
           CHECK (menu_runs (bar, "win.convert-lf"));
           CHECK (menu_runs (bar, "win.convert-crlf"));
           CHECK (g_file_set_contents (messy, json, -1, NULL));
