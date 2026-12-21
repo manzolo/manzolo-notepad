@@ -968,6 +968,10 @@ editor_new (void)
   e->scroller = gtk_scrolled_window_new (NULL, NULL);
   gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (e->scroller),
                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+  /* A frame, so the page can be drawn sunken into the window (the CSS
+   * is in app.c); without one GTK3 draws no border at all. */
+  gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (e->scroller),
+                                       GTK_SHADOW_IN);
   gtk_container_add (GTK_CONTAINER (e->scroller), GTK_WIDGET (e->view));
 
   /* The column selection: its colour is the one of the selection (see

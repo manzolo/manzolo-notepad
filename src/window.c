@@ -64,6 +64,8 @@ notepad_window_free (gpointer data)
   if (w->activity_timer != 0)
     g_source_remove (w->activity_timer);
   activity_free (w->activity);
+  gtk_style_context_remove_provider_for_screen (
+      gdk_screen_get_default (), GTK_STYLE_PROVIDER (w->tabs_css));
   g_object_unref (w->tabs_css);
   search_bar_free (w->search);
   g_ptr_array_unref (w->documents);
@@ -2178,9 +2180,12 @@ apply_tab_palette (NotepadWindow *w)
   gchar *css = g_strdup_printf (
       "notebook.notepad-tabs > header > tabs > tab:checked {"
       " color: #%06x; border-bottom-color: #%06x;"
-      " background-image: linear-gradient(to bottom,"
-      " shade(#%06x, 1.06), #%06x); }",
-      p->text, p->page, p->page, p->page);
+      " background: #%06x; }"
+      "notebook.notepad-tabs > header > tabs > tab:checked label.notepad-modified {"
+      " color: #%06x; }"
+      "notebook.notepad-tabs > stack > box > stack > scrolledwindow.frame {"
+      " background-color: #%06x; }",
+      p->text, p->page, p->page, p->text, p->page);
 
   gtk_css_provider_load_from_data (w->tabs_css, css, -1, NULL);
   g_free (css);
@@ -2220,9 +2225,12 @@ notepad_window_new (GtkApplication *app)
 
   w->notebook = gtk_notebook_new ();
   w->tabs_css = gtk_css_provider_new ();
-  gtk_style_context_add_provider (gtk_widget_get_style_context (w->notebook),
-                                   GTK_STYLE_PROVIDER (w->tabs_css),
-                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  /* On the screen, not on the notebook: a provider added to a widget does
+   * not reach its children, and the editor's frame is one of them. The
+   * rules all start from notebook.notepad-tabs, so nothing else is touched. */
+  gtk_style_context_add_provider_for_screen (
+      gdk_screen_get_default (), GTK_STYLE_PROVIDER (w->tabs_css),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
   apply_tab_palette (w);
   gtk_notebook_set_scrollable (GTK_NOTEBOOK (w->notebook), TRUE);
   gtk_notebook_set_show_border (GTK_NOTEBOOK (w->notebook), FALSE);

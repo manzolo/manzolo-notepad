@@ -954,6 +954,9 @@ document_new (const DocumentCallbacks *callbacks)
       GTK_STYLE_PROVIDER (d->hex_css),
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   scroller = gtk_scrolled_window_new (NULL, NULL);
+  /* The same sunken frame as the text's (editor.c). */
+  gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (scroller),
+                                       GTK_SHADOW_IN);
   gtk_container_add (GTK_CONTAINER (scroller), GTK_WIDGET (d->hex_view));
 
   d->stack = gtk_stack_new ();
