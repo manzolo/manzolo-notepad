@@ -1397,6 +1397,76 @@ insert_page (NotepadWindow *w, GtkWidget *child, Document *d, gint position)
   return page;
 }
 
+/* ---- files dropped on the window ---------------------------------------- */
+
+/* Opens the files of a drop, each in its tab as from File > Open. FALSE
+ * when the drop carries no file (text dragged from somewhere). */
+static gboolean
+open_dropped (NotepadWindow *w, GtkSelectionData *data)
+{
+  gchar  **uris = gtk_selection_data_get_uris (data);
+  gboolean opened = FALSE;
+  guint    i;
+
+  for (i = 0; uris != NULL && uris[i] != NULL; i++)
+    {
+      GFile *file = g_file_new_for_uri (uris[i]);
+
+      /* Local files only: a web link dropped here is not a file. */
+      if (g_file_is_native (file) || g_file_has_uri_scheme (file, "sftp") ||
+          g_file_has_uri_scheme (file, "smb"))
+        opened |= notepad_window_open_file (w->window, file);
+      g_object_unref (file);
+    }
+  g_strfreev (uris);
+  return opened;
+}
+
+/* On the bars, the tabs, the status: GTK finishes the drop by itself. */
+static void
+on_window_drag_received (GtkWidget *widget, GdkDragContext *context, gint x,
+                         gint y, GtkSelectionData *data, guint info,
+                         guint time, gpointer user_data)
+{
+  open_dropped (user_data, data);
+}
+
+/* On the page the text view takes drops of text: files are taken first,
+ * before it pastes their names. */
+static void
+on_view_drag_received (GtkWidget *view, GdkDragContext *context, gint x,
+                       gint y, GtkSelectionData *data, guint info,
+                       guint time, gpointer user_data)
+{
+  if (gtk_selection_data_get_uris (data) == NULL)
+    return;                             /* plain text: the view's own */
+  g_signal_stop_emission_by_name (view, "drag-data-received");
+  gtk_drag_finish (context, open_dropped (user_data, data), FALSE, time);
+}
+
+/* The view's targets with the file list in front, so that GTK asks for
+ * the files and not for their names as text. */
+static void
+accept_files_on_view (NotepadWindow *w, GtkWidget *view)
+{
+  GtkTargetList  *old = gtk_drag_dest_get_target_list (view);
+  GtkTargetList  *list = gtk_target_list_new (NULL, 0);
+  GtkTargetEntry *table;
+  gint            n = 0;
+
+  gtk_target_list_add_uri_targets (list, 0);
+  if (old != NULL)
+    {
+      table = gtk_target_table_new_from_list (old, &n);
+      gtk_target_list_add_table (list, table, n);
+      gtk_target_table_free (table, n);
+    }
+  gtk_drag_dest_set_target_list (view, list);
+  gtk_target_list_unref (list);
+  g_signal_connect (view, "drag-data-received",
+                    G_CALLBACK (on_view_drag_received), w);
+}
+
 /* A new tab with an empty document, brought to the front. */
 static Document *
 add_document (NotepadWindow *w)
@@ -1416,6 +1486,7 @@ add_document (NotepadWindow *w)
                     G_CALLBACK (on_text_changed), NULL);
   g_signal_connect (editor_get_view (document_get_editor (d)), "scroll-event",
                     G_CALLBACK (on_view_scroll), w);
+  accept_files_on_view (w, GTK_WIDGET (editor_get_view (document_get_editor (d))));
   page = insert_page (w, child, d, -1);
   gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook), page);
   document_grab_focus (d);
@@ -2273,6 +2344,11 @@ notepad_window_new (GtkApplication *app)
                     G_CALLBACK (on_delete_event), w);
   g_signal_connect (w->window, "focus-in-event", G_CALLBACK (on_focus_in),
                     w);
+  gtk_drag_dest_set (w->window, GTK_DEST_DEFAULT_ALL, NULL, 0,
+                     GDK_ACTION_COPY);
+  gtk_drag_dest_add_uri_targets (w->window);
+  g_signal_connect (w->window, "drag-data-received",
+                    G_CALLBACK (on_window_drag_received), w);
 
   add_document (w);
   apply_activity_setting (w);
