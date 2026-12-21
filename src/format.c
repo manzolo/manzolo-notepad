@@ -49,6 +49,8 @@ json_new_line (Json *j)
 {
   gint level;
 
+  if (j->indent == NULL)                /* compact: all on one line */
+    return;
   g_string_append_c (j->out, '\n');
   for (level = 0; level < j->depth; level++)
     g_string_append (j->out, j->indent);
@@ -165,7 +167,7 @@ json_container (Json *j, gchar close)
           if (*j->p != ':')
             return json_fail (j, "':' expected after the name");
           j->p++;
-          g_string_append (j->out, ": ");
+          g_string_append (j->out, j->indent != NULL ? ": " : ":");
         }
       if (!json_value (j))
         return FALSE;

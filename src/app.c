@@ -1306,6 +1306,7 @@ setup_menubar (GtkApplication *app)
   };
   static const MenuItem tools_items[] = {
     { "_Format Document", "win.format" },
+    { "_Compact JSON", "win.compact" },
     { NULL },
     { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
     { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
@@ -1362,6 +1363,7 @@ setup_shortcuts (GtkApplication *app)
     { "win.fullscreen", { "F11" } },
     { "win.show-changes", { "<Primary><Shift>d" } },
     { "win.format", { "<Primary><Shift>i" } },
+    { "win.compact", { "<Primary><Shift><Alt>i" } },
     { "win.reopen-closed", { "<Primary><Shift>t" } },
     { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
     { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",

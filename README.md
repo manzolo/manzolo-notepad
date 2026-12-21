@@ -112,7 +112,9 @@ log, the hexadecimal view, full screen (F11) and zoom.
   `css-beautify` for CSS, `xmllint` for XML, `black` for Python, `shfmt` for
   shell scripts. When none is installed, the message names the package to
   install (`clang-format`, `node-js-beautify`, `tidy`, `libxml2-utils`,
-  `black`, `shfmt`); for PHP, Debian and Ubuntu have none. *Tools* also
+  `black`, `shfmt`); for PHP, Debian and Ubuntu have none. *Tools › Compact
+  JSON* (Ctrl+Shift+Alt+I) does the opposite: every space and line break
+  between the values taken out, to make the file smaller. *Tools* also
   converts the line endings to LF (Unix) or CRLF (Windows)
 - Files dragged onto the window open in tabs, wherever they are dropped
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
@@ -238,6 +240,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+Shift+D | Show the changes not saved yet |
 | Ctrl+Shift+T | Open the tab closed last again |
 | Ctrl+Shift+I | Format the document |
+| Ctrl+Shift+Alt+I | Compact a JSON document |
 | F5 | Read the file again from disk |
 | Ctrl+W / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |

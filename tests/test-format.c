@@ -16,6 +16,30 @@ check_json (const gchar *in, const gchar *expected)
   g_free (out);
 }
 
+/* Compact: no space or line break between values, strings untouched. */
+static void
+test_json_compact (void)
+{
+  GError *error = NULL;
+  gchar  *out = format_json ("\xEF\xBB\xBF{\r\n  \"a b\" : [ 1 , 2.50e3 ,\n {} , [ ] ],"
+                             "\n\t\"c\": { \"d\": \"x  y\\n\" } ,\"e\":null}\n",
+                             NULL, &error);
+
+  g_assert_no_error (error);
+  g_assert_cmpstr (out, ==,
+                   "{\"a b\":[1,2.50e3,{},[]],\"c\":{\"d\":\"x  y\\n\"},"
+                   "\"e\":null}\n");
+  g_free (out);
+  out = format_json ("[ 1 ]", NULL, &error);       /* no final break: none */
+  g_assert_cmpstr (out, ==, "[1]");
+  g_free (out);
+  out = format_json ("{\"a\": }", NULL, &error);  /* refused as laid out */
+  g_assert_null (out);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA);
+  g_assert_nonnull (strstr (error->message, "line 1, column 7"));
+  g_error_free (error);
+}
+
 static void
 check_bad (const gchar *in, const gchar *where)
 {
@@ -209,6 +233,7 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/format/json", test_json);
+  g_test_add_func ("/format/json-compact", test_json_compact);
   g_test_add_func ("/format/json-errors", test_json_errors);
   g_test_add_func ("/format/plan", test_plan);
   return g_test_run ();

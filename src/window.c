@@ -609,6 +609,9 @@ update_window (NotepadWindow *w)
                                             !document_is_read_only (d));
   set_action_enabled (w, "convert-crlf", text_shown &&
                                               !document_is_read_only (d));
+  set_action_enabled (w, "compact", text_shown && !document_is_read_only (d) &&
+                                         !document_is_windowed (d) &&
+                                         w->formatting == NULL);
   set_action_enabled (w, "format", text_shown && !document_is_read_only (d) &&
                                         !document_is_windowed (d) &&
                                         w->formatting == NULL);
@@ -2320,6 +2323,27 @@ on_format (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_free (path);
 }
 
+/* Tools > Compact JSON: every space and line break between the values
+ * taken out, to make the file smaller. JSON only: in other languages the
+ * spaces may mean something. */
+static void
+on_compact (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  gchar         *text = editor_get_text (document_get_editor (d));
+  GError        *error = NULL;
+  gchar         *compact = format_json (text, NULL, &error);
+
+  if (compact != NULL)
+    apply_formatted (w, d, text, compact, "compact JSON");
+  else
+    show_error (w, "The document was not compacted", error);
+  g_clear_error (&error);
+  g_free (compact);
+  g_free (text);
+}
+
 static void
 switch_tab (NotepadWindow *w, gint step)
 {
@@ -2416,6 +2440,7 @@ static const GActionEntry window_actions[] = {
   { "convert-lf", on_convert_lf },
   { "convert-crlf", on_convert_crlf },
   { "format", on_format },
+  { "compact", on_compact },
   { "open-recent", on_open_recent, "s" },
   { "reopen-closed", on_reopen_closed },
   { "next-tab", on_next_tab },

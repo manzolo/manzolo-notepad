@@ -7,7 +7,8 @@
 #include <glib.h>
 
 /* JSON with one value per line, each level indented by `indent`; the text
- * of strings and numbers is kept as written. A text ending with a line
+ * of strings and numbers is kept as written. `indent` NULL: compact, with
+ * no space or line break between the values (Tools > Compact JSON). A text ending with a line
  * break keeps one. Line breaks are "\n". NULL and `error` (with the line
  * and column, counted from 1) if the text is not JSON. */
 gchar *format_json (const gchar *text, const gchar *indent, GError **error);

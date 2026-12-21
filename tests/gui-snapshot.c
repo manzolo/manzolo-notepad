@@ -3861,6 +3861,17 @@ next_step (gpointer user_data)
           text = buffer_text (buffer ());
           CHECK (g_str_equal (text, json));
           g_free (text);
+          win_action ("format");          /* laid out, then compact */
+          win_action ("compact");
+          text = buffer_text (buffer ());
+          CHECK (g_str_equal (text, "{\"a\":[1,2],\"b\":{\"c\":true}}"));
+          g_free (text);
+          CHECK (menu_runs (bar, "win.compact"));
+          win_action ("undo");
+          win_action ("undo");
+          text = buffer_text (buffer ());
+          CHECK (g_str_equal (text, json));
+          g_free (text);
 
           gtk_text_buffer_set_text (buffer (), "{\"a\":}", -1);
           g_timeout_add (100, read_error_and_close, NULL);
