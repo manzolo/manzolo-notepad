@@ -18,12 +18,16 @@
  * The encodings are fileio's names. */
 extern const gchar *const settings_new_encodings[];
 extern const gchar *const settings_new_line_endings[];
+/* The colour schemes of the syntax (GtkSourceView's), the first the
+ * default: all four ship with GtkSourceView 4 and suit a light page. */
+extern const gchar *const settings_syntax_schemes[];
 
 typedef struct {
   gboolean wrap;
   gboolean line_numbers;
   gboolean highlight_line;
   gboolean syntax_highlighting;
+  gchar    syntax_scheme[24]; /* one of settings_syntax_schemes */
   gboolean line_endings;  /* show where the lines end */
   gboolean toolbar;       /* the bar of icons under the menus */
   gboolean activity_log;  /* show the optional activity strip */

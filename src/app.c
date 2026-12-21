@@ -859,6 +859,25 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
                          "A band of colour under the line of the cursor.",
                          "app.highlight-line"),
       FALSE, FALSE, 0);
+  {
+    static const gchar *const scheme_labels[] = {
+      "Kate", "Classic", "Tango", "Solarized light",
+    };
+    GtkWidget *scheme = choice (settings_syntax_schemes, scheme_labels,
+                                s->syntax_scheme, sizeof s->syntax_scheme);
+
+    gtk_widget_set_name (scheme, "syntax-scheme");
+    gtk_widget_set_tooltip_text (scheme,
+                                 "The colours of the syntax, when it is "
+                                 "highlighted (View > Syntax highlighting)");
+    /* After choice() has kept it: the open documents take it at once. */
+    g_signal_connect_data (scheme, "changed",
+                           G_CALLBACK (apply_settings_to_windows), user_data,
+                           NULL, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
+    gtk_box_pack_start (GTK_BOX (box),
+                        button_preference ("_Syntax colours", scheme), FALSE,
+                        FALSE, 0);
+  }
   preferences_font = gtk_button_new ();
   gtk_actionable_set_action_name (GTK_ACTIONABLE (preferences_font),
                                   "app.font");

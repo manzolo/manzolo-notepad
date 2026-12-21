@@ -12,6 +12,9 @@ const gchar *const settings_new_encodings[] = {
   "UTF-8", "UTF-8 BOM", "WINDOWS-1252", "ISO-8859-15", NULL
 };
 const gchar *const settings_new_line_endings[] = { "LF", "CRLF", NULL };
+const gchar *const settings_syntax_schemes[] = {
+  "kate", "classic", "tango", "solarized-light", NULL
+};
 
 static Settings app_settings;
 static gboolean app_settings_ready = FALSE;
@@ -34,6 +37,8 @@ settings_set_defaults (Settings *s)
   s->line_numbers = TRUE;
   s->highlight_line = TRUE;
   s->syntax_highlighting = TRUE;
+  g_strlcpy (s->syntax_scheme, settings_syntax_schemes[0],
+             sizeof s->syntax_scheme);
   s->line_endings = FALSE;
   s->toolbar = TRUE;
   s->activity_log = FALSE;
@@ -137,6 +142,8 @@ settings_load_from (Settings *s, const gchar *path)
                                         s->highlight_line);
       s->syntax_highlighting = read_boolean (kf, GROUP_VIEW,
           "syntax-highlighting", s->syntax_highlighting);
+      read_choice (kf, GROUP_VIEW, "syntax-scheme", settings_syntax_schemes,
+                   s->syntax_scheme, sizeof s->syntax_scheme);
       s->line_endings = read_boolean (kf, GROUP_VIEW, "line-endings",
                                       s->line_endings);
       s->toolbar = read_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
@@ -196,6 +203,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "highlight-line", s->highlight_line);
   g_key_file_set_boolean (kf, GROUP_VIEW, "syntax-highlighting",
                           s->syntax_highlighting);
+  g_key_file_set_string (kf, GROUP_VIEW, "syntax-scheme", s->syntax_scheme);
   g_key_file_set_boolean (kf, GROUP_VIEW, "line-endings", s->line_endings);
   g_key_file_set_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "activity-log", s->activity_log);

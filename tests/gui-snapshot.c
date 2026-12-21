@@ -3569,6 +3569,37 @@ next_step (gpointer user_data)
 
     case 60:
       check_syntax ("JSON", 5, TRUE);
+      /* Kate by default; another scheme from the preferences reaches the
+       * open document at once, and is kept. */
+      {
+        GtkSourceBuffer *b = GTK_SOURCE_BUFFER (buffer ());
+        GtkWidget       *dialog, *scheme;
+
+        CHECK (g_str_equal (gtk_source_style_scheme_get_id (
+                                gtk_source_buffer_get_style_scheme (b)),
+                            "kate"));
+        g_action_group_activate_action (G_ACTION_GROUP (app), "preferences",
+                                        NULL);
+        dialog = find_toplevel (GTK_TYPE_DIALOG);
+        scheme = dialog != NULL ? find_widget (dialog, is_named,
+                                               "syntax-scheme")
+                                : NULL;
+        CHECK (scheme != NULL);
+        if (scheme != NULL)
+          {
+            gtk_combo_box_set_active_id (GTK_COMBO_BOX (scheme), "classic");
+            CHECK (g_str_equal (gtk_source_style_scheme_get_id (
+                                    gtk_source_buffer_get_style_scheme (b)),
+                                "classic"));
+            CHECK (g_str_equal (settings_get ()->syntax_scheme, "classic"));
+            gtk_combo_box_set_active_id (GTK_COMBO_BOX (scheme), "kate");
+            CHECK (g_str_equal (gtk_source_style_scheme_get_id (
+                                    gtk_source_buffer_get_style_scheme (b)),
+                                "kate"));
+          }
+        if (dialog != NULL)
+          gtk_widget_destroy (dialog);
+      }
       snapshot ("53-syntax-json.png");
       break;
 

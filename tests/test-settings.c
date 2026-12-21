@@ -41,6 +41,7 @@ test_defaults (void)
   g_assert_true (s.line_numbers);
   g_assert_true (s.highlight_line);
   g_assert_true (s.syntax_highlighting);
+  g_assert_cmpstr (s.syntax_scheme, ==, "kate");
   g_assert_false (s.line_endings);
   g_assert_false (s.dark_theme);
   g_assert_false (s.activity_log);
@@ -68,6 +69,7 @@ test_round_trip (void)
   saved.line_numbers = FALSE;
   saved.highlight_line = FALSE;
   saved.syntax_highlighting = FALSE;
+  g_strlcpy (saved.syntax_scheme, "tango", sizeof saved.syntax_scheme);
   saved.line_endings = TRUE;
   saved.dark_theme = TRUE;
   saved.activity_log = TRUE;
@@ -104,6 +106,7 @@ test_round_trip (void)
   g_assert_false (loaded.line_numbers);
   g_assert_false (loaded.highlight_line);
   g_assert_false (loaded.syntax_highlighting);
+  g_assert_cmpstr (loaded.syntax_scheme, ==, "tango");
   g_assert_true (loaded.line_endings);
   g_assert_true (loaded.dark_theme);
   g_assert_true (loaded.activity_log);
@@ -155,6 +158,7 @@ test_bad_values (void)
                                       "font-size=999\n"
                                       "wrap=forse\n"
                                       "syntax-highlighting=forse\n"
+                                      "syntax-scheme=cobalt\n"
                                       "activity-log=forse\n"
                                       "dark-theme=true\n"
                                       "[window]\n"
@@ -180,6 +184,7 @@ test_bad_values (void)
   g_assert_cmpint (s.font_size, ==, SETTINGS_FONT_SIZE_MAX);
   g_assert_false (s.wrap);              /* unreadable: the default */
   g_assert_true (s.syntax_highlighting);
+  g_assert_cmpstr (s.syntax_scheme, ==, "kate");
   g_assert_false (s.activity_log);
   g_assert_true (s.dark_theme);         /* the good key is still read */
   g_assert_true (s.line_numbers);       /* missing: the default */

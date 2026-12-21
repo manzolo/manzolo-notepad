@@ -1,6 +1,8 @@
 /* syntax.c - GtkSourceView supplies colours; the editor owns everything else. */
 #include "syntax.h"
 
+#include "settings.h"
+
 #include <string.h>
 
 typedef struct {
@@ -38,6 +40,12 @@ apply (Syntax *s)
   const gchar *name = s->language != NULL
       ? gtk_source_language_get_name (s->language) : "Plain text";
 
+  /* The scheme of the preferences, read again each time: changing it in
+   * Preferences > Appearance reconfigures every document. */
+  gtk_source_buffer_set_style_scheme (s->buffer,
+      gtk_source_style_scheme_manager_get_scheme (
+          gtk_source_style_scheme_manager_get_default (),
+          settings_get ()->syntax_scheme));
   /* Disabling colours alone still leaves context parsing enabled. */
   gtk_source_buffer_set_highlight_syntax (s->buffer, active);
   gtk_source_buffer_set_language (s->buffer, active ? s->language : NULL);
@@ -118,9 +126,6 @@ syntax_buffer_new (void)
   gtk_source_buffer_set_highlight_matching_brackets (s->buffer, FALSE);
   gtk_source_buffer_set_highlight_syntax (s->buffer, FALSE);
   gtk_source_buffer_set_implicit_trailing_newline (s->buffer, FALSE);
-  gtk_source_buffer_set_style_scheme (s->buffer,
-      gtk_source_style_scheme_manager_get_scheme (
-          gtk_source_style_scheme_manager_get_default (), "classic"));
   g_object_set_data_full (G_OBJECT (s->buffer), "notepad-syntax", s,
                           syntax_free);
   g_signal_connect (s->buffer, "insert-text", G_CALLBACK (before_insert), s);
