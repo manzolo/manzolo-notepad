@@ -526,3 +526,22 @@ fileio_hexdump_byte_at (gint line, gint column)
   i = CLAMP (i, 0, HEX_BYTES_PER_LINE - 1);
   return (gsize) MAX (line, 0) * HEX_BYTES_PER_LINE + i;
 }
+
+gsize
+fileio_longest_line (const gchar *text)
+{
+  gsize longest = 0, length = 0;
+  const gchar *p;
+
+  for (p = text; *p != '\0'; p++)
+    {
+      if (*p == '\n' || *p == '\r')
+        length = 0;
+      else if (((guchar) *p & 0xc0) != 0x80)    /* a character's first byte */
+        {
+          length++;           /* not inside MAX(), which reads it twice */
+          longest = MAX (longest, length);
+        }
+    }
+  return longest;
+}

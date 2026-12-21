@@ -3366,6 +3366,31 @@ next_step (gpointer user_data)
       test_editing_preferences ();
       app_toggle ("activity-log", FALSE);
       check_activity_off ();
+
+      /* A line too long to show unwrapped (a JSON of one line): that file
+       * wraps with wrapping off; one with short lines does not. */
+      {
+        gchar   *folder = g_path_get_dirname (sample_path);
+        gchar   *path = g_build_filename (folder, "one-line.json", NULL);
+        GString *json = g_string_new ("{");
+        gint     i;
+
+        for (i = 0; i < 3000; i++)
+          g_string_append_printf (json, "\"k%d\":%d,", i, i);
+        g_string_append (json, "\"end\":0}");
+        CHECK (g_file_set_contents (path, json->str, json->len, NULL));
+        CHECK (!settings_get ()->wrap);
+        open_file (path);
+        CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) !=
+               GTK_WRAP_NONE);
+        open_file (sample_path);
+        CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) ==
+               GTK_WRAP_NONE);
+        close_tab_of (path);
+        g_string_free (json, TRUE);
+        g_free (path);
+        g_free (folder);
+      }
       /* Restore the final cursor fixture used by the shutdown check. */
       open_file (windows_path);
       editor_set_cursor (editor (), 2, 5);

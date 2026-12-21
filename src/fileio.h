@@ -100,6 +100,9 @@ gchar *fileio_query_etag (GFile *file);
  * break at all counts as LF. */
 const gchar *fileio_detect_line_ending (const gchar *text);
 
+/* The length, in characters, of the longest line of `text` (UTF-8). */
+gsize fileio_longest_line (const gchar *text);
+
 /* The text with every line ending turned into `line_ending` (FILEIO_EOL_LF
  * or FILEIO_EOL_CRLF). Free with g_free(). */
 gchar *fileio_convert_line_endings (const gchar *text,

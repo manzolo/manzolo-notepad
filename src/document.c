@@ -53,6 +53,7 @@ struct _Document {
   /* A large file. */
   gboolean   read_only;     /* not to be typed in, unless asked */
   gboolean   windowed;      /* only a part of it is read */
+  gboolean   long_lines;    /* a line too long to show unwrapped (LONG_LINE) */
   guint64    total;         /* its size, when windowed */
   const gchar *window_encoding; /* when windowed: static, NULL if binary */
   guint64    window_start;  /* the bytes shown: [start, end) */
@@ -64,6 +65,19 @@ struct _Document {
   guint      seek_timer;
   gboolean   seeking;       /* the slider is moved by us */
 };
+
+/* Beyond this many characters on a line, GTK 3 takes seconds for each
+ * arrow key in a text that does not wrap (14 s for one of 27,000, measured
+ * 2026-12-21), and the line is too wide to scroll along: such a file
+ * wraps, whatever the preference says. */
+#define LONG_LINE 2000
+
+static void
+set_long_lines (Document *d, const gchar *text)
+{
+  d->long_lines = fileio_longest_line (text) > LONG_LINE;
+  editor_set_wrap (d->editor, settings_get ()->wrap || d->long_lines);
+}
 
 static void
 notify_state (Document *d)
@@ -461,6 +475,7 @@ show_window (Document *d, guint64 offset, GError **error)
                                   ? FILEIO_UTF16 : d->window_encoding);
   editor_set_text (d->editor, text);
   set_string (&d->line_ending, fileio_detect_line_ending (text));
+  set_long_lines (d, text);
   d->window_start = start + skip;
   d->window_end = start + keep;
   g_free (text);
@@ -672,6 +687,7 @@ document_load (Document *d, GFile *file, GError **error)
     {
       editor_set_text (d->editor, text);
       set_string (&d->line_ending, fileio_detect_line_ending (text));
+      set_long_lines (d, text);
       set_string (&d->encoding, encoding);
       g_free (text);
       g_free (encoding);
@@ -893,7 +909,7 @@ document_apply_settings (Document *d)
   editor_refresh_colors (d->editor);
   css = editor_view_css (settings->font_family, settings->font_size);
 
-  editor_set_wrap (d->editor, settings->wrap);
+  editor_set_wrap (d->editor, settings->wrap || d->long_lines);
   editor_set_line_numbers (d->editor, settings->line_numbers);
   editor_set_highlight_line (d->editor, settings->highlight_line);
   editor_set_show_line_endings (d->editor, settings->line_endings);
