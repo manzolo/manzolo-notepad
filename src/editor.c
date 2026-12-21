@@ -9,6 +9,13 @@
 
 #define GUTTER_PADDING 6    /* pixels on each side of the line numbers */
 
+/* Beyond this many characters a line is too long for what asks Pango about
+ * the whole paragraph at each step. Visual cursor moves: an arrow key on a
+ * JSON of one 27,000-character line, unwrapped, took 14 s and froze the
+ * editor (stack in pango_layout_move_cursor_visually, 2026-12-21). The marks
+ * of its spaces and tabs: 130 ms a frame, wrapped, for those on screen. */
+#define LONG_LINE 2000
+
 struct _Editor {
   void          (*on_selection) (gpointer user_data);
   gpointer        on_selection_data;
@@ -259,13 +266,16 @@ draw_line_endings (Editor *e, GtkWidget *widget, cairo_t *cr)
       GdkRectangle where;
       const gchar *mark = NULL;
       gunichar     ch;
-      gint         x, y;
+      gint         x, y, line_y, line_height;
 
+      /* Stop at the first line that starts below the screen: one wrapped
+       * over many rows may end below it and still show its first ones. */
+      gtk_text_view_get_line_yrange (e->view, &iter, &line_y, &line_height);
+      if (line_y > visible.y + visible.height)
+        break;
       if (!gtk_text_iter_ends_line (&end))
         gtk_text_iter_forward_to_line_end (&end);
       gtk_text_view_get_iter_location (e->view, &end, &where);
-      if (where.y > visible.y + visible.height)
-        break;
 
       /* The last line of the text may end without a line break. */
       ch = gtk_text_iter_get_char (&end);
@@ -287,32 +297,48 @@ draw_line_endings (Editor *e, GtkWidget *widget, cairo_t *cr)
           cairo_move_to (cr, x + 2, y);
           pango_cairo_show_layout (cr, layout);
         }
-      /* Tabs as an arrow at their start, spaces as a dot in their middle. */
-      {
-        GtkTextIter c = iter;
+      /* Tabs as an arrow at their start, spaces as a dot in their middle;
+       * only on the part of the line that is on screen (a JSON of one
+       * 27,000-character line took 180 ms a frame walking all of it), and
+       * not on a line too long for it: there only its end is marked. */
+      if (gtk_text_iter_get_line_offset (&end) <= LONG_LINE)
+        {
+          GtkTextIter c, stop;
+          gint        top, bottom;
 
-        while (gtk_text_iter_compare (&c, &end) < 0)
-          {
-            gunichar     here = gtk_text_iter_get_char (&c);
-            GdkRectangle cell;
-            gint         width;
+          top = MAX (line_y, visible.y);
+          bottom = MIN (line_y + line_height, visible.y + visible.height) - 1;
+          gtk_text_view_get_iter_at_location (e->view, &c, visible.x, top);
+          gtk_text_view_get_iter_at_location (e->view, &stop,
+                                              visible.x + visible.width, bottom);
+          if (gtk_text_iter_compare (&c, &iter) < 0)
+            c = iter;
+          gtk_text_iter_forward_char (&stop);     /* the one cut by the edge */
+          if (gtk_text_iter_compare (&stop, &end) > 0)
+            stop = end;
 
-            if (here == '\t' || here == ' ')
-              {
-                gtk_text_view_get_iter_location (e->view, &c, &cell);
-                gtk_text_view_buffer_to_window_coords (
-                    e->view, GTK_TEXT_WINDOW_TEXT, cell.x, cell.y, &x, &y);
-                pango_layout_set_text (layout, here == '\t' ? "⇥" : "·", -1);
-                pango_layout_get_pixel_size (layout, &width, NULL);
-                cairo_move_to (cr,
-                               here == '\t' ? x + 1
-                                            : x + (cell.width - width) / 2,
-                               y);
-                pango_cairo_show_layout (cr, layout);
-              }
-            gtk_text_iter_forward_char (&c);
-          }
-      }
+          while (gtk_text_iter_compare (&c, &stop) < 0)
+            {
+              gunichar     here = gtk_text_iter_get_char (&c);
+              GdkRectangle cell;
+              gint         width;
+
+              if (here == '\t' || here == ' ')
+                {
+                  gtk_text_view_get_iter_location (e->view, &c, &cell);
+                  gtk_text_view_buffer_to_window_coords (
+                      e->view, GTK_TEXT_WINDOW_TEXT, cell.x, cell.y, &x, &y);
+                  pango_layout_set_text (layout, here == '\t' ? "⇥" : "·", -1);
+                  pango_layout_get_pixel_size (layout, &width, NULL);
+                  cairo_move_to (cr,
+                                 here == '\t' ? x + 1
+                                              : x + (cell.width - width) / 2,
+                                 y);
+                  pango_cairo_show_layout (cr, layout);
+                }
+              gtk_text_iter_forward_char (&c);
+            }
+        }
     }
   while (gtk_text_iter_forward_line (&iter));
 
@@ -954,12 +980,6 @@ on_source_redo (GtkSourceView *view, gpointer user_data)
 /* Words, as GtkTextView moves by them: GtkSourceView's own way reads the
  * whole line at each step, 116 ms a step on a JSON of one 27,000-character
  * line (GtkTextView: under 3 ms). Its own class handler is skipped. */
-/* Beyond this many characters, a line is too long for Pango's visual
- * cursor moves: each asks for the geometry of the whole paragraph, and an
- * arrow key held down on a JSON of one 27,000-character line wrapped froze
- * the editor (stack in pango_layout_move_cursor_visually, 2026-12-21). */
-#define LONG_LINE_MOVES 2000
-
 static gboolean
 cursor_line_is_long (GtkTextView *view)
 {
@@ -970,7 +990,7 @@ cursor_line_is_long (GtkTextView *view)
                                     gtk_text_buffer_get_insert (buffer));
   if (!gtk_text_iter_ends_line (&end))
     gtk_text_iter_forward_to_line_end (&end);
-  return gtk_text_iter_get_line_offset (&end) > LONG_LINE_MOVES;
+  return gtk_text_iter_get_line_offset (&end) > LONG_LINE;
 }
 
 static void

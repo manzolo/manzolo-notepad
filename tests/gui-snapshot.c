@@ -960,6 +960,65 @@ win_action_enabled (const gchar *name)
   return g_action_group_get_action_enabled (G_ACTION_GROUP (window ()), name);
 }
 
+/* Microseconds to draw the editor three times, as frames would. */
+static gint64
+draw_time (void)
+{
+  GtkWidget       *view = GTK_WIDGET (editor_get_view (editor ()));
+  cairo_surface_t *surface;
+  cairo_t         *cr;
+  gint64           start;
+  gint             frame;
+
+  while (gtk_events_pending ())
+    gtk_main_iteration ();
+  surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24,
+                                        gtk_widget_get_allocated_width (view),
+                                        gtk_widget_get_allocated_height (view));
+  cr = cairo_create (surface);
+  gtk_widget_draw (view, cr);         /* the first one lays out */
+  start = g_get_monotonic_time ();
+  for (frame = 0; frame < 3; frame++)
+    gtk_widget_draw (view, cr);
+  start = g_get_monotonic_time () - start;
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+  return start;
+}
+
+/* The editor as it is drawn now, in a picture to compare. */
+static cairo_surface_t *
+draw_view (void)
+{
+  GtkWidget       *view = GTK_WIDGET (editor_get_view (editor ()));
+  cairo_surface_t *surface;
+  cairo_t         *cr;
+
+  while (gtk_events_pending ())
+    gtk_main_iteration ();
+  surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24,
+                                        gtk_widget_get_allocated_width (view),
+                                        gtk_widget_get_allocated_height (view));
+  cr = cairo_create (surface);
+  gtk_widget_draw (view, cr);
+  cairo_destroy (cr);
+  cairo_surface_flush (surface);
+  return surface;
+}
+
+static gboolean
+same_picture (cairo_surface_t *a, cairo_surface_t *b)
+{
+  return cairo_image_surface_get_height (a) ==
+             cairo_image_surface_get_height (b) &&
+         cairo_image_surface_get_stride (a) ==
+             cairo_image_surface_get_stride (b) &&
+         memcmp (cairo_image_surface_get_data (a),
+                 cairo_image_surface_get_data (b),
+                 (gsize) cairo_image_surface_get_stride (a) *
+                     cairo_image_surface_get_height (a)) == 0;
+}
+
 static void
 type_text (const gchar *text)
 {
@@ -3539,7 +3598,8 @@ next_step (gpointer user_data)
         gint     i;
 
         for (i = 0; i < 3000; i++)
-          g_string_append_printf (json, "\"k%d\":%d,", i, i);
+          g_string_append_printf (json, i % 2 ? "\"k%d\":%d," : "\"k%d\": %d,",
+                                  i, i);     /* some spaces, to mark */
         g_string_append (json, "\"end\":0}");
         CHECK (g_file_set_contents (path, json->str, json->len, NULL));
         CHECK (!settings_get ()->wrap);
@@ -3578,9 +3638,80 @@ next_step (gpointer user_data)
                                             g_variant_new_boolean (FALSE));
         CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) ==
                GTK_WRAP_NONE);
+        /* Unwrapped, left and right still move one character at once (GTK's
+         * visual way took 14 s a step on such a line, and froze the window)... */
+        {
+          GtkTextBuffer *b = buffer ();
+          GtkTextIter    at;
+          gint64         start;
+
+          gtk_text_buffer_get_iter_at_offset (b, &at, 10000);
+          gtk_text_buffer_place_cursor (b, &at);
+          start = g_get_monotonic_time ();
+          g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
+                                 GTK_MOVEMENT_VISUAL_POSITIONS, 3, FALSE);
+          g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
+                                 GTK_MOVEMENT_VISUAL_POSITIONS, -1, FALSE);
+          CHECK (g_get_monotonic_time () - start < 1000 * 1000);
+          gtk_text_buffer_get_iter_at_mark (b, &at,
+                                            gtk_text_buffer_get_insert (b));
+          CHECK (gtk_text_iter_get_offset (&at) == 10002);
+        }
+        /* ...and the end-of-line marks cost a frame what the screen shows, not
+         * the whole line (they walked all of it: 180 ms a frame against 12). */
+        {
+          gint64 plain, marked;
+
+          app_toggle ("line-endings", FALSE);
+          plain = draw_time ();
+          app_toggle ("line-endings", TRUE);
+          marked = draw_time ();
+          app_toggle ("line-endings", FALSE);
+          if (!(marked < 3 * plain + 30 * 1000))
+            g_printerr ("drawing: %" G_GINT64_FORMAT " us plain, %"
+                        G_GINT64_FORMAT " us with marks\n", plain, marked);
+          CHECK (marked < 3 * plain + 30 * 1000);
+        }
         open_file (sample_path);
         CHECK (!settings_get ()->wrap);
         close_tab_of (path);
+        /* A line under the limit that wraps past the bottom of the screen
+         * has its spaces marked on the rows that show (it had none: the
+         * marks stopped at the first line ending below the screen). */
+        {
+          gchar           *wrapped = g_build_filename (folder, "wrapped.txt",
+                                                       NULL);
+          GString         *words = g_string_new (NULL);
+          cairo_surface_t *plain, *marked;
+
+          while (words->len < 1900)          /* tabs: wide on screen */
+            g_string_append (words, "word \t");
+          CHECK (g_file_set_contents (wrapped, words->str, words->len, NULL));
+          app_toggle ("wrap", TRUE);
+          open_file (wrapped);
+          plain = draw_view ();
+          {
+            GdkRectangle seen, last;
+            GtkTextIter  end;
+
+            gtk_text_buffer_get_end_iter (buffer (), &end);
+            gtk_text_view_get_visible_rect (editor_get_view (editor ()),
+                                            &seen);
+            gtk_text_view_get_iter_location (editor_get_view (editor ()),
+                                             &end, &last);
+            CHECK (last.y > seen.y + seen.height);   /* it does go below */
+          }
+          app_toggle ("line-endings", TRUE);
+          marked = draw_view ();
+          app_toggle ("line-endings", FALSE);
+          CHECK (!same_picture (plain, marked));
+          cairo_surface_destroy (plain);
+          cairo_surface_destroy (marked);
+          app_toggle ("wrap", FALSE);
+          close_tab_of (wrapped);
+          g_string_free (words, TRUE);
+          g_free (wrapped);
+        }
         g_string_free (json, TRUE);
         g_free (path);
         g_free (folder);
