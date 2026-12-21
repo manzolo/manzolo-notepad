@@ -951,6 +951,22 @@ on_source_redo (GtkSourceView *view, gpointer user_data)
   g_signal_stop_emission_by_name (view, "redo");
 }
 
+/* Words, as GtkTextView moves by them: GtkSourceView's own way reads the
+ * whole line at each step, 116 ms a step on a JSON of one 27,000-character
+ * line (GtkTextView: under 3 ms). Its own class handler is skipped. */
+static void
+on_source_move_cursor (GtkTextView *view, GtkMovementStep step, gint count,
+                       gboolean extend, gpointer user_data)
+{
+  GtkTextViewClass *plain;
+
+  if (step != GTK_MOVEMENT_WORDS)
+    return;
+  plain = g_type_class_peek (GTK_TYPE_TEXT_VIEW);
+  plain->move_cursor (view, step, count, extend);
+  g_signal_stop_emission_by_name (view, "move-cursor");
+}
+
 Editor *
 editor_new (void)
 {
@@ -971,6 +987,8 @@ editor_new (void)
   e->undo = undo_stack_new (e->buffer);
   g_signal_connect (e->view, "undo", G_CALLBACK (on_source_undo), e);
   g_signal_connect (e->view, "redo", G_CALLBACK (on_source_redo), e);
+  g_signal_connect (e->view, "move-cursor",
+                    G_CALLBACK (on_source_move_cursor), e);
   e->current_line = -1;
 
   /* Room around the text, as on a page: not so much that lines get short. */

@@ -69,15 +69,20 @@ struct _Document {
 
 /* Beyond this many characters on a line, GTK 3 takes seconds for each
  * arrow key in a text that does not wrap (14 s for one of 27,000, measured
- * 2026-12-21), and the line is too wide to scroll along: such a file
- * wraps, whatever the preference says. */
+ * 2026-12-21), and the line is too wide to scroll along: the window turns
+ * Word Wrap on when it opens such a file (document_has_long_lines()). */
 #define LONG_LINE 2000
 
 static void
 set_long_lines (Document *d, const gchar *text)
 {
   d->long_lines = fileio_longest_line (text) > LONG_LINE;
-  editor_set_wrap (d->editor, settings_get ()->wrap || d->long_lines);
+}
+
+gboolean
+document_has_long_lines (Document *d)
+{
+  return d->long_lines;
 }
 
 static void
@@ -928,7 +933,7 @@ document_apply_settings (Document *d)
   editor_refresh_colors (d->editor);
   css = editor_view_css (settings->font_family, settings->font_size);
 
-  editor_set_wrap (d->editor, settings->wrap || d->long_lines);
+  editor_set_wrap (d->editor, settings->wrap);
   editor_set_line_numbers (d->editor, settings->line_numbers);
   editor_set_highlight_line (d->editor, settings->highlight_line);
   editor_set_show_line_endings (d->editor, settings->line_endings);

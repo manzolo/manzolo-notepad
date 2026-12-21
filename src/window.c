@@ -804,6 +804,17 @@ load_into (NotepadWindow *w, Document *d, GFile *file)
         on_document_activity (d, "Discarded changes to", w);
       log_activity (w, message);
       g_free (message);
+      /* A line too long to scroll along, and slow to move in unwrapped:
+       * Word Wrap goes on, where the View menu shows it and turns it off. */
+      if (document_has_long_lines (d) && !settings_get ()->wrap)
+        {
+          g_action_group_change_action_state (
+              G_ACTION_GROUP (gtk_window_get_application (
+                  GTK_WINDOW (w->window))),
+              "wrap", g_variant_new_boolean (TRUE));
+          log_activity (w, "Word Wrap turned on: a line too long to "
+                           "scroll along (View > Word Wrap)");
+        }
       g_free (name);
       return TRUE;
     }

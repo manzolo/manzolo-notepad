@@ -3544,11 +3544,42 @@ next_step (gpointer user_data)
         CHECK (g_file_set_contents (path, json->str, json->len, NULL));
         CHECK (!settings_get ()->wrap);
         open_file (path);
+        /* Word Wrap is turned on, and the View menu shows it... */
+        CHECK (settings_get ()->wrap);
+        CHECK (g_variant_get_boolean (g_action_group_get_action_state (
+            G_ACTION_GROUP (app), "wrap")));
         CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) !=
                GTK_WRAP_NONE);
-        open_file (sample_path);
+        /* Ctrl+arrows go by words as GtkTextView does, and fast on the
+         * long line (GtkSourceView's own way took 116 ms a step there). */
+        {
+          GtkTextBuffer *b = buffer ();
+          GtkTextIter    at, expected;
+          gint64         start;
+          gint           moves;
+
+          gtk_text_buffer_get_iter_at_offset (b, &at, 10000);
+          gtk_text_buffer_place_cursor (b, &at);
+          expected = at;
+          gtk_text_iter_forward_word_end (&expected);
+          g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
+                                 GTK_MOVEMENT_WORDS, 1, FALSE);
+          gtk_text_buffer_get_iter_at_mark (b, &at,
+                                            gtk_text_buffer_get_insert (b));
+          CHECK (gtk_text_iter_equal (&at, &expected));
+          start = g_get_monotonic_time ();
+          for (moves = 0; moves < 10; moves++)
+            g_signal_emit_by_name (editor_get_view (editor ()), "move-cursor",
+                                   GTK_MOVEMENT_WORDS, 1, FALSE);
+          CHECK (g_get_monotonic_time () - start < 400 * 1000);
+        }
+        /* ...where it is turned off again, and the user's choice holds. */
+        g_action_group_change_action_state (G_ACTION_GROUP (app), "wrap",
+                                            g_variant_new_boolean (FALSE));
         CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) ==
                GTK_WRAP_NONE);
+        open_file (sample_path);
+        CHECK (!settings_get ()->wrap);
         close_tab_of (path);
         g_string_free (json, TRUE);
         g_free (path);

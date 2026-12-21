@@ -30,6 +30,9 @@ typedef struct {
 } DocumentCallbacks;
 
 Document *document_new  (const DocumentCallbacks *callbacks);
+
+/* A line of the text read last is too long to show unwrapped. */
+gboolean document_has_long_lines (Document *document);
 void      document_free (Document *document);
 
 /* The widget to put in a tab. */
