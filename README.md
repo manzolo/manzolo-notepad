@@ -1,6 +1,7 @@
 # Manzolo Notepad
 
-A minimal, lightweight text editor for Linux, written in C with GTK3.
+A minimal, lightweight text editor for Linux and Windows, written in C with
+GTK3.
 A classic menu bar, one document or several in tabs, and nothing else in the
 way.
 
@@ -265,10 +266,17 @@ every [release](https://github.com/manzolo/manzolo-notepad/releases/latest):
 sudo apt install ./manzolo-notepad_*_amd64.deb
 ```
 
+For Windows 10 and 11 (64 bit) the same release has
+`manzolo-notepad-*-windows-x64.zip`: unzip it anywhere (a USB stick too)
+and start `bin\manzolo-notepad.exe`. Nothing is installed; settings and
+the open tabs are kept in `%LOCALAPPDATA%\manzolo-notepad`, and deleting
+the folder removes the program.
+
 Each one is built and tested by GitHub Actions
 (`.github/workflows/release.yml`): every test, the window test too, in a
 clean Debian 13, then the package installed and started on Debian 13 and
-Ubuntu 26.04.
+Ubuntu 26.04; on Windows, the same sources built with MSYS2 and the tests
+that need no display, then the zip (`packaging/windows/bundle.sh`).
 
 ## Build
 
@@ -292,6 +300,20 @@ The `Makefile` wraps the same commands: `make build`, `make run`,
 `make test`, `make install`, `make clean` (`make help` lists them).
 
 To remove an installed copy: `sudo ninja -C build uninstall`.
+
+### On Windows
+
+In an [MSYS2](https://www.msys2.org) UCRT64 shell:
+
+```sh
+pacman -S zip mingw-w64-ucrt-x86_64-{gcc,meson,ninja,pkgconf,gtk3,gtksourceview4,librsvg,adwaita-icon-theme}
+meson setup build
+meson compile -C build
+meson test -C build --no-suite window
+packaging/windows/bundle.sh build 0.0.0     # dist/manzolo-notepad-0.0.0-windows-x64.zip
+```
+
+The window tests (the `window` suite) need Broadway and Xvfb: Linux only.
 
 ## Tests
 
@@ -387,6 +409,11 @@ undo, line numbers, current-line highlight and bracket matching are disabled.
 - Compare shows the two files line by line, without marking where they
   differ: lines added on one side shift the rest.
 - No regular expressions in searches.
+- On Windows: the program cannot make itself the default text editor
+  (Windows leaves that to the person: *Open with* > *Choose another app*,
+  or *Settings* > *Apps* > *Default apps*); the zip is not signed, so
+  SmartScreen may ask once before the first start; the first start after
+  unzipping takes a few seconds more.
 
 ## License
 
