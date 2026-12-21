@@ -9,12 +9,13 @@ interface is in English.
 
 ## Screenshots
 
-![Three files in tabs, with line numbers and the current line](docs/screenshots/tabs.png)
+![Four files in tabs, a C file coloured by its syntax](docs/screenshots/tabs.png)
 
-**Tabs and a light page.** Every file in its own tab, line numbers, the
-current line marked; the page stays light even with a dark desktop. The
-status bar has the file's path, the position, the line endings and the
-encoding, each in its own box.
+**Tabs, a light page, syntax colours.** Every file in its own tab, line
+numbers, the current line marked; the page stays light even with a dark
+desktop. Code is coloured by its language (here C, with the Kate scheme).
+The status bar has the file's path, the position, the line endings, the
+encoding and the language, each in its own box.
 
 ![The find and replace bar over the text](docs/screenshots/find-replace.png)
 
@@ -38,21 +39,22 @@ both stay editable. Stop Comparing puts them back in their own tabs.
 
 **Column selection.** Alt+drag, Alt+Shift+arrows, or the column mode from
 the toolbar: a rectangle across lines, to type, delete, copy or paste on
-all of them at once. Shown here in the dark theme, with the invisible
-characters on (tabs `⇥`, spaces `·`, line ends `↵`).
+all of them at once. The status bar counts what is selected and on how many
+lines.
 
-![The activity log open under the text](docs/screenshots/dark-activity-log.png)
+![The activity log open under the text, in the dark theme](docs/screenshots/dark-activity-log.png)
 
 **Activity Log (View › Activity Log).** Off by default. On, the Activity
 button opens a strip with what happened, each with its time: opened,
 saved, reloaded, closed, changes discarded. The newest shows for a moment
-in the status bar.
+in the status bar. Shown here in the dark theme, with the invisible
+characters on (tabs `⇥`, spaces `·`, line ends `↵`).
 
-![The Preferences window, on its Files tab](docs/screenshots/preferences.png)
+![The Preferences window, on its Appearance tab](docs/screenshots/preferences.png)
 
 **Preferences (Edit › Preferences…).** What is chosen once, on four tabs:
 the look (dark theme, Manzolo icons, the highlight of the current line,
-font and colours), editing (tab width, and whether Tab types spaces), files
+syntax colours, font and colours), editing (tab width, and whether Tab types spaces), files
 (the encoding and line endings of new files; how files open and close) and
 search (whether searches are remembered). Every choice takes effect, and is
 kept, at once. The View menu keeps what is switched while working: toolbar, word
@@ -66,13 +68,18 @@ log, the hexadecimal view, full screen (F11) and zoom.
   The language is detected from the file name and content type, including
   JSON, C/C++, PHP, HTML/XML, JavaScript, CSS, Python, shell, Markdown,
   Meson, Makefile and INI. Save As and reload detect it again. The status
-  bar shows the language, or *Plain text* when none is detected. The bundled
-  `classic` scheme colours syntax on the palette's light page, including
-  with a dark interface; the palette still controls plain text and the page.
+  bar shows the language, or *Plain text* when none is detected. The colour
+  scheme is chosen in *Preferences › Appearance › Syntax colours* (Kate by
+  default; also Classic, Tango, Solarized Light), kept as `syntax-scheme`; the
+  palette still controls plain text and the page.
   Above 1 MiB (file bytes or decoded UTF-8), or 4,096 characters on any line,
   parsing is disabled and the language field says *no colours: too long*.
   Pasting and joining lines enforce the same limits before parsing. After
   shortening a document, save, reload or toggle the option to recheck it
+- Very long lines, such as a JSON of one line: opening such a file turns
+  Word Wrap on (View shows it, and turns it off again); arrows, Ctrl+arrows
+  and double clicks stay quick on them; on a line over 2,000 characters the
+  invisible characters show only its end
 - New, open, save, save as; the file name in the title bar, with a `*` while
   there are unsaved changes
 - Nothing typed is lost: the tabs open when the program stops, by Quit, by
