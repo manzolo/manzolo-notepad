@@ -11,6 +11,7 @@
 #include "search.h"
 #include "session.h"
 #include "settings.h"
+#include "syntax.h"
 
 #define WINDOW_DATA_KEY   "notepad-window"
 #define DOCUMENT_DATA_KEY "notepad-document"
@@ -38,6 +39,7 @@ typedef struct {
   GtkWidget *position_label;
   GtkWidget *line_ending_label;
   GtkWidget *encoding_label;
+  GtkWidget *language_label;
   Activity  *activity;
   GtkWidget *activity_revealer;
   GtkWidget *activity_view;
@@ -289,6 +291,9 @@ update_position (NotepadWindow *w)
 
   if (d == NULL)
     return;
+  gtk_label_set_text (GTK_LABEL (w->language_label),
+                      syntax_label (editor_get_buffer (
+                          document_get_editor (d))));
   if (document_get_hex_view (d))
     g_strlcpy (text, "Hexadecimal, read-only", sizeof text);
   else
@@ -2129,6 +2134,9 @@ build_statusbar (NotepadWindow *w)
   w->position_label = gtk_label_new ("");
   w->line_ending_label = gtk_label_new ("");
   w->encoding_label = gtk_label_new ("");
+  w->language_label = gtk_label_new ("");
+  gtk_widget_set_name (w->language_label, "syntax-language");
+  gtk_widget_set_tooltip_text (w->language_label, "Detected language");
 
   gtk_label_set_xalign (GTK_LABEL (w->path_label), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (w->path_label),
@@ -2159,6 +2167,9 @@ build_statusbar (NotepadWindow *w)
   gtk_box_pack_start (GTK_BOX (box), w->position_label, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->line_ending_label, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->encoding_label, FALSE, FALSE, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->language_label),
+                               "notepad-status-field");
+  gtk_box_pack_start (GTK_BOX (box), w->language_label, FALSE, FALSE, 0);
   w->activity_button = gtk_toggle_button_new_with_label ("Activity");
   gtk_widget_set_name (w->activity_button, "activity-button");
   gtk_widget_set_tooltip_text (w->activity_button, "Show or hide the activity log");
@@ -2456,6 +2467,7 @@ notepad_window_apply_settings (GtkWidget *window)
   gtk_widget_set_visible (w->toolbar, settings_get ()->toolbar);
   for (i = 0; i < w->documents->len; i++)
     document_apply_settings (g_ptr_array_index (w->documents, i));
+  update_position (w);
 }
 
 void

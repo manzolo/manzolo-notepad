@@ -40,6 +40,7 @@ test_defaults (void)
   g_assert_false (s.wrap);
   g_assert_true (s.line_numbers);
   g_assert_true (s.highlight_line);
+  g_assert_true (s.syntax_highlighting);
   g_assert_false (s.line_endings);
   g_assert_false (s.dark_theme);
   g_assert_false (s.activity_log);
@@ -66,6 +67,7 @@ test_round_trip (void)
   saved.wrap = TRUE;
   saved.line_numbers = FALSE;
   saved.highlight_line = FALSE;
+  saved.syntax_highlighting = FALSE;
   saved.line_endings = TRUE;
   saved.dark_theme = TRUE;
   saved.activity_log = TRUE;
@@ -85,12 +87,23 @@ test_round_trip (void)
   saved.colors.page = 0x102030;
   saved.colors.column_text = 0xabcdef;
   g_assert_true (settings_save_to (&saved, path));
+  {
+    GKeyFile *kf = g_key_file_new ();
+    GError *error = NULL;
+
+    g_assert_true (g_key_file_load_from_file (kf, path, G_KEY_FILE_NONE, &error));
+    g_assert_false (g_key_file_get_boolean (kf, "view", "syntax-highlighting",
+                                           &error));
+    g_assert_no_error (error);
+    g_key_file_unref (kf);
+  }
 
   settings_set_defaults (&loaded);
   settings_load_from (&loaded, path);
   g_assert_true (loaded.wrap);
   g_assert_false (loaded.line_numbers);
   g_assert_false (loaded.highlight_line);
+  g_assert_false (loaded.syntax_highlighting);
   g_assert_true (loaded.line_endings);
   g_assert_true (loaded.dark_theme);
   g_assert_true (loaded.activity_log);
@@ -124,6 +137,7 @@ test_missing_file_keeps_defaults (void)
   settings_load_from (&s, "/nonexistent/manzolo-notepad/settings.ini");
   g_assert_cmpint (s.font_size, ==, 11);
   g_assert_true (s.line_numbers);
+  g_assert_true (s.syntax_highlighting);
 }
 
 /* A file edited by hand, badly: out of range, not a number, keys missing. */
@@ -140,6 +154,7 @@ test_bad_values (void)
                                       "[view]\n"
                                       "font-size=999\n"
                                       "wrap=forse\n"
+                                      "syntax-highlighting=forse\n"
                                       "activity-log=forse\n"
                                       "dark-theme=true\n"
                                       "[window]\n"
@@ -164,6 +179,7 @@ test_bad_values (void)
   settings_load_from (&s, path);
   g_assert_cmpint (s.font_size, ==, SETTINGS_FONT_SIZE_MAX);
   g_assert_false (s.wrap);              /* unreadable: the default */
+  g_assert_true (s.syntax_highlighting);
   g_assert_false (s.activity_log);
   g_assert_true (s.dark_theme);         /* the good key is still read */
   g_assert_true (s.line_numbers);       /* missing: the default */

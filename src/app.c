@@ -159,6 +159,8 @@ toggle_setting (const gchar *action_name)
     return &s->wrap;
   if (g_str_equal (action_name, "line-numbers"))
     return &s->line_numbers;
+  if (g_str_equal (action_name, "syntax-highlighting"))
+    return &s->syntax_highlighting;
   if (g_str_equal (action_name, "highlight-line"))
     return &s->highlight_line;
   if (g_str_equal (action_name, "toolbar"))
@@ -1083,6 +1085,7 @@ static const GActionEntry app_actions[] = {
   { "wrap", NULL, NULL, "false", on_toggle_changed },
   { "line-numbers", NULL, NULL, "false", on_toggle_changed },
   { "highlight-line", NULL, NULL, "false", on_toggle_changed },
+  { "syntax-highlighting", NULL, NULL, "true", on_toggle_changed },
   { "line-endings", NULL, NULL, "false", on_toggle_changed },
   { "toolbar", NULL, NULL, "false", on_toggle_changed },
   { "activity-log", NULL, NULL, "false", on_toggle_changed },
@@ -1176,6 +1179,7 @@ setup_menubar (GtkApplication *app)
     { "Activity _Log", "app.activity-log" },
     { "_Word Wrap", "app.wrap" },
     { "Line _Numbers", "app.line-numbers" },
+    { "Syntax _highlighting", "app.syntax-highlighting" },
     { "Show _Invisible Characters", "app.line-endings" },
     { NULL },
     { "He_xadecimal View (Read-Only)", "win.hex-view" },
@@ -1338,7 +1342,7 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = {
     "wrap", "line-numbers", "highlight-line", "line-endings", "toolbar",
-    "dark-theme", "manzolo-icons", "activity-log"
+    "dark-theme", "manzolo-icons", "activity-log", "syntax-highlighting"
   };
   gchar *path = settings_default_path ();
   gsize  i;

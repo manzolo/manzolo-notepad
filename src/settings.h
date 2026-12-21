@@ -23,6 +23,7 @@ typedef struct {
   gboolean wrap;
   gboolean line_numbers;
   gboolean highlight_line;
+  gboolean syntax_highlighting;
   gboolean line_endings;  /* show where the lines end */
   gboolean toolbar;       /* the bar of icons under the menus */
   gboolean activity_log;  /* show the optional activity strip */

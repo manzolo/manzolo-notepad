@@ -11,8 +11,9 @@ project('manzolo-notepad', 'c',
 
 app_id = 'it.manzolo.Notepad'
 
-# The only dependency: GTK3 brings GLib, GIO, Pango and Cairo with it.
+# GTK3 brings GLib, GIO, Pango and Cairo; GtkSourceView adds language colours.
 gtk = dependency('gtk+-3.0', version: '>= 3.22')
+sourceview = dependency('gtksourceview-4', version: '>= 4.0')
 
 icons_dir = get_option('prefix') / get_option('datadir') / 'manzolo-notepad' / 'icons'
 
@@ -45,14 +46,15 @@ core = static_library('notepad-core',
   'src/search.c',
   'src/session.c',
   'src/settings.c',
+  'src/syntax.c',
   'src/undo.c',
   'src/window.c',
-  dependencies: gtk,
+  dependencies: [gtk, sourceview],
 )
 core_dep = declare_dependency(
   link_with: core,
   include_directories: include_directories('src'),
-  dependencies: gtk,
+  dependencies: [gtk, sourceview],
 )
 
 notepad_exe = executable('manzolo-notepad', 'src/main.c',
@@ -69,7 +71,7 @@ install_data('data' / app_id + '.svg',
 
 # None of the tests needs a display.
 foreach name : ['undo', 'fileio', 'search', 'settings', 'column', 'session',
-               'positions', 'diff', 'activity', 'history']
+               'positions', 'diff', 'activity', 'history', 'syntax']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
       dependencies: core_dep,

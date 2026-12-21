@@ -4,9 +4,8 @@ A minimal, lightweight text editor for Linux, written in C with GTK3.
 A classic menu bar, one document or several in tabs, and nothing else in the
 way.
 
-It depends on GTK3 alone: no GtkSourceView, no other libraries. The binary is
-about 110 KB and an empty window takes about 45 MB of memory, nearly all of it
-GTK itself. The interface is in English.
+It uses GTK3 and GtkSourceView 4 for optional syntax highlighting. The
+interface is in English.
 
 ## Screenshots
 
@@ -57,11 +56,23 @@ font and colours), editing (tab width, and whether Tab types spaces), files
 (the encoding and line endings of new files; how files open and close) and
 search (whether searches are remembered). Every choice takes effect, and is
 kept, at once. The View menu keeps what is switched while working: toolbar, word
-wrap, line numbers, invisible characters, the activity log, the
-hexadecimal view, full screen (F11) and zoom.
+wrap, line numbers, syntax highlighting, invisible characters, the activity
+log, the hexadecimal view, full screen (F11) and zoom.
 
 ## What it does
 
+- Syntax highlighting (*View › Syntax highlighting*), on by default and
+  remembered as `syntax-highlighting` in the `[view]` group of `settings.ini`.
+  The language is detected from the file name and content type, including
+  JSON, C/C++, PHP, HTML/XML, JavaScript, CSS, Python, shell, Markdown,
+  Meson, Makefile and INI. Save As and reload detect it again. The status
+  bar shows the language, or *Plain text* when none is detected. The bundled
+  `classic` scheme colours syntax on the palette's light page, including
+  with a dark interface; the palette still controls plain text and the page.
+  Above 1 MiB (file bytes or decoded UTF-8), or 4,096 characters on any line,
+  parsing is disabled and the language field says *no colours: too long*.
+  Pasting and joining lines enforce the same limits before parsing. After
+  shortening a document, save, reload or toggle the option to recheck it
 - New, open, save, save as; the file name in the title bar, with a `*` while
   there are unsaved changes
 - Nothing typed is lost: the tabs open when the program stops, by Quit, by
@@ -174,7 +185,7 @@ hexadecimal view, full screen (F11) and zoom.
   that another program has created since
 - A status bar with separate inset fields for the path of the file, line
   and column, how many characters and lines are selected (in a column
-  block too), the kind of line endings and the encoding
+  block too), the kind of line endings, the encoding and the detected language
 - *View › Activity Log* enables an optional activity history (off by
   default). The small **Activity** button in the status bar slides the
   strip open and closed; new messages appear briefly in the path field.
@@ -229,14 +240,14 @@ Ubuntu 26.04.
 
 ## Build
 
-You need a C compiler, Meson, Ninja and the GTK3 development files
-(GTK 3.22 or later).
+You need a C compiler, Meson, Ninja, GTK3 (3.22 or later) and GtkSourceView 4
+development files (`pkg-config gtksourceview-4`).
 
 | Distribution | Packages |
 |---|---|
-| Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev` |
-| Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel` |
-| Arch | `sudo pacman -S base-devel meson gtk3` |
+| Debian, Ubuntu | `sudo apt install build-essential meson ninja-build libgtk-3-dev libgtksourceview-4-dev` |
+| Fedora | `sudo dnf install gcc meson ninja-build gtk3-devel gtksourceview4-devel` |
+| Arch | `sudo pacman -S base-devel meson gtk3 gtksourceview4` |
 
 ```sh
 meson setup build
@@ -256,12 +267,13 @@ To remove an installed copy: `sudo ninja -C build uninstall`.
 meson test -C build        # or: make test
 ```
 
-Nine groups, none of which needs a display: the undo history (`test-undo`),
+Eleven groups, none of which needs a display: the undo history (`test-undo`),
 encodings, files, line endings and the hexadecimal dump (`test-fileio`), the
 search (`test-search`), the remembered searches (`test-history`), the
 preferences (`test-settings`), column editing and tab stops (`test-column`), the session kept across restarts (`test-session`), remembered
-positions (`test-positions`), text differences (`test-diff`) and the bounded
-activity history (`test-activity`). Each checks
+positions (`test-positions`), text differences (`test-diff`), the bounded
+activity history (`test-activity`), and syntax size/line limits and language
+detection (`test-syntax`). Each checks
 known inputs against the expected result, and the inputs that must be
 refused: among them, a save over a file that another program has changed.
 
@@ -280,6 +292,10 @@ room when disabled, persists its visibility setting, records save/reload
 in order, keeps cancelled operations out, and expires its status message.
 The new appearance is captured in `build/snapshots/50-look-light.png`,
 `build/snapshots/51-look-dark.png` and `build/snapshots/52-activity-log.png`.
+Syntax checks open JSON and C, verify actual colour tags, toggle colours off,
+exercise Save As/reload and the size/long-line guards, and keep the editor's
+undo working. Their pictures are `53-syntax-json.png`, `54-syntax-c.png`
+(dark interface) and `55-syntax-off.png` in the same folder.
 For concurrent runs, select a separate Broadway display:
 `GUI_DISPLAY=:96 make test`.
 
@@ -298,6 +314,7 @@ src/editor.c     the text area: line numbers, current line, line endings,
                  the column selection on screen
 src/column.c     what the column selection does to the text
 src/undo.c       the undo history of a text buffer
+src/syntax.c     language detection, colours and bounded parsing guards
 src/search.c     find text, and the search bar
 src/history.c    the searches remembered, in ~/.local/share/manzolo-notepad/
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
@@ -306,9 +323,9 @@ data/            desktop entry and icon
 tests/           the tests
 ```
 
-GTK3's plain text view has neither undo nor line numbers; those usually come
-from GtkSourceView. Here they are a few hundred lines in `undo.c` and
-`editor.c`, which is what keeps GTK3 the only dependency.
+GtkSourceView supplies syntax colours. The existing editor still supplies
+its own undo, gutter, current-line band and column selection; GtkSourceView's
+undo, line numbers, current-line highlight and bracket matching are disabled.
 
 ## Limits
 
@@ -329,7 +346,7 @@ from GtkSourceView. Here they are a few hundred lines in `undo.c` and
   tabs in the text, a block lines up by characters, not on the screen.
 - Compare shows the two files line by line, without marking where they
   differ: lines added on one side shift the rest.
-- No regular expressions, no syntax highlighting: it is a notepad.
+- No regular expressions in searches.
 
 ## License
 

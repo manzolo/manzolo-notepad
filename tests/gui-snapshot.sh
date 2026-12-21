@@ -47,6 +47,14 @@ G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data PATH="$build:$PATH" \
   "$build/gui-snapshot" "$out"
 
+# The driver opens JSON and C with colours, then disables them through View.
+for picture in 53-syntax-json.png 54-syntax-c.png 55-syntax-off.png; do
+  test -s "$out/$picture" || {
+    echo "FAILED: missing syntax snapshot $picture" >&2
+    exit 1
+  }
+done
+
 # Closing the window kept the text typed last, not saved anywhere else.
 session=$config/data/manzolo-notepad/session
 before=$(ls "$session" | grep '^unsaved-')

@@ -24,6 +24,10 @@ test -x /usr/bin/manzolo-notepad
 # comes all the same, or the icons would be GTK's "missing" sign.
 dpkg -s librsvg2-common >/dev/null 2>&1 ||
   { echo "librsvg2-common did not come with the package" >&2; exit 1; }
+# The runtime library pulls in the bundled language definitions and styles.
+dpkg -s libgtksourceview-4-0 >/dev/null
+test -f /usr/share/gtksourceview-4/language-specs/json.lang
+test -f /usr/share/gtksourceview-4/styles/classic.xml
 test -f /usr/share/applications/it.manzolo.Notepad.desktop
 test -f /usr/share/icons/hicolor/scalable/apps/it.manzolo.Notepad.svg
 test -f /usr/share/doc/manzolo-notepad/copyright

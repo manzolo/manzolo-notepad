@@ -24,6 +24,7 @@
 #include "session.h"
 #include "settings.h"
 #include "window.h"
+#include "syntax.h"
 
 static const gchar SAMPLE[] =
     "Manzolo Notepad\n"
@@ -52,6 +53,7 @@ static const gchar    *out_dir;
 static gchar          *sample_path, *windows_path, *binary_path, *new_path;
 static gchar          *medium_path, *large_path, *wide_path;
 static gchar          *utf16_path, *long_path, *grow_path;
+static gchar          *json_path, *c_path;
 static gint            failures;
 static guint           step;
 
@@ -1660,6 +1662,167 @@ check_activity_off (void)
   CHECK (!gtk_widget_get_mapped (activity_widget ("activity-view")));
   CHECK (!gtk_widget_get_mapped (activity_widget ("activity-button")));
   CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
+}
+
+/* Check real tags, not just the highlighting property. */
+static gboolean
+syntax_has_colour (GtkTextBuffer *b, gint offset)
+{
+  GtkTextIter start, end;
+  GSList *tags, *l;
+  gboolean coloured = FALSE;
+
+  gtk_text_buffer_get_bounds (b, &start, &end);
+  gtk_source_buffer_ensure_highlight (GTK_SOURCE_BUFFER (b), &start, &end);
+  gtk_text_buffer_get_iter_at_offset (b, &start, offset);
+  tags = gtk_text_iter_get_tags (&start);
+  for (l = tags; l != NULL; l = l->next)
+    {
+      gboolean foreground;
+
+      g_object_get (l->data, "foreground-set", &foreground, NULL);
+      coloured |= foreground;
+    }
+  g_slist_free (tags);
+  return coloured;
+}
+
+static void
+check_tags (GtkTextBuffer *buffer, gint offset, gboolean coloured,
+            GtkTextTag *top)
+{
+  GtkTextIter start, end;
+  GSList *tags, *l;
+  GtkTextTag *foreground = NULL;
+
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  gtk_source_buffer_ensure_highlight (GTK_SOURCE_BUFFER (buffer), &start, &end);
+  gtk_text_buffer_get_iter_at_offset (buffer, &start, offset);
+  tags = gtk_text_iter_get_tags (&start);
+  for (l = tags; l != NULL; l = l->next)
+    {
+      gboolean set;
+
+      g_object_get (l->data, "foreground-set", &set, NULL);
+      if (set)
+        foreground = l->data;
+    }
+  CHECK ((foreground != NULL) == coloured);
+  if (top != NULL)
+    CHECK (foreground == top);
+  g_slist_free (tags);
+}
+
+static void
+check_syntax (const gchar *language, gint coloured_offset, gboolean enabled)
+{
+  GtkSourceBuffer *b = GTK_SOURCE_BUFFER (buffer ());
+  GtkSourceView *view = GTK_SOURCE_VIEW (editor_get_view (editor ()));
+
+  CHECK (g_str_equal (syntax_label (buffer ()), language));
+  CHECK (window_says (language));
+  CHECK (gtk_source_buffer_get_highlight_syntax (b) == enabled);
+  CHECK (syntax_has_colour (buffer (), coloured_offset) == enabled);
+  CHECK (gtk_source_buffer_get_max_undo_levels (b) == 0);
+  CHECK (!gtk_source_buffer_can_undo (b));
+  CHECK (!gtk_source_buffer_get_highlight_matching_brackets (b));
+  CHECK (!gtk_source_view_get_show_line_numbers (view));
+  CHECK (!gtk_source_view_get_highlight_current_line (view));
+  CHECK (gtk_text_view_get_border_window_size (GTK_TEXT_VIEW (view),
+                                               GTK_TEXT_WINDOW_LEFT) > 0);
+  CHECK (!gtk_text_buffer_get_modified (buffer ()));
+  CHECK (!editor_can_undo (editor ()));
+  CHECK (page_has_its_colour ());
+  CHECK (pixel_of (GTK_WIDGET (view), 3, -10) == editor_palette ()->gutter);
+}
+
+/* Loads, edits, Save As and reload use the same path as the real tabs. */
+static void
+test_syntax_changes (void)
+{
+  Document *d = document_new (NULL);
+  Editor *e = document_get_editor (d);
+  GtkTextBuffer *b = editor_get_buffer (e);
+  GtkSourceBuffer *source = GTK_SOURCE_BUFFER (b);
+  GtkTextIter start, end;
+  gchar *dir = g_dir_make_tmp ("notepad-syntax-XXXXXX", NULL);
+  gchar *path = g_build_filename (dir, "renamed.c", NULL);
+  GFile *file = g_file_new_for_path (path);
+  GFile *json = g_file_new_for_path (json_path);
+  gchar *long_line = g_strnfill (SYNTAX_MAX_LINE + 1, 'a');
+  gchar *large = g_strnfill (SYNTAX_MAX_BYTES + 1, '\n');
+  GError *error = NULL;
+
+  CHECK (document_load (d, json, &error));
+  CHECK (error == NULL);
+  CHECK (g_str_equal (syntax_label (b), "JSON"));
+  editor_replace_text (e, "int main (void) { return 0; }\n");
+  CHECK (document_save (d, file, FALSE, &error));
+  CHECK (error == NULL);
+  CHECK (g_str_equal (syntax_label (b), "C"));
+  CHECK (syntax_has_colour (b, 0));
+  check_tags (b, 4, FALSE, NULL); /* plain identifier keeps the palette */
+  editor_column_select (e, 0, 0, 0, 3);
+  check_tags (b, 0, TRUE,
+      gtk_text_tag_table_lookup (gtk_text_buffer_get_tag_table (b), "column"));
+  editor_set_column_mode (e, FALSE);
+  CHECK (!document_is_modified (d));
+  gtk_text_buffer_insert_at_cursor (b, "x", -1);
+  g_signal_emit_by_name (editor_get_view (e), "undo");
+  CHECK (!document_is_modified (d));
+  g_signal_emit_by_name (editor_get_view (e), "redo");
+  CHECK (document_is_modified (d));
+  editor_undo (e);
+
+  /* Large paste disables parsing before the source buffer sees it. */
+  gtk_text_buffer_insert_at_cursor (b, large, -1);
+  CHECK (!gtk_source_buffer_get_highlight_syntax (source));
+  CHECK (gtk_source_buffer_get_language (source) == NULL);
+  CHECK (g_str_equal (syntax_label (b), "C (no colours: too long)"));
+  editor_undo (e);
+  document_apply_settings (d);
+  CHECK (gtk_source_buffer_get_highlight_syntax (source));
+
+  CHECK (g_file_set_contents (path, long_line, -1, &error));
+  CHECK (document_load (d, file, &error));
+  CHECK (!gtk_source_buffer_get_highlight_syntax (source));
+  CHECK (gtk_source_buffer_get_language (source) == NULL);
+  CHECK (g_str_equal (syntax_label (b), "C (no colours: too long)"));
+  CHECK (g_file_set_contents (path, large, -1, &error));
+  CHECK (document_load (d, file, &error));
+  CHECK (!gtk_source_buffer_get_highlight_syntax (source));
+  CHECK (gtk_source_buffer_get_language (source) == NULL);
+
+  CHECK (g_file_set_contents (path, "int value = 42;\n", -1, &error));
+  CHECK (document_load (d, file, &error));
+  CHECK (syntax_has_colour (b, 0));
+  CHECK (!editor_can_undo (e));
+  /* Removing a newline can join two safe lines into an unsafe one. */
+  long_line[3000] = '\0';
+  {
+    gchar *two_lines = g_strconcat (long_line, "\n", long_line, NULL);
+
+    editor_set_text (e, two_lines);
+    document_apply_settings (d);
+    CHECK (gtk_source_buffer_get_highlight_syntax (source));
+    gtk_text_buffer_get_iter_at_offset (b, &start, 3000);
+    gtk_text_buffer_get_iter_at_offset (b, &end, 3001);
+    gtk_text_buffer_delete (b, &start, &end);
+    CHECK (!gtk_source_buffer_get_highlight_syntax (source));
+    CHECK (gtk_source_buffer_get_language (source) == NULL);
+    g_free (two_lines);
+  }
+  CHECK (error == NULL);
+  g_clear_error (&error);
+  document_free (d);
+  g_object_unref (file);
+  g_object_unref (json);
+  g_remove (path);
+  g_rmdir (dir);
+  g_free (path);
+  g_free (dir);
+  g_free (long_line);
+  g_free (large);
 }
 
 static gboolean
@@ -3338,6 +3501,56 @@ next_step (gpointer user_data)
       editor_set_cursor (editor (), 2, 5);
       break;
 
+    case 58:
+      CHECK (settings_get ()->syntax_highlighting);
+      CHECK (menu_runs (gtk_application_get_menubar (app),
+                        "app.syntax-highlighting"));
+      app_toggle ("dark-theme", FALSE);
+      open_file (json_path);
+      break;
+
+    case 59:
+      check_syntax ("JSON", 5, TRUE);
+      snapshot ("53-syntax-json.png");
+      break;
+
+    case 60:
+      open_file (c_path);
+      app_toggle ("dark-theme", TRUE);
+      break;
+
+    case 61:
+      check_syntax ("C", 0, TRUE);
+      snapshot ("54-syntax-c.png");
+      break;
+
+    case 62:
+      app_toggle ("syntax-highlighting", FALSE);
+      break;
+
+    case 63:
+      check_syntax ("C", 0, FALSE);
+      snapshot ("55-syntax-off.png");
+      {
+        Settings loaded;
+        gchar *path = settings_default_path ();
+
+        settings_set_defaults (&loaded);
+        settings_load_from (&loaded, path);
+        CHECK (!loaded.syntax_highlighting);
+        g_free (path);
+      }
+      break;
+
+    case 64:
+      app_toggle ("syntax-highlighting", TRUE);
+      test_syntax_changes ();
+      close_tab_of (json_path);
+      close_tab_of (c_path);
+      open_file (windows_path);
+      editor_set_cursor (editor (), 2, 5);
+      break;
+
     default:
       /* Unsaved changes: closing says so first (Preferences, on by
        * default), and kept them all the same (the script looks for
@@ -3381,6 +3594,15 @@ main (int argc, char **argv)
   out_dir = argv[1];
 
   dir = g_dir_make_tmp ("manzolo-notepad-XXXXXX", NULL);
+  json_path = g_build_filename (dir, "settings.json", NULL);
+  c_path = g_build_filename (dir, "hello.c", NULL);
+  g_file_set_contents (json_path,
+      "{\n  \"name\": \"Manzolo Notepad\",\n  \"colours\": true,\n"
+      "  \"version\": 4,\n  \"items\": [1, 2, 3],\n  \"empty\": null\n}\n", -1, NULL);
+  g_file_set_contents (c_path,
+      "/* A small C program. */\n#include <stdio.h>\n\n"
+      "int main (void)\n{\n  const char *message = \"Hello, colours!\";\n"
+      "  puts (message);\n  return 0;\n}\n", -1, NULL);
   sample_path = g_build_filename (dir, "sample.txt", NULL);
   windows_path = g_build_filename (dir, "windows.txt", NULL);
   binary_path = g_build_filename (dir, "program.bin", NULL);
@@ -3471,6 +3693,10 @@ main (int argc, char **argv)
       }
   }
 
+  g_remove (json_path);
+  g_remove (c_path);
+  g_free (json_path);
+  g_free (c_path);
   g_remove (sample_path);
   g_remove (windows_path);
   g_remove (binary_path);

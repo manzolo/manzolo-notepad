@@ -8,7 +8,8 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-  build-essential meson ninja-build pkg-config libgtk-3-dev dpkg-dev >/dev/null
+  build-essential meson ninja-build pkg-config libgtk-3-dev \
+  libgtksourceview-4-dev dpkg-dev >/dev/null
 
 # A copy to work on: the source is mounted read-only.
 mkdir /work
@@ -30,7 +31,8 @@ DESTDIR=$pkg meson install -C /tmp/build --no-rebuild >/dev/null
 
 install -D -m 644 LICENSE "$pkg/usr/share/doc/$name/copyright"
 
-# The libraries the program needs, as the packages that provide them.
+# The libraries the program needs, including libgtksourceview-4-0 (which
+# depends on the language definitions and styles in libgtksourceview-4-common).
 mkdir -p /tmp/shlibs/debian
 printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$name" "$name" \
   > /tmp/shlibs/debian/control
@@ -58,7 +60,7 @@ Description: minimal, lightweight text editor
  tabs too), column selection, line numbers, visible line endings, a
  read-only hexadecimal view, and a warning when another program changes a
  file that is open. The tabs left open come back at the next start, with
- their unsaved changes. It depends on GTK3 alone.
+ their unsaved changes. Optional syntax highlighting uses GtkSourceView 4.
 CONTROL
 
 deb=/out/${name}_${version}_${arch}.deb

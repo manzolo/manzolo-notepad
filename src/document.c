@@ -5,6 +5,7 @@
 
 #include "fileio.h"
 #include "settings.h"
+#include "syntax.h"
 
 /* The hexadecimal view takes about five characters of text for each byte:
  * beyond this many bytes it shows the beginning only. */
@@ -59,6 +60,18 @@ struct _Document {
   guint      seek_timer;
   gboolean   seeking;       /* the slider is moved by us */
 };
+
+static void
+update_syntax (Document *d)
+{
+  gchar *name = d->file != NULL ? g_file_get_basename (d->file) : NULL;
+
+  syntax_configure (editor_get_buffer (d->editor), name,
+                     d->windowed || !document_is_modified (d) ? d->total : 0,
+                     d->binary != NULL && !d->windowed,
+                     settings_get ()->syntax_highlighting && !d->windowed);
+  g_free (name);
+}
 
 static void
 notify_state (Document *d)
@@ -413,6 +426,7 @@ show_window (Document *d, guint64 offset, GError **error)
   set_string (&d->line_ending, fileio_detect_line_ending (text));
   d->window_start = start + skip;
   d->window_end = start + keep;
+  update_syntax (d);
   g_free (text);
   g_bytes_unref (part);
   update_large_bar (d);
@@ -640,6 +654,7 @@ document_load (Document *d, GFile *file, GError **error)
   forget_disk_state (d, etag);
   apply_read_only (d);
   update_large_bar (d);
+  update_syntax (d);
   document_set_hex_view (d, FALSE);     /* which also tells the window */
   return TRUE;
 }
@@ -656,6 +671,8 @@ document_start_new_file (Document *d, GFile *file)
   set_string (&d->encoding, settings_get ()->new_encoding);
   g_set_object (&d->file, file);
   d->not_on_disk = TRUE;
+  d->total = 0;
+  update_syntax (d);
   forget_disk_state (d, NULL);
   document_set_hex_view (d, FALSE);
 }
@@ -699,12 +716,14 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
     }
 
   set_string (&d->line_ending, fileio_detect_line_ending (text));
+  d->total = file_size (file);
   g_free (text);
 
   g_set_object (&d->file, file);
   d->not_on_disk = FALSE;
   forget_disk_state (d, etag);
   editor_mark_saved (d->editor);
+  update_syntax (d);
   notify_activity (d, "Saved");
   if (d->hex)
     fill_hex_view (d);
@@ -847,6 +866,7 @@ document_apply_settings (Document *d)
   editor_set_show_line_endings (d->editor, settings->line_endings);
   editor_set_font (d->editor, settings->font_family, settings->font_size);
   editor_set_tabs (d->editor, settings->tab_width, settings->tab_spaces);
+  update_syntax (d);
 
   gtk_css_provider_load_from_data (d->hex_css, css, -1, NULL);
   g_free (css);

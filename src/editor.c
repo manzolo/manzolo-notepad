@@ -5,6 +5,7 @@
 
 #include "column.h"
 #include "undo.h"
+#include "syntax.h"
 
 #define GUTTER_PADDING 6    /* pixels on each side of the line numbers */
 
@@ -936,6 +937,20 @@ on_view_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
   return FALSE;
 }
 
+static void
+on_source_undo (GtkSourceView *view, gpointer user_data)
+{
+  editor_undo (user_data);
+  g_signal_stop_emission_by_name (view, "undo");
+}
+
+static void
+on_source_redo (GtkSourceView *view, gpointer user_data)
+{
+  editor_redo (user_data);
+  g_signal_stop_emission_by_name (view, "redo");
+}
+
 Editor *
 editor_new (void)
 {
@@ -944,10 +959,18 @@ editor_new (void)
   e->tab_width = 8;       /* GTK's own, until the settings say */
   e->newline = g_strdup ("\n");
 
-  e->buffer = gtk_text_buffer_new (NULL);
-  e->view = GTK_TEXT_VIEW (gtk_text_view_new_with_buffer (e->buffer));
+  e->buffer = syntax_buffer_new ();
+  e->view = GTK_TEXT_VIEW (gtk_source_view_new_with_buffer (
+                            GTK_SOURCE_BUFFER (e->buffer)));
+  /* Keep the editor's gutter, current line, tabs and undo behaviour. */
+  g_object_set (e->view, "show-line-numbers", FALSE,
+                "highlight-current-line", FALSE, "show-line-marks", FALSE,
+                "auto-indent", FALSE, "indent-on-tab", FALSE,
+                "smart-home-end", GTK_SOURCE_SMART_HOME_END_DISABLED, NULL);
   g_object_ref_sink (e->view);
   e->undo = undo_stack_new (e->buffer);
+  g_signal_connect (e->view, "undo", G_CALLBACK (on_source_undo), e);
+  g_signal_connect (e->view, "redo", G_CALLBACK (on_source_redo), e);
   e->current_line = -1;
 
   /* Room around the text, as on a page: not so much that lines get short. */
