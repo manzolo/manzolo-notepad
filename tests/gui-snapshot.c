@@ -282,6 +282,28 @@ shown_has_twin (gint line, gint column)
   return twin != NULL && gtk_text_iter_has_tag (&iter, twin);
 }
 
+/* Draws `widget` as a frame would. GTK may not have sized its window yet
+ * (a slow machine: "alloc_needed" in gtk_widget_draw); it is sized first. */
+static void
+draw_settled (GtkWidget *widget, cairo_t *cr)
+{
+  GtkWidget *top = gtk_widget_get_toplevel (widget);
+
+  if (GTK_IS_CONTAINER (top))
+    gtk_container_check_resize (GTK_CONTAINER (top));
+  gtk_widget_draw (widget, cr);
+}
+
+/* The window, sized: its size is read before it is drawn. */
+static GtkWidget *
+settled_window (void)
+{
+  GtkWidget *win = window ();
+
+  gtk_container_check_resize (GTK_CONTAINER (win));
+  return win;
+}
+
 /* The colour, as 0xRRGGBB, of the pixel (x, y) of `widget` as drawn; a
  * negative x or y counts from the right or the bottom. */
 static guint32
@@ -294,7 +316,7 @@ pixel_of (GtkWidget *widget, gint x, gint y)
   cairo_t         *cr = cairo_create (surface);
   guint32          pixel;
 
-  gtk_widget_draw (widget, cr);
+  draw_settled (widget, cr);
   cairo_surface_flush (surface);
   if (x < 0)
     x += width;
@@ -795,7 +817,7 @@ cell_has_ink (GtkWidget *view, gint line, gint col)
   height = gtk_widget_get_allocated_height (view);
   surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
   cr = cairo_create (surface);
-  gtk_widget_draw (view, cr);
+  draw_settled (view, cr);
   cairo_surface_flush (surface);
   for (y = MAX (0, y0); y < MIN (height, y0 + cell.height) && !ink; y++)
     for (x = MAX (0, x0 + 1); x < MIN (width, x0 + cell.width - 1); x++)
@@ -843,7 +865,7 @@ caret_is_dark (void)
   height = gtk_widget_get_allocated_height (view);
   surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
   cr = cairo_create (surface);
-  gtk_widget_draw (view, cr);
+  draw_settled (view, cr);
   cairo_surface_flush (surface);
   for (y = MAX (0, y0 + 2); y < MIN (height, y0 + strong.height - 2) && !dark;
        y++)
@@ -915,7 +937,7 @@ snapshot (const gchar *name)
 static void
 take_snapshot (const gchar *name)
 {
-  GtkWidget       *win = window ();
+  GtkWidget       *win = settled_window ();
   gint             width = gtk_widget_get_allocated_width (win);
   gint             height = gtk_widget_get_allocated_height (win);
   cairo_surface_t *surface =
@@ -923,7 +945,7 @@ take_snapshot (const gchar *name)
   cairo_t         *cr = cairo_create (surface);
   gchar           *path = g_build_filename (out_dir, name, NULL);
 
-  gtk_widget_draw (win, cr);
+  draw_settled (win, cr);
   CHECK (cairo_surface_write_to_png (surface, path) == CAIRO_STATUS_SUCCESS);
   g_print ("%s  (%s)\n", path, gtk_window_get_title (GTK_WINDOW (win)));
 
@@ -976,10 +998,10 @@ draw_time (void)
                                         gtk_widget_get_allocated_width (view),
                                         gtk_widget_get_allocated_height (view));
   cr = cairo_create (surface);
-  gtk_widget_draw (view, cr);         /* the first one lays out */
+  draw_settled (view, cr);         /* the first one lays out */
   start = g_get_monotonic_time ();
   for (frame = 0; frame < 3; frame++)
-    gtk_widget_draw (view, cr);
+    draw_settled (view, cr);
   start = g_get_monotonic_time () - start;
   cairo_destroy (cr);
   cairo_surface_destroy (surface);
@@ -1077,7 +1099,7 @@ draw_view (void)
                                         gtk_widget_get_allocated_width (view),
                                         gtk_widget_get_allocated_height (view));
   cr = cairo_create (surface);
-  gtk_widget_draw (view, cr);
+  draw_settled (view, cr);
   cairo_destroy (cr);
   cairo_surface_flush (surface);
   return surface;
@@ -1754,7 +1776,7 @@ look_and_click (gpointer label)
       gchar           *path = g_build_filename (out_dir, "41-changes.png",
                                                 NULL);
 
-      gtk_widget_draw (dialog, cr);
+      draw_settled (dialog, cr);
       CHECK (cairo_surface_write_to_png (surface, path) ==
              CAIRO_STATUS_SUCCESS);
       g_print ("%s  (%s)\n", path, gtk_window_get_title (GTK_WINDOW (dialog)));
