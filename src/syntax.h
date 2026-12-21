@@ -23,6 +23,10 @@ void syntax_configure (GtkTextBuffer *buffer, const gchar *filename,
                        guint64 file_size, gboolean unavailable,
                        gboolean enabled);
 const gchar *syntax_label (GtkTextBuffer *buffer);
+/* The limits checked again on the whole text, the language and the
+ * settings kept: after Tools > Format, which can make lines short (colours
+ * back) or one long line (colours off). */
+void syntax_recheck (GtkTextBuffer *buffer);
 /* The language found by the last syntax_configure(), as a GtkSourceView id
  * ("json", "c"...), even when its colours are off or blocked; NULL if
  * none. */

@@ -115,7 +115,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
   `black`, `shfmt`); for PHP, Debian and Ubuntu have none; YAML is left alone on purpose
   (`yamlfix`, the one packaged, rewrites values, not only the indent). *Tools › Format ›
   Compact JSON* (Ctrl+Shift+Alt+L) does the opposite: every space and line break
-  between the values taken out, to make the file smaller. *Tools* also
+  between the values taken out, to make the file smaller. After either, the
+  colours are checked again: a long line laid out gets them back *Tools* also
   converts the line endings to LF (Unix) or CRLF (Windows)
 - Files dragged onto the window open in tabs, wherever they are dropped
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`

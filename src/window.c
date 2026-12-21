@@ -2180,12 +2180,15 @@ apply_formatted (NotepadWindow *w, Document *d, const gchar *before,
   else
     {
       editor_replace_text (document_get_editor (d), text);
+      /* Short lines now: the colours may come back (or go). */
+      syntax_recheck (editor_get_buffer (document_get_editor (d)));
       message = g_strdup_printf ("Formatted %s (%s)", name, how);
     }
   log_activity (w, message);
   g_free (message);
   g_free (name);
   g_free (text);
+  update_window (w);                    /* the status bar's language */
 }
 
 static void

@@ -3937,6 +3937,28 @@ next_step (gpointer user_data)
           CHECK (g_str_equal (text, json));
           g_free (text);
 
+          /* One line over the limit: no colours; laid out, they come
+           * back; compact again, they go. */
+          {
+            GString *one = g_string_new ("[");
+            gint     k;
+
+            for (k = 0; k < 800; k++)
+              g_string_append_printf (one, "%s\"item%d\"", k ? "," : "", k);
+            g_string_append (one, "]");
+            gtk_text_buffer_set_text (buffer (), one->str, -1);
+            win_action ("save");
+            win_action ("reload");
+            CHECK (strstr (syntax_label (buffer ()), "too long") != NULL);
+            win_action ("format");
+            CHECK (strstr (syntax_label (buffer ()), "too long") == NULL);
+            CHECK (gtk_source_buffer_get_highlight_syntax (
+                GTK_SOURCE_BUFFER (buffer ())));
+            win_action ("compact");
+            CHECK (strstr (syntax_label (buffer ()), "too long") != NULL);
+            g_string_free (one, TRUE);
+          }
+
           gtk_text_buffer_set_text (buffer (), "{\"a\":}", -1);
           g_timeout_add (100, read_error_and_close, NULL);
           win_action ("format");

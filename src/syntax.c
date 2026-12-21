@@ -170,6 +170,24 @@ syntax_configure (GtkTextBuffer *buffer, const gchar *filename,
   apply (s);
 }
 
+void
+syntax_recheck (GtkTextBuffer *buffer)
+{
+  Syntax     *s = g_object_get_data (G_OBJECT (buffer), "notepad-syntax");
+  GtkTextIter start, end;
+  gchar      *text;
+
+  if (s == NULL)
+    return;
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  text = gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+  s->bytes = strlen (text);
+  s->blocked = s->bytes > SYNTAX_MAX_BYTES ||
+               syntax_too_long (text, s->bytes, 0, 0);
+  g_free (text);
+  apply (s);
+}
+
 const gchar *
 syntax_label (GtkTextBuffer *buffer)
 {
