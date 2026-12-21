@@ -271,6 +271,20 @@ test_save_checks_the_disk (void)
 }
 
 static void
+test_longest_line (void)
+{
+  g_assert_cmpuint (fileio_longest_line (""), ==, 0);
+  g_assert_cmpuint (fileio_longest_line ("\n\n"), ==, 0);
+  g_assert_cmpuint (fileio_longest_line ("abc"), ==, 3);
+  g_assert_cmpuint (fileio_longest_line ("ab\nabcde\nx"), ==, 5);
+  g_assert_cmpuint (fileio_longest_line ("abcd\r\nab\r\n"), ==, 4);
+  g_assert_cmpuint (fileio_longest_line ("abc\rabcdef\r"), ==, 6);
+  /* Characters, not bytes: "città" is five, in six bytes. */
+  g_assert_cmpuint (fileio_longest_line ("città\nab"), ==, 5);
+  g_assert_cmpuint (fileio_longest_line ("€€€"), ==, 3);
+}
+
+static void
 test_detect_line_ending (void)
 {
   g_assert_cmpstr (fileio_detect_line_ending (""), ==, FILEIO_EOL_LF);
@@ -530,6 +544,7 @@ main (int argc, char **argv)
   g_test_add_func ("/fileio/window-encoding", test_window_encoding);
   g_test_add_func ("/fileio/window-cut", test_window_cut);
   g_test_add_func ("/fileio/decode-as", test_decode_as);
+  g_test_add_func ("/fileio/longest-line", test_longest_line);
 
   return g_test_run ();
 }

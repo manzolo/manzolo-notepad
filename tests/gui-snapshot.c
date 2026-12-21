@@ -2392,9 +2392,42 @@ next_step (gpointer user_data)
       }
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (!gtk_widget_get_visible (info_bar ()));
+
+      /* The file is deleted under the editor: the bar says so and offers
+       * to save. */
+      CHECK (g_remove (sample_path) == 0);
+      notepad_window_check_disk (window ());
+      CHECK (gtk_widget_get_visible (info_bar ()));
+      CHECK (window_says_at_end ("where it was."));
+      snapshot ("05b-gone-from-disk.png");
       break;
 
-    case 22:    /* once more, and the user takes the other program's text */
+    case 22:    /* "Ignore" is not asked again, until the file is back */
+      {
+        gchar *text = buffer_text (buffer ());
+
+        gtk_info_bar_response (GTK_INFO_BAR (info_bar ()),
+                               GTK_RESPONSE_REJECT);
+        notepad_window_check_disk (window ());
+        CHECK (!gtk_widget_get_visible (info_bar ()));
+        win_action ("save");                      /* back on disk */
+        CHECK (file_contains (sample_path, text));
+        notepad_window_check_disk (window ());
+        CHECK (!gtk_widget_get_visible (info_bar ()));
+        CHECK (g_remove (sample_path) == 0);      /* gone again: asked again */
+        notepad_window_check_disk (window ());
+        CHECK (gtk_widget_get_visible (info_bar ()));
+        gtk_info_bar_response (GTK_INFO_BAR (info_bar ()),
+                               GTK_RESPONSE_APPLY);   /* "Save" in the bar */
+        CHECK (file_contains (sample_path, text));
+        CHECK (!gtk_widget_get_visible (info_bar ()));
+        notepad_window_check_disk (window ());
+        CHECK (!gtk_widget_get_visible (info_bar ()));
+        g_free (text);
+      }
+      break;
+
+    case 23:    /* once more, and the user takes the other program's text */
       type_text ("Ancora io. ");
       write_as_another_program (sample_path, OTHER);
       click_later ("_Reload from Disk");
@@ -2404,7 +2437,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
-    case 23:    /* a save with nothing in the way asks nothing */
+    case 24:    /* a save with nothing in the way asks nothing */
       type_text ("In pace. ");
       win_action ("save");
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
@@ -2416,7 +2449,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 24:    /* a file that did not exist, and now does: not ours */
+    case 25:    /* a file that did not exist, and now does: not ours */
       open_file (new_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (title_starts_with ("nuovo.txt"));
@@ -2432,7 +2465,7 @@ next_step (gpointer user_data)
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       break;
 
-    case 25:    /* a binary file: hexadecimal only, and no saving */
+    case 26:    /* a binary file: hexadecimal only, and no saving */
       open_file (binary_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (shown_text_starts_with ("00000000  7f 45 4c 46 00 01 02 20  "));
@@ -2443,7 +2476,7 @@ next_step (gpointer user_data)
       snapshot ("06-binary.png");
       break;
 
-    case 26:    /* closing tabs: at once if saved, after a question if not */
+    case 27:    /* closing tabs: at once if saved, after a question if not */
       win_action ("close-tab");
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       type_text ("da buttare");
@@ -2457,7 +2490,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       break;
 
-    case 27:    /* the "View" toggles */
+    case 28:    /* the "View" toggles */
       /* F11; the check in the menu says what the window is (Broadway
        * has no full screen: the desktop's word is played here). */
       CHECK (has_accel ("win.fullscreen", "F11"));
@@ -2483,7 +2516,7 @@ next_step (gpointer user_data)
       snapshot ("07-dark-wrap.png");
       break;
 
-    case 28:    /* dark menus and bars, and still a white page */
+    case 29:    /* dark menus and bars, and still a white page */
       CHECK (page_has_its_colour ());
       CHECK (!window_is_white_at_top ());
       /* With a dark cursor on it. */
@@ -2496,11 +2529,11 @@ next_step (gpointer user_data)
       snapshot ("08-plain-zoomed.png");
       break;
 
-    case 29:
+    case 30:
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       break;
 
-    case 30:    /* English, GTK's own words too; the page of shortcuts */
+    case 31:    /* English, GTK's own words too; the page of shortcuts */
       {
         GList     *tops, *l;
         GtkWidget *page_of_keys = NULL;
@@ -2533,7 +2566,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 31:    /* Ctrl+wheel zooms; a touchpad's small steps add up */
+    case 32:    /* Ctrl+wheel zooms; a touchpad's small steps add up */
       {
         GtkWidget *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
         gint       size = settings_get ()->font_size;
@@ -2550,7 +2583,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 32:    /* the menu of a tab */
+    case 33:    /* the menu of a tab */
       {
         GtkClipboard *clipboard = gtk_clipboard_get (GDK_SELECTION_CLIPBOARD);
         gchar        *text;
@@ -2614,7 +2647,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 33:    /* View > Colors: picked, seen at once, kept; and back */
+    case 34:    /* View > Colors: picked, seen at once, kept; and back */
       {
         GtkWidget *dialog = NULL, *page_button = NULL, *column_button = NULL;
         GList     *tops, *l, *buttons;
@@ -2696,7 +2729,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 35:    /* View > Font: monospaced fonts only; and back to the default */
+    case 36:    /* View > Font: monospaced fonts only; and back to the default */
       {
         GtkWidget        *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
         PangoFontFamily **families;
@@ -2767,7 +2800,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 36:    /* a large file opens read-only; on request, it is typed in */
+    case 37:    /* a large file opens read-only; on request, it is typed in */
       {
         Document *d;
         gchar    *before;
@@ -2811,7 +2844,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 37:    /* a larger one: a part at a time, on whole lines */
+    case 38:    /* a larger one: a part at a time, on whole lines */
       {
         Document *d;
         guint64   start, end, total;
@@ -2854,7 +2887,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 38:    /* read a part at a time: any encoding, a long line, failures */
+    case 39:    /* read a part at a time: any encoding, a long line, failures */
       {
         Document  *d;
         guint64    start, end, total;
@@ -2904,7 +2937,7 @@ next_step (gpointer user_data)
         open_file (sample_path);
         CHECK (gtk_widget_get_sensitive (replace_all));
         /* A file opened read-only, then "Edit Anyway": the row works. */
-        close_tab_of (medium_path);           /* open since step 36 */
+        close_tab_of (medium_path);           /* open since step 37 */
         open_file (medium_path);
         CHECK (!gtk_widget_get_sensitive (replace_all));
         gtk_info_bar_response (GTK_INFO_BAR (large_bar ()),
@@ -2990,7 +3023,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 40:    /* a file opened again: the cursor where it was left */
+    case 41:    /* a file opened again: the cursor where it was left */
       {
         gint line, column;
 
@@ -3074,7 +3107,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 39:    /* View > Compare With…: two files, scrolling together */
+    case 40:    /* View > Compare With…: two files, scrolling together */
       {
         gchar     *dir = g_path_get_dirname (sample_path);
         gchar     *a = g_build_filename (dir, "first.txt", NULL);
@@ -3240,7 +3273,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 41:    /* File > Show Changes: the changes not saved, then decided */
+    case 42:    /* File > Show Changes: the changes not saved, then decided */
       {
         gchar       *dir = g_path_get_dirname (sample_path);
         gchar       *path = g_build_filename (dir, "changes.txt", NULL);
@@ -3330,7 +3363,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 34:    /* File > Make Default Text Editor: asked first, then done */
+    case 35:    /* File > Make Default Text Editor: asked first, then done */
       {
         GtkWidget *dialog;
 
@@ -3360,7 +3393,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 42:    /* Raised tabs and inset fields in both themes. */
+    case 43:    /* Raised tabs and inset fields in both themes. */
       app_toggle ("dark-theme", FALSE);
       app_toggle ("line-endings", FALSE);
       app_toggle ("line-numbers", TRUE);
@@ -3375,13 +3408,13 @@ next_step (gpointer user_data)
       snapshot ("50-look-light.png");
       break;
 
-    case 43:
+    case 44:
       CHECK (page_has_its_colour ());
       app_toggle ("dark-theme", TRUE);
       snapshot ("51-look-dark.png");
       break;
 
-    case 44:    /* Enabling the feature exposes only its status button. */
+    case 45:    /* Enabling the feature exposes only its status button. */
       CHECK (page_has_its_colour ());
       app_toggle ("activity-log", TRUE);
       CHECK (gtk_widget_get_visible (activity_widget ("activity-button")));
@@ -3400,7 +3433,7 @@ next_step (gpointer user_data)
           GTK_TOGGLE_BUTTON (activity_widget ("activity-button")), TRUE);
       break;
 
-    case 45:    /* The real Save, then a reload of an external change. */
+    case 46:    /* The real Save, then a reload of an external change. */
       CHECK (gtk_widget_get_mapped (activity_widget ("activity-view")));
       type_text ("Saved from the activity test.\n");
       win_action ("save");
@@ -3426,7 +3459,7 @@ next_step (gpointer user_data)
       snapshot ("52-activity-log.png");
       break;
 
-    case 46:    /* Cancelling a save must not claim it succeeded. */
+    case 47:    /* Cancelling a save must not claim it succeeded. */
       {
         GtkTextView *view = GTK_TEXT_VIEW (activity_widget ("activity-view"));
         GtkTextIter end;
@@ -3463,7 +3496,7 @@ next_step (gpointer user_data)
           GTK_TOGGLE_BUTTON (activity_widget ("activity-button")), TRUE);
       break;
 
-    case 47:
+    case 48:
       {
         gchar *text = activity_text ();
 
@@ -3474,13 +3507,12 @@ next_step (gpointer user_data)
           GTK_TOGGLE_BUTTON (activity_widget ("activity-button")), FALSE);
       break;
 
-    case 48:
+    case 49:
       CHECK (!gtk_widget_get_mapped (activity_widget ("activity-view")));
       /* A transient message expires even with the strip closed. */
       win_action ("save");
       break;
 
-    case 49:
     case 50:
     case 51:
     case 52:
@@ -3488,14 +3520,40 @@ next_step (gpointer user_data)
     case 54:
     case 55:
     case 56:
+    case 57:
       break;
 
-    case 57:
+    case 58:
       CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
       test_preferences_look ();
       test_editing_preferences ();
       app_toggle ("activity-log", FALSE);
       check_activity_off ();
+
+      /* A line too long to show unwrapped (a JSON of one line): that file
+       * wraps with wrapping off; one with short lines does not. */
+      {
+        gchar   *folder = g_path_get_dirname (sample_path);
+        gchar   *path = g_build_filename (folder, "one-line.json", NULL);
+        GString *json = g_string_new ("{");
+        gint     i;
+
+        for (i = 0; i < 3000; i++)
+          g_string_append_printf (json, "\"k%d\":%d,", i, i);
+        g_string_append (json, "\"end\":0}");
+        CHECK (g_file_set_contents (path, json->str, json->len, NULL));
+        CHECK (!settings_get ()->wrap);
+        open_file (path);
+        CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) !=
+               GTK_WRAP_NONE);
+        open_file (sample_path);
+        CHECK (gtk_text_view_get_wrap_mode (editor_get_view (editor ())) ==
+               GTK_WRAP_NONE);
+        close_tab_of (path);
+        g_string_free (json, TRUE);
+        g_free (path);
+        g_free (folder);
+      }
       /* Restore the final cursor fixture used by the shutdown check. */
       open_file (windows_path);
       editor_set_cursor (editor (), 2, 5);

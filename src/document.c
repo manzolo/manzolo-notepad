@@ -30,6 +30,10 @@ struct _Document {
 
   GtkWidget      *box;
   GtkWidget      *info_bar;
+  GtkWidget      *info_label;
+  GtkWidget      *reload_button;
+  GtkWidget      *save_button;
+  gboolean        info_gone;    /* the bar says the file is gone */
   GtkWidget      *stack;
   GtkTextView    *hex_view;
   GtkTextTag     *twin_tag;   /* the other side of the selected bytes */
@@ -42,6 +46,7 @@ struct _Document {
   gchar  *line_ending;
   gchar  *etag;             /* the version of the file read or written */
   gchar  *dismissed_etag;   /* a later version the user chose to ignore */
+  gboolean gone_dismissed;  /* the file vanished and the user said ignore */
   gboolean not_on_disk;     /* named, but the file did not exist yet */
   GBytes *binary;           /* the bytes of a binary file, else NULL */
   gboolean hex;
@@ -49,6 +54,7 @@ struct _Document {
   /* A large file. */
   gboolean   read_only;     /* not to be typed in, unless asked */
   gboolean   windowed;      /* only a part of it is read */
+  gboolean   long_lines;    /* a line too long to show unwrapped (LONG_LINE) */
   guint64    total;         /* its size, when windowed */
   const gchar *window_encoding; /* when windowed: static, NULL if binary */
   guint64    window_start;  /* the bytes shown: [start, end) */
@@ -60,6 +66,19 @@ struct _Document {
   guint      seek_timer;
   gboolean   seeking;       /* the slider is moved by us */
 };
+
+/* Beyond this many characters on a line, GTK 3 takes seconds for each
+ * arrow key in a text that does not wrap (14 s for one of 27,000, measured
+ * 2026-12-21), and the line is too wide to scroll along: such a file
+ * wraps, whatever the preference says. */
+#define LONG_LINE 2000
+
+static void
+set_long_lines (Document *d, const gchar *text)
+{
+  d->long_lines = fileio_longest_line (text) > LONG_LINE;
+  editor_set_wrap (d->editor, settings_get ()->wrap || d->long_lines);
+}
 
 static void
 update_syntax (Document *d)
@@ -252,13 +271,44 @@ document_get_hex_view (Document *d)
 
 /* ---- the bar about the file on disk ------------------------------------- */
 
+#define CHANGED_TEXT                                                          \
+  "The file was changed by another program. "                                 \
+  "Reloading it discards the unsaved changes."
+#define GONE_TEXT                                                             \
+  "The file is no longer on disk: it was deleted, moved or renamed. "         \
+  "Save it to write the text back where it was."
+
+/* The bar says either that the file changed or that it is gone; only the
+ * buttons that make sense for that are shown. */
+static void
+show_info_bar (Document *d, gboolean gone)
+{
+  gtk_label_set_text (GTK_LABEL (d->info_label),
+                      gone ? GONE_TEXT : CHANGED_TEXT);
+  gtk_widget_set_visible (d->reload_button, !gone);
+  gtk_widget_set_visible (d->save_button, gone);
+  d->info_gone = gone;
+  gtk_widget_show (d->info_bar);
+}
+
 static void
 on_info_bar_response (GtkInfoBar *bar, gint response, gpointer user_data)
 {
   Document *d = user_data;
 
   gtk_widget_hide (d->info_bar);
-  if (response == GTK_RESPONSE_ACCEPT)
+  if (response == GTK_RESPONSE_APPLY)
+    {
+      /* The window's own Save: the same checks and messages as Ctrl+S. */
+      GtkWidget *window = gtk_widget_get_toplevel (d->info_bar);
+
+      if (G_IS_ACTION_GROUP (window))
+        g_action_group_activate_action (G_ACTION_GROUP (window), "save",
+                                        NULL);
+    }
+  else if (d->info_gone)
+    d->gone_dismissed = TRUE;
+  else if (response == GTK_RESPONSE_ACCEPT)
     {
       if (d->callbacks.reload_requested != NULL)
         d->callbacks.reload_requested (d, d->callbacks.user_data);
@@ -281,11 +331,25 @@ document_check_disk (Document *d)
   if (d->file == NULL || d->etag == NULL)
     return FALSE;
 
-  /* A file that is gone is not a change to reload. */
+  /* A file that is gone is not a change to reload, but the user is told:
+   * the text is now only here. */
   current = fileio_query_etag (d->file);
+  if (current == NULL && !g_file_query_exists (d->file, NULL))
+    {
+      if (!d->gone_dismissed)
+        show_info_bar (d, TRUE);
+      return FALSE;
+    }
+  /* Back on disk (restored, or saved from here): the "gone" bar goes. */
+  d->gone_dismissed = FALSE;
+  if (d->info_gone)
+    {
+      d->info_gone = FALSE;
+      gtk_widget_hide (d->info_bar);
+    }
   changed = current != NULL && !g_str_equal (current, d->etag);
   if (changed && g_strcmp0 (current, d->dismissed_etag) != 0)
-    gtk_widget_show (d->info_bar);
+    show_info_bar (d, FALSE);
   g_free (current);
   return changed;
 }
@@ -424,6 +488,7 @@ show_window (Document *d, guint64 offset, GError **error)
                                   ? FILEIO_UTF16 : d->window_encoding);
   editor_set_text (d->editor, text);
   set_string (&d->line_ending, fileio_detect_line_ending (text));
+  set_long_lines (d, text);
   d->window_start = start + skip;
   d->window_end = start + keep;
   update_syntax (d);
@@ -563,6 +628,8 @@ forget_disk_state (Document *d, gchar *etag)
   g_free (d->etag);
   d->etag = etag;
   g_clear_pointer (&d->dismissed_etag, g_free);
+  d->gone_dismissed = FALSE;
+  d->info_gone = FALSE;
   gtk_widget_hide (d->info_bar);
 }
 
@@ -634,6 +701,7 @@ document_load (Document *d, GFile *file, GError **error)
     {
       editor_set_text (d->editor, text);
       set_string (&d->line_ending, fileio_detect_line_ending (text));
+      set_long_lines (d, text);
       set_string (&d->encoding, encoding);
       g_free (text);
       g_free (encoding);
@@ -860,7 +928,7 @@ document_apply_settings (Document *d)
   editor_refresh_colors (d->editor);
   css = editor_view_css (settings->font_family, settings->font_size);
 
-  editor_set_wrap (d->editor, settings->wrap);
+  editor_set_wrap (d->editor, settings->wrap || d->long_lines);
   editor_set_line_numbers (d->editor, settings->line_numbers);
   editor_set_highlight_line (d->editor, settings->highlight_line);
   editor_set_show_line_endings (d->editor, settings->line_endings);
@@ -939,14 +1007,17 @@ document_new (const DocumentCallbacks *callbacks)
   d->editor = editor_new ();
 
   /* The bar that appears when the file changes on disk. */
-  d->info_bar = gtk_info_bar_new_with_buttons ("_Reload",
-                                               GTK_RESPONSE_ACCEPT,
-                                               "_Ignore", GTK_RESPONSE_REJECT,
-                                               NULL);
+  d->info_bar = gtk_info_bar_new ();
+  d->reload_button = gtk_info_bar_add_button (GTK_INFO_BAR (d->info_bar),
+                                              "_Reload", GTK_RESPONSE_ACCEPT);
+  d->save_button = gtk_info_bar_add_button (GTK_INFO_BAR (d->info_bar),
+                                            "_Save", GTK_RESPONSE_APPLY);
+  gtk_info_bar_add_button (GTK_INFO_BAR (d->info_bar), "_Ignore",
+                           GTK_RESPONSE_REJECT);
   gtk_info_bar_set_message_type (GTK_INFO_BAR (d->info_bar),
                                  GTK_MESSAGE_WARNING);
-  label = gtk_label_new ("The file was changed by another program. "
-                         "Reloading it discards the unsaved changes.");
+  label = gtk_label_new (CHANGED_TEXT);
+  d->info_label = label;
   gtk_label_set_line_wrap (GTK_LABEL (label), TRUE);
   gtk_label_set_xalign (GTK_LABEL (label), 0.0);
   gtk_container_add (
