@@ -1,9 +1,11 @@
 /* app.c - the application: its actions, its menu bar and its shortcuts. */
 #include "app.h"
 
-#include <glib-unix.h>
 #include <signal.h>
+#ifdef G_OS_UNIX
+#include <glib-unix.h>
 #include <gio/gdesktopappinfo.h>
+#endif
 #include <string.h>
 
 #include "search.h"
@@ -255,6 +257,7 @@ on_quit (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   quit_keeping_session (user_data, TRUE);
 }
 
+#ifdef G_OS_UNIX
 /* The computer shutting down, or a kill: the same as Quit. */
 static gboolean
 on_terminate (gpointer user_data)
@@ -262,6 +265,7 @@ on_terminate (gpointer user_data)
   quit_keeping_session (user_data, FALSE);
   return G_SOURCE_CONTINUE;
 }
+#endif
 
 static void
 on_about (GSimpleAction *action, GVariant *parameter, gpointer user_data)
@@ -995,6 +999,14 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
 static gint
 make_default_editor (GError **error)
 {
+#ifdef G_OS_WIN32
+  /* Windows lets no program make itself the default: the person does. */
+  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                       "On Windows the person chooses it: right click on a "
+                       "text file, Open with, Choose another app, Manzolo "
+                       "Notepad, Always; or Settings, Apps, Default apps.");
+  return -1;
+#else
   GDesktopAppInfo   *info = g_desktop_app_info_new (DESKTOP_ID);
   const gchar      **types;
   gint               done = 0;
@@ -1019,6 +1031,7 @@ make_default_editor (GError **error)
     }
   g_object_unref (info);
   return done;
+#endif
 }
 
 static void
@@ -1106,7 +1119,7 @@ recent_label (const gchar *path)
   gchar       *shown, *label, **parts;
 
   if (g_str_has_prefix (folder, home) &&
-      (folder[strlen (home)] == '\0' || folder[strlen (home)] == '/'))
+      (folder[strlen (home)] == '\0' || G_IS_DIR_SEPARATOR (folder[strlen (home)])))
     shown = g_strconcat ("~", folder + strlen (home), NULL);
   else
     shown = g_strdup (folder);
@@ -1489,6 +1502,23 @@ load_chrome_style (void)
   g_object_unref (provider);
 }
 
+/* Where the program's own icons are installed: on Windows next to the
+ * program (share/ beside bin/), wherever the folder was put. */
+static gchar *
+installed_icons_dir (void)
+{
+#ifdef G_OS_WIN32
+  gchar *base = g_win32_get_package_installation_directory_of_module (NULL);
+  gchar *dir = g_build_filename (base, "share", "manzolo-notepad", "icons",
+                                 NULL);
+
+  g_free (base);
+  return dir;
+#else
+  return g_strdup (ICONS_DIR);
+#endif
+}
+
 static void
 on_startup (GApplication *app, gpointer user_data)
 {
@@ -1499,9 +1529,11 @@ on_startup (GApplication *app, gpointer user_data)
   gchar *path = settings_default_path ();
   gsize  i;
 
+#ifdef G_OS_UNIX
   g_unix_signal_add (SIGTERM, on_terminate, app);
   g_unix_signal_add (SIGHUP, on_terminate, app);
   g_unix_signal_add (SIGINT, on_terminate, app);
+#endif
 
   settings_load_from (settings_get (), path);
   g_free (path);
@@ -1524,8 +1556,9 @@ on_startup (GApplication *app, gpointer user_data)
   gtk_window_set_default_icon_name (APP_ID);
   /* The icons no standard theme has, last: installed, or in the sources
    * when the program runs from its build folder. */
-  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
-                                     ICONS_DIR);
+  path = installed_icons_dir ();
+  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (), path);
+  g_free (path);
   gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
                                      SOURCE_ICONS_DIR);
   load_chrome_style ();

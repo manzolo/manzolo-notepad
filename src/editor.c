@@ -1278,7 +1278,12 @@ css_font_family (const gchar *family)
   const gchar *c;
 
   if (family == NULL || *family == '\0')
+#ifdef G_OS_WIN32
+    /* There "monospace" is Courier New: Consolas is the one people know. */
+    return g_strdup ("\"Consolas\", monospace");
+#else
     return g_strdup ("monospace");
+#endif
   for (c = family; *c != '\0'; c++)
     if (!g_ascii_isalnum (*c) && strchr (" -_.", *c) == NULL)
       return g_strdup ("monospace");

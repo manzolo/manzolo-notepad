@@ -1,0 +1,3 @@
+// The Windows resources of manzolo-notepad.exe: its icon in Explorer and
+// on the taskbar (made from data/it.manzolo.Notepad.svg).
+1 ICON "manzolo-notepad.ico"

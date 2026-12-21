@@ -59,8 +59,18 @@ core_dep = declare_dependency(
   dependencies: [gtk, sourceview],
 )
 
-notepad_exe = executable('manzolo-notepad', 'src/main.c',
+# On Windows: the icon inside the .exe, and no console window behind it.
+notepad_sources = ['src/main.c']
+if host_machine.system() == 'windows'
+  notepad_sources += import('windows').compile_resources(
+    'data' / 'windows' / 'manzolo-notepad.rc',
+    depend_files: 'data' / 'windows' / 'manzolo-notepad.ico',
+  )
+endif
+
+notepad_exe = executable('manzolo-notepad', notepad_sources,
   dependencies: core_dep,
+  win_subsystem: 'windows',
   install: true,
 )
 
@@ -95,6 +105,7 @@ test('gui', find_program('tests' / 'gui-snapshot.sh'),
   depends: [gui_snapshot, notepad_exe],
   timeout: 600,
   is_parallel: false,
+  suite: 'window',
 )
 
 # A real drag with the mouse, on Xvfb: skipped where it or xdotool is
@@ -108,6 +119,7 @@ test('drag-drop', find_program('tests' / 'drag-drop.sh'),
   depends: [drag_source, notepad_exe],
   timeout: 60,
   is_parallel: false,
+  suite: 'window',
 )
 
 # Icons the standard themes lack: the program's own, looked at last.
