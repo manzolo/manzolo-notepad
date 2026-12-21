@@ -66,7 +66,9 @@ test_round_trip (void)
   g_assert_null (strstr (contents, "/home"));
   g_free (contents);
   g_assert_cmpint (g_stat (store, &st), ==, 0);
+#ifdef G_OS_UNIX
   g_assert_cmpint (st.st_mode & 0777, ==, 0600);
+#endif
 
   remove_store (store);
 }

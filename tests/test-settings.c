@@ -239,9 +239,18 @@ static void
 test_unwritable_path (void)
 {
   Settings s;
+  gchar   *file = NULL, *path;
+  gint     fd = g_file_open_tmp ("notepad-XXXXXX", &file, NULL);
 
+  /* Its folder is a file: no system can write there. */
+  g_assert_cmpint (fd, >=, 0);
+  g_close (fd, NULL);
+  path = g_build_filename (file, "manzolo-notepad", "settings.ini", NULL);
   settings_set_defaults (&s);
-  g_assert_false (settings_save_to (&s, "/proc/manzolo-notepad/settings.ini"));
+  g_assert_false (settings_save_to (&s, path));
+  g_remove (file);
+  g_free (path);
+  g_free (file);
 }
 
 int

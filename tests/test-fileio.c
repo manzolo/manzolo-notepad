@@ -70,7 +70,13 @@ test_iso_8859_15_fallback (void)
    * control character U+0081. */
   const gchar bytes[] = "a\x81" "b\xE8";
 
+#ifdef G_OS_WIN32
+  /* Windows' converter takes 0x81 as U+0081 in WINDOWS-1252 too: the same
+   * text, found with the first encoding of the list. */
+  assert_decodes (bytes, 4, "a\xC2\x81" "b\xC3\xA8", "WINDOWS-1252");
+#else
   assert_decodes (bytes, 4, "a\xC2\x81" "b\xC3\xA8", "ISO-8859-15");
+#endif
 }
 
 static void

@@ -133,6 +133,25 @@ syntax_buffer_new (void)
   return GTK_TEXT_BUFFER (s->buffer);
 }
 
+GtkSourceLanguage *
+syntax_guess_language (const gchar *filename, const gchar *content_type)
+{
+  GtkSourceLanguageManager *manager = gtk_source_language_manager_get_default ();
+  GtkSourceLanguage *language =
+      gtk_source_language_manager_guess_language (manager, filename,
+                                                  content_type);
+  gchar *name;
+
+  if (language != NULL || filename == NULL)
+    return language;
+  name = g_path_get_basename (filename);
+  if (g_ascii_strcasecmp (name, "makefile") == 0 ||
+      g_ascii_strcasecmp (name, "gnumakefile") == 0)
+    language = gtk_source_language_manager_get_language (manager, "makefile");
+  g_free (name);
+  return language;
+}
+
 void
 syntax_configure (GtkTextBuffer *buffer, const gchar *filename,
                   guint64 file_size, gboolean unavailable, gboolean enabled)
@@ -149,8 +168,7 @@ syntax_configure (GtkTextBuffer *buffer, const gchar *filename,
   content_type = g_content_type_guess (filename, (const guchar *) sample,
                                        strlen (sample), NULL);
   s->language = unavailable ? NULL :
-      gtk_source_language_manager_guess_language (
-          gtk_source_language_manager_get_default (), filename, content_type);
+      syntax_guess_language (filename, content_type);
   g_free (content_type);
   g_free (sample);
 

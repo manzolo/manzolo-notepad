@@ -130,14 +130,19 @@ test_languages (void)
   for (i = 0; i < G_N_ELEMENTS (names); i++)
     {
       gchar *type = g_content_type_guess (names[i][0], NULL, 0, NULL);
-      GtkSourceLanguage *language =
-          gtk_source_language_manager_guess_language (manager, names[i][0], type);
+      GtkSourceLanguage *language = syntax_guess_language (names[i][0], type);
 
       g_test_message ("Language for %s (%s)", names[i][0], type);
       g_assert_nonnull (language);
       g_assert_cmpstr (gtk_source_language_get_id (language), ==, names[i][1]);
       g_free (type);
     }
+  /* With no content type, as on Windows ("*"): GtkSourceView's globs
+   * miss these, our fallback finds them. */
+  g_assert_cmpstr (gtk_source_language_get_id (
+      syntax_guess_language ("MAKEFILE", NULL)), ==, "makefile");
+  g_assert_cmpstr (gtk_source_language_get_id (
+      syntax_guess_language ("/src/GNUmakefile", "*")), ==, "makefile");
   g_assert_null (gtk_source_language_manager_guess_language (
       manager, "notes.txt", "text/plain"));
   g_assert_nonnull (gtk_source_language_manager_guess_language (

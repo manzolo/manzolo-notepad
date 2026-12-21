@@ -31,5 +31,9 @@ void syntax_recheck (GtkTextBuffer *buffer);
  * ("json", "c"...), even when its colours are off or blocked; NULL if
  * none. */
 const gchar *syntax_language_id (GtkTextBuffer *buffer);
+/* GtkSourceView's guess, plus the file names it misses where its globs
+ * lose their [Mm] classes (Windows: "Makefile"). NULL if none. */
+GtkSourceLanguage *syntax_guess_language (const gchar *filename,
+                                          const gchar *content_type);
 
 #endif

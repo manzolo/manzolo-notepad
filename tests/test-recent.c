@@ -47,7 +47,9 @@ test_store (void)
   recent_add (paths, "/home/x/città; a,b.txt");
   g_assert_true (recent_save (store, paths));
   g_assert_cmpint (g_stat (store, &st), ==, 0);
+#ifdef G_OS_UNIX
   g_assert_cmpint (st.st_mode & 0777, ==, 0600);
+#endif
   again = recent_load (store);
   g_assert_cmpuint (again->len, ==, 2);
   g_assert_cmpstr (g_ptr_array_index (again, 0), ==, "/home/x/città; a,b.txt");
