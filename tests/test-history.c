@@ -71,7 +71,7 @@ test_round_trip (void)
   gchar      *path = temp_path ();
   GPtrArray  *find = list_new (), *replace = list_new ();
   GPtrArray  *find_back = list_new (), *replace_back = list_new ();
-  struct stat st;
+  GStatBuf    st;
 
   history_add (find, "plain", HISTORY_MAX);
   history_add (find, "semi;colon", HISTORY_MAX);
@@ -81,7 +81,9 @@ test_round_trip (void)
   history_add (replace, "x", HISTORY_MAX);
   g_assert_true (history_save (path, find, replace));
   g_assert_cmpint (g_stat (path, &st), ==, 0);
+#ifdef G_OS_UNIX
   g_assert_cmpint (st.st_mode & 0777, ==, 0600);   /* the owner only */
+#endif
 
   history_load (path, find_back, replace_back);
   check (find_back, "àèì €|line\u21b5break  |back\\slash|semi;colon|plain");
