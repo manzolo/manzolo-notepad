@@ -3559,7 +3559,7 @@ next_step (gpointer user_data)
       editor_set_cursor (editor (), 2, 5);
       break;
 
-    case 58:
+    case 59:
       CHECK (settings_get ()->syntax_highlighting);
       CHECK (menu_runs (gtk_application_get_menubar (app),
                         "app.syntax-highlighting"));
@@ -3567,26 +3567,26 @@ next_step (gpointer user_data)
       open_file (json_path);
       break;
 
-    case 59:
+    case 60:
       check_syntax ("JSON", 5, TRUE);
       snapshot ("53-syntax-json.png");
       break;
 
-    case 60:
+    case 61:
       open_file (c_path);
       app_toggle ("dark-theme", TRUE);
       break;
 
-    case 61:
+    case 62:
       check_syntax ("C", 0, TRUE);
       snapshot ("54-syntax-c.png");
       break;
 
-    case 62:
+    case 63:
       app_toggle ("syntax-highlighting", FALSE);
       break;
 
-    case 63:
+    case 64:
       check_syntax ("C", 0, FALSE);
       snapshot ("55-syntax-off.png");
       {
@@ -3600,7 +3600,7 @@ next_step (gpointer user_data)
       }
       break;
 
-    case 64:
+    case 65:
       app_toggle ("syntax-highlighting", TRUE);
       test_syntax_changes ();
       close_tab_of (json_path);
