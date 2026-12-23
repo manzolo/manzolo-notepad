@@ -63,8 +63,14 @@ cp -r "$prefix/share/icons/hicolor" "$stage/share/icons/"
 mkdir -p "$stage/share/icons/hicolor/scalable/apps" "$stage/share/manzolo-notepad/icons/toolbar"
 cp "$root/data/it.manzolo.Notepad.svg" "$stage/share/icons/hicolor/scalable/apps/"
 cp "$root"/data/toolbar/*.svg "$stage/share/manzolo-notepad/icons/toolbar/"
-gtk-update-icon-cache -q -f "$stage/share/icons/Adwaita" || true
-gtk-update-icon-cache -q -f "$stage/share/icons/hicolor" || true
+# Only the folders that hold something: hicolor comes with some 690 empty
+# ones, and GTK looks into each of them at every start (measured with Manzolo
+# Commander on Windows 11 and its antivirus: 8 s to the window with them,
+# 3.7 s without). And no icon-theme.cache: unpacking the zip gives the
+# folders the date of that moment, newer than the cache, which GTK then
+# takes for outdated and does not read.
+rm -f "$stage"/share/icons/*/icon-theme.cache
+find "$stage/share/icons" -type d -empty -delete
 
 # The languages and colour styles of GtkSourceView.
 cp -r "$prefix/share/gtksourceview-4" "$stage/share/"
