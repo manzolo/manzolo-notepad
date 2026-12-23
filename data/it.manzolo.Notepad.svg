@@ -1,12 +1,13 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <!-- a sheet of paper with a folded corner, a few lines of text and a cursor -->
-  <path d="M14 6h26l12 12v38a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" fill="#f6f5f0" stroke="#3d4a57" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M40 6v10a2 2 0 0 0 2 2h10" fill="#d9d6cb" stroke="#3d4a57" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Same shell and header; broad text strokes and a solid pencil. -->
+  <rect x="4" y="8" width="56" height="48" rx="7" fill="#d9d6cb" stroke="#3d4a57" stroke-width="2.5"/>
+  <rect x="4" y="6" width="56" height="46" rx="7" fill="#f6f5f0" stroke="#3d4a57" stroke-width="2.5"/>
+  <path d="M11 6h42a7 7 0 0 1 7 7v5H4v-5a7 7 0 0 1 7-7Z" fill="#3d4a57"/>
+  <path d="M12 12h12" stroke="#cf5a0c" stroke-width="4" stroke-linecap="round"/>
   <g stroke="#3d4a57" stroke-width="3" stroke-linecap="round">
-    <path d="M20 28h24"/>
-    <path d="M20 36h24"/>
-    <path d="M20 44h12"/>
+    <path d="M12 28h23M12 37h17m-17 8h11"/>
   </g>
-  <path d="M38 40v9" stroke="#e0782f" stroke-width="3" stroke-linecap="round"/>
+  <path d="m33 46 2-9 13-16a3 3 0 0 1 4.2-.4l2.3 1.9a3 3 0 0 1 .4 4.2l-13 16Z" fill="#cf5a0c" stroke="#3d4a57" stroke-width="2" stroke-linejoin="round"/>
+  <path d="m33 46 2-9 6.9 5.7Z" fill="#d9d6cb" stroke="#3d4a57" stroke-width="2" stroke-linejoin="round"/>
+  <path d="m46 24 7 5.7" stroke="#f6f5f0" stroke-width="2.5"/>
 </svg>
