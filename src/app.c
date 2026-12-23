@@ -11,6 +11,7 @@
 #include "search.h"
 #include "recent.h"
 #include "settings.h"
+#include "shortcuts.h"
 #include "window.h"
 
 #ifndef APP_ID
@@ -282,136 +283,10 @@ on_about (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 
 /* ---- the page of keyboard shortcuts ------------------------------------- */
 
-/* What has no menu entry of its own. */
-static const struct {
-  const gchar *keys;
-  const gchar *what;
-} other_shortcuts[] = {
-  { "Alt+drag, Alt+Shift+arrows", "Select a column" },
-  { "Esc", "End a column selection, close the search bar" },
-  { "Ctrl+mouse wheel", "Zoom the text in and out" },
-  { "Ctrl+Enter", "A line break (↵) in a search box" },
-  { "Ctrl+Shift+Enter", "A tab (⇥) in a search box" },
-  { "Right click on a tab", "Copy its path, close the others…" },
-};
-
-/* "Save _As…" → "Save As" */
-static gchar *
-plain_label (const gchar *label)
-{
-  GString *out = g_string_new (NULL);
-
-  for (; *label != '\0'; label++)
-    if (*label != '_')
-      g_string_append_c (out, *label);
-  if (g_str_has_suffix (out->str, "…"))
-    g_string_truncate (out, out->len - strlen ("…"));
-  return g_string_free (out, FALSE);
-}
-
-static void
-add_shortcut_row (GtkGrid *grid, gint row, const gchar *keys,
-                  const gchar *what)
-{
-  GtkWidget *key_label = gtk_label_new (keys);
-  GtkWidget *what_label = gtk_label_new (what);
-
-  gtk_label_set_xalign (GTK_LABEL (key_label), 1.0);
-  gtk_label_set_xalign (GTK_LABEL (what_label), 0.0);
-  gtk_style_context_add_class (gtk_widget_get_style_context (key_label),
-                               "dim-label");
-  gtk_grid_attach (grid, key_label, 0, row, 1, 1);
-  gtk_grid_attach (grid, what_label, 1, row, 1, 1);
-}
-
-/* Every menu entry with a shortcut, read from the menus themselves, so
- * that the page never says something the program does not do. */
-static void
-collect_shortcuts (GtkApplication *app, GMenuModel *menu, GtkGrid *grid,
-                   gint *row)
-{
-  gint i;
-
-  for (i = 0; i < g_menu_model_get_n_items (menu); i++)
-    {
-      GMenuModel *link;
-      gchar      *label = NULL, *action = NULL;
-
-      if ((link = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SECTION)) ||
-          (link = g_menu_model_get_item_link (menu, i, G_MENU_LINK_SUBMENU)))
-        {
-          collect_shortcuts (app, link, grid, row);
-          g_object_unref (link);
-          continue;
-        }
-      if (g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_LABEL,
-                                           "s", &label) &&
-          g_menu_model_get_item_attribute (menu, i, G_MENU_ATTRIBUTE_ACTION,
-                                           "s", &action))
-        {
-          gchar  **accels = gtk_application_get_accels_for_action (app,
-                                                                   action);
-          GString *keys = g_string_new (NULL);
-          gsize    j;
-
-          for (j = 0; accels[j] != NULL; j++)
-            {
-              guint           key;
-              GdkModifierType mods;
-              gchar          *shown;
-
-              gtk_accelerator_parse (accels[j], &key, &mods);
-              shown = gtk_accelerator_get_label (key, mods);
-              if (keys->len > 0)
-                g_string_append (keys, ", ");
-              g_string_append (keys, shown);
-              g_free (shown);
-            }
-          if (keys->len > 0)
-            {
-              gchar *what = plain_label (label);
-
-              add_shortcut_row (grid, (*row)++, keys->str, what);
-              g_free (what);
-            }
-          g_string_free (keys, TRUE);
-          g_strfreev (accels);
-        }
-      g_free (label);
-      g_free (action);
-    }
-}
-
 static void
 on_shortcuts (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
-  GtkApplication *app = user_data;
-  GtkWidget      *dialog = gtk_dialog_new_with_buttons (
-      "Keyboard Shortcuts", gtk_application_get_active_window (app),
-      GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE, NULL);
-  GtkWidget      *grid = gtk_grid_new ();
-  GtkWidget      *scroller = gtk_scrolled_window_new (NULL, NULL);
-  gint            row = 0;
-  gsize           i;
-
-  gtk_grid_set_row_spacing (GTK_GRID (grid), 4);
-  gtk_grid_set_column_spacing (GTK_GRID (grid), 16);
-  g_object_set (grid, "margin", 12, NULL);
-  collect_shortcuts (app, gtk_application_get_menubar (app), GTK_GRID (grid),
-                     &row);
-  for (i = 0; i < G_N_ELEMENTS (other_shortcuts); i++)
-    add_shortcut_row (GTK_GRID (grid), row++, other_shortcuts[i].keys,
-                      other_shortcuts[i].what);
-  gtk_container_add (GTK_CONTAINER (scroller), grid);
-  gtk_scrolled_window_set_min_content_height (GTK_SCROLLED_WINDOW (scroller),
-                                              420);
-  gtk_scrolled_window_set_propagate_natural_width (
-      GTK_SCROLLED_WINDOW (scroller), TRUE);
-  gtk_box_pack_start (
-      GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), scroller,
-      TRUE, TRUE, 0);
-  g_signal_connect (dialog, "response", G_CALLBACK (gtk_widget_destroy), NULL);
-  gtk_widget_show_all (dialog);
+  shortcuts_show (user_data, gtk_application_get_active_window (user_data));
 }
 
 /* ---- colours of the page ------------------------------------------------ */
@@ -1371,51 +1246,15 @@ setup_menubar (GtkApplication *app)
   g_object_unref (bar);
 }
 
+/* Beside settings.ini, in a file of their own. */
 static void
 setup_shortcuts (GtkApplication *app)
 {
-  static const struct {
-    const gchar *action;
-    const gchar *accels[4];
-  } shortcuts[] = {
-    { "win.new", { "<Primary>n" } },
-    { "app.new-window", { "<Primary><Shift>n" } },
-    { "win.open", { "<Primary>o" } },
-    { "win.save", { "<Primary>s" } },
-    { "win.save-as", { "<Primary><Shift>s" } },
-    { "win.reload", { "F5" } },
-    { "win.close-tab", { "<Primary>w", "<Primary>F4" } },
-    { "win.close", { "<Primary><Shift>w" } },
-    { "win.hex-view", { "<Primary><Shift>x" } },
-    { "win.fullscreen", { "F11" } },
-    { "win.show-changes", { "<Primary><Shift>d" } },
-    { "win.format", { "<Primary><Shift>l" } },
-    { "win.compact", { "<Primary><Shift><Alt>l" } },
-    { "win.reopen-closed", { "<Primary><Shift>t" } },
-    { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
-    { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
-                            "<Primary>ISO_Left_Tab" } },
-    { "app.quit", { "<Primary>q" } },
-    { "win.undo", { "<Primary>z" } },
-    { "win.redo", { "<Primary>y", "<Primary><Shift>z" } },
-    { "win.cut", { "<Primary>x" } },
-    { "win.copy", { "<Primary>c" } },
-    { "win.paste", { "<Primary>v" } },
-    { "win.select-all", { "<Primary>a" } },
-    { "win.find", { "<Primary>f" } },
-    { "win.replace", { "<Primary>h" } },
-    { "win.find-next", { "<Primary>g", "F3" } },
-    { "win.find-previous", { "<Primary><Shift>g", "<Shift>F3" } },
-    { "app.zoom-in", { "<Primary>plus", "<Primary>equal", "<Primary>KP_Add" } },
-    { "app.zoom-out", { "<Primary>minus", "<Primary>KP_Subtract" } },
-    { "app.zoom-reset", { "<Primary>0" } },
-    { "app.shortcuts", { "<Primary>question", "F1" } },
-  };
-  gsize i;
+  gchar *path = g_build_filename (g_get_user_config_dir (), "manzolo-notepad",
+                                  "shortcuts.ini", NULL);
 
-  for (i = 0; i < G_N_ELEMENTS (shortcuts); i++)
-    gtk_application_set_accels_for_action (app, shortcuts[i].action,
-                                           shortcuts[i].accels);
+  shortcuts_init (app, path);
+  g_free (path);
 }
 
 /* ---- application life -------------------------------------------------- */
@@ -1480,6 +1319,19 @@ load_chrome_style (void)
       "  box-shadow: inset 0 1px 3px alpha(black, 0.14),"
       "    0 1px alpha(white, 0.12);"
       "}"
+      /* The keys of the shortcuts, drawn as keys. */
+      ".notepad-key {"
+      "  padding: 1px 7px; border-radius: 4px; font-size: 0.9em;"
+      "  border: 1px solid alpha(@theme_fg_color, 0.28);"
+      "  border-bottom-width: 2px;"
+      "  background: alpha(@theme_fg_color, 0.06);"
+      "}"
+      ".notepad-keys-large .notepad-key { font-size: 1.2em; padding: 3px 11px; }"
+      ".notepad-keys-section {"
+      "  font-weight: bold; padding: 14px 12px 4px 12px;"
+      "}"
+      ".notepad-changed { font-weight: bold; }"
+      "#shortcut-reset { padding: 0 4px; min-height: 0; min-width: 0; }"
       "textview.notepad-activity, textview.notepad-activity text {"
       "  background-color: @theme_base_color; color: @theme_text_color;"
       "}"

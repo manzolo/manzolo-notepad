@@ -41,6 +41,11 @@ struct _Editor {
   gboolean        column_dragging;
   gboolean        column_editing;   /* our own change: keep the selection */
   gboolean        column_mode;      /* drag and Shift+arrows select columns */
+  gboolean        wrap;             /* asked for: off during a column selection */
+  gboolean        rewrap_on_release;
+  guint           rewrap_idle;
+  guint           place_idle;       /* the page back to "wrap-place" */
+  gdouble         place_x, place_y; /* where in the window, 0 to 1 */
   guint           scroll_idle;      /* the view to the cursor, once sized */
   gulong          scroll_on_size;
   gint            anchor_line, anchor_col;
@@ -429,6 +434,112 @@ char_width (Editor *e)
   return MAX (width, 1);
 }
 
+/* ---- wrapping, and the column selection -------------------------------- */
+
+/* Is there a line too long to be shown unwrapped (LONG_LINE)? */
+static gboolean
+has_long_line (Editor *e)
+{
+  GtkTextIter iter;
+
+  gtk_text_buffer_get_start_iter (e->buffer, &iter);
+  do
+    if (gtk_text_iter_get_chars_in_line (&iter) > LONG_LINE)
+      return TRUE;
+  while (gtk_text_iter_forward_line (&iter));
+  return FALSE;
+}
+
+static void
+back_to_place (Editor *e)
+{
+  gtk_text_view_scroll_to_mark (
+      e->view, gtk_text_buffer_get_mark (e->buffer, "wrap-place"), 0.0, TRUE,
+      e->place_x, e->place_y);
+}
+
+static gboolean
+place_now (gpointer user_data)
+{
+  Editor *e = user_data;
+
+  e->place_idle = 0;
+  back_to_place (e);
+  return G_SOURCE_REMOVE;
+}
+
+/* A column is straight only if a line of the text is a line on the screen:
+ * while one is selected, or in column mode, the lines do not wrap. `place`
+ * (NULL: the cursor, or the top of the page if it is out of sight) stays
+ * where it is in the window. */
+static void
+update_wrap (Editor *e, const GtkTextIter *place)
+{
+  gboolean     wrapped = gtk_text_view_get_wrap_mode (e->view) != GTK_WRAP_NONE;
+  gboolean     wrap = e->wrap;
+  GtkTextIter  iter;
+  GdkRectangle page, where;
+  GtkTextMark *mark;
+  gdouble      x = 0, y = 0;
+
+  if (wrap && (e->column_mode || e->column_active) &&
+      (!wrapped || !has_long_line (e)))
+    wrap = FALSE;
+  if (wrap == wrapped)
+    return;
+
+  gtk_text_view_get_visible_rect (e->view, &page);
+  if (place != NULL)
+    iter = *place;
+  else
+    gtk_text_buffer_get_iter_at_mark (e->buffer, &iter,
+                                      gtk_text_buffer_get_insert (e->buffer));
+  gtk_text_view_get_iter_location (e->view, &iter, &where);
+  if (where.y < page.y || where.y > page.y + page.height)
+    {
+      gtk_text_view_get_iter_at_location (e->view, &iter, page.x, page.y);
+      gtk_text_view_get_iter_location (e->view, &iter, &where);
+    }
+  if (page.height > where.height)
+    y = (gdouble) (where.y - page.y) / (page.height - where.height);
+  if (!wrap && page.width > where.width)
+    x = (gdouble) (where.x - page.x) / (page.width - where.width);
+
+  gtk_text_view_set_wrap_mode (e->view,
+                               wrap ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+  mark = gtk_text_buffer_get_mark (e->buffer, "wrap-place");
+  if (mark == NULL)
+    mark = gtk_text_buffer_create_mark (e->buffer, "wrap-place", &iter, TRUE);
+  else
+    gtk_text_buffer_move_mark (e->buffer, mark, &iter);
+  e->place_x = CLAMP (x, 0, 1);
+  e->place_y = CLAMP (y, 0, 1);
+  /* At once, for the pointer that is dragging; and again when the lines
+   * have been measured, their heights being a guess until then. */
+  back_to_place (e);
+  if (e->place_idle == 0)
+    e->place_idle = g_idle_add_full (G_PRIORITY_LOW, place_now, e, NULL);
+}
+
+static gboolean
+rewrap_now (gpointer user_data)
+{
+  Editor *e = user_data;
+
+  e->rewrap_idle = 0;
+  update_wrap (e, NULL);
+  return G_SOURCE_REMOVE;
+}
+
+/* The lines wrap again once what ended the selection has done its work: a
+ * click must first put the cursor where it was made. */
+static void
+rewrap_soon (Editor *e)
+{
+  if (e->rewrap_idle == 0 && !e->rewrap_on_release)
+    e->rewrap_idle = g_idle_add (rewrap_now, e);
+}
+
 /* The x, in buffer coordinates, of `col` on `line`: past the end of a
  * short line, as many character widths further. */
 static gint
@@ -465,7 +576,8 @@ column_at (Editor *e, gdouble window_x, gdouble window_y,
   if (!gtk_text_iter_ends_line (&iter))
     gtk_text_iter_forward_to_line_end (&iter);
   gtk_text_view_get_iter_location (e->view, &iter, &end);
-  if (x >= end.x)
+  /* Past the end only on the last row, if the line is still wrapped. */
+  if (x >= end.x && y >= end.y)
     {
       gint w = char_width (e);
 
@@ -518,6 +630,7 @@ column_clear (Editor *e)
   e->column_active = FALSE;
   e->column_dragging = FALSE;
   column_show (e);
+  rewrap_soon (e);
 }
 
 void
@@ -544,6 +657,7 @@ editor_column_select (Editor *e, gint anchor_line, gint anchor_col,
   e->column_editing = TRUE;
   gtk_text_buffer_place_cursor (e->buffer, &iter);
   e->column_editing = FALSE;
+  update_wrap (e, &iter);
   column_show (e);
 }
 
@@ -553,6 +667,7 @@ editor_set_column_mode (Editor *e, gboolean on)
   e->column_mode = on;
   if (!on)
     column_clear (e);
+  update_wrap (e, NULL);
 }
 
 gboolean
@@ -648,6 +763,7 @@ on_column_button_press (GtkWidget *widget, GdkEventButton *event,
       event->window != gtk_text_view_get_window (e->view,
                                                  GTK_TEXT_WINDOW_TEXT))
     {
+      e->rewrap_on_release = e->column_active;
       column_clear (e);
       return FALSE;
     }
@@ -682,6 +798,11 @@ on_column_button_release (GtkWidget *widget, GdkEventButton *event,
 {
   Editor *e = user_data;
 
+  if (e->rewrap_on_release)
+    {
+      e->rewrap_on_release = FALSE;
+      rewrap_soon (e);
+    }
   if (!e->column_dragging)
     return FALSE;
   e->column_dragging = FALSE;
@@ -1126,6 +1247,10 @@ editor_free (Editor *e)
 
   if (e->scroll_idle != 0)
     g_source_remove (e->scroll_idle);
+  if (e->rewrap_idle != 0)
+    g_source_remove (e->rewrap_idle);
+  if (e->place_idle != 0)
+    g_source_remove (e->place_idle);
   g_signal_handlers_disconnect_by_data (e->buffer, e);
   g_signal_handlers_disconnect_by_data (e->view, e);
   g_object_set_data (G_OBJECT (e->view), "manzolo-editor", NULL);
@@ -1234,8 +1359,8 @@ editor_mark_saved (Editor *e)
 void
 editor_set_wrap (Editor *e, gboolean wrap)
 {
-  gtk_text_view_set_wrap_mode (e->view,
-                               wrap ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+  e->wrap = wrap;
+  update_wrap (e, NULL);
 }
 
 void

@@ -12,6 +12,7 @@
 #include "search.h"
 #include "session.h"
 #include "settings.h"
+#include "shortcuts.h"
 #include "syntax.h"
 
 #define WINDOW_DATA_KEY   "notepad-window"
@@ -2543,6 +2544,31 @@ tool_icon_source (const gchar *name)
   return text;
 }
 
+/* The three colours of the drawing replaced in one go. One after the other,
+ * lines that become white (Yaru dark, in a window without the focus) would
+ * then be taken for the white of the paper and vanish into it. */
+static GString *
+recolour (const gchar *svg, const gchar *const *drawn, gchar **hex)
+{
+  GString *text = g_string_new (NULL);
+  gsize    i;
+
+  while (*svg != '\0')
+    {
+      for (i = 0; i < 3; i++)
+        if (g_str_has_prefix (svg, drawn[i]))
+          break;
+      if (i < 3)
+        {
+          g_string_append (text, hex[i]);
+          svg += strlen (drawn[i]);
+        }
+      else
+        g_string_append_c (text, *svg++);
+    }
+  return text;
+}
+
 static void
 paint_tool_icon (GtkWidget *image)
 {
@@ -2558,6 +2584,12 @@ paint_tool_icon (GtkWidget *image)
   if (!gtk_style_context_lookup_color (context, "theme_base_color",
                                        &colours[1]))
     gdk_rgba_parse (&colours[1], drawn[1]);
+  /* A theme can fade the text with transparency: a drawing has none. */
+  colours[0].red += (colours[1].red - colours[0].red) * (1 - colours[0].alpha);
+  colours[0].green +=
+      (colours[1].green - colours[0].green) * (1 - colours[0].alpha);
+  colours[0].blue +=
+      (colours[1].blue - colours[0].blue) * (1 - colours[0].alpha);
   if (!gtk_style_context_lookup_color (context, "theme_selected_bg_color",
                                        &colours[2]))
     gdk_rgba_parse (&colours[2], drawn[2]);
@@ -2576,12 +2608,10 @@ paint_tool_icon (GtkWidget *image)
   if (g_strcmp0 (key, g_object_get_data (G_OBJECT (image), "notepad-painted")) != 0
       && (svg = tool_icon_source (name)) != NULL)
     {
-      GString      *text = g_string_new (svg);
+      GString      *text = recolour (svg, drawn, hex);
       GInputStream *in;
       GdkPixbuf    *pixbuf;
 
-      for (i = 0; i < 3; i++)
-        g_string_replace (text, drawn[i], hex[i], 0);
       in = g_memory_input_stream_new_from_data (text->str, text->len, NULL);
       pixbuf = gdk_pixbuf_new_from_stream_at_scale (
           in, TOOL_ICON_SIZE * scale, TOOL_ICON_SIZE * scale, TRUE,
@@ -2612,6 +2642,20 @@ on_tool_icon_scale (GObject *image, GParamSpec *pspec, gpointer user_data)
   paint_tool_icon (GTK_WIDGET (image));
 }
 
+/* What the button does and the keys that do the same, those of now. */
+static gboolean
+on_tool_tooltip (GtkWidget *button, gint x, gint y, gboolean keyboard,
+                 GtkTooltip *tooltip, gpointer user_data)
+{
+  gchar *text = shortcuts_describe (
+      gtk_tool_button_get_label (GTK_TOOL_BUTTON (user_data)),
+      g_object_get_data (G_OBJECT (user_data), "notepad-action"));
+
+  gtk_tooltip_set_text (tooltip, text);
+  g_free (text);
+  return TRUE;
+}
+
 /* The commands used most, as icons. Each button runs a window action, so
  * it is greyed out when the action is (Undo with nothing to undo). */
 static GtkWidget *
@@ -2623,19 +2667,19 @@ build_toolbar (void)
     const gchar *action;
     gboolean     toggle;
   } items[] = {
-    { "new", "New tab (Ctrl+N)", "win.new" },
-    { "open", "Open (Ctrl+O)", "win.open" },
-    { "save", "Save (Ctrl+S)", "win.save" },
+    { "new", "New tab", "win.new" },
+    { "open", "Open", "win.open" },
+    { "save", "Save", "win.save" },
     { NULL },
-    { "undo", "Undo (Ctrl+Z)", "win.undo" },
-    { "redo", "Redo (Ctrl+Y)", "win.redo" },
+    { "undo", "Undo", "win.undo" },
+    { "redo", "Redo", "win.redo" },
     { NULL },
-    { "cut", "Cut (Ctrl+X)", "win.cut" },
-    { "copy", "Copy (Ctrl+C)", "win.copy" },
-    { "paste", "Paste (Ctrl+V)", "win.paste" },
+    { "cut", "Cut", "win.cut" },
+    { "copy", "Copy", "win.copy" },
+    { "paste", "Paste", "win.paste" },
     { NULL },
-    { "find", "Find (Ctrl+F)", "win.find" },
-    { "replace", "Replace (Ctrl+H)", "win.replace" },
+    { "find", "Find", "win.find" },
+    { "replace", "Replace", "win.replace" },
     { NULL },
     { "column", "Column selection (also Alt+drag)",
       "win.column-mode", TRUE },
@@ -2669,7 +2713,12 @@ build_toolbar (void)
                             G_CALLBACK (on_tool_icon_scale), NULL);
           gtk_tool_button_set_icon_widget (GTK_TOOL_BUTTON (item), image);
           paint_tool_icon (image);
-          gtk_tool_item_set_tooltip_text (item, items[i].label);
+          gtk_widget_set_has_tooltip (gtk_bin_get_child (GTK_BIN (item)), TRUE);
+          g_object_set_data (G_OBJECT (item), "notepad-action",
+                             (gpointer) items[i].action);
+          g_signal_connect (gtk_bin_get_child (GTK_BIN (item)),
+                            "query-tooltip", G_CALLBACK (on_tool_tooltip),
+                            item);
           gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
                                           items[i].action);
         }

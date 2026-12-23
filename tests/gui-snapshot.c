@@ -23,6 +23,7 @@
 #include "editor.h"
 #include "session.h"
 #include "settings.h"
+#include "shortcuts.h"
 #include "window.h"
 #include "syntax.h"
 
@@ -975,6 +976,27 @@ take_snapshot (const gchar *name)
   cairo_surface_destroy (surface);
 }
 
+/* Another window of the program than the one of the documents. */
+static void
+snapshot_of (GtkWidget *win, const gchar *name)
+{
+  gint             width, height;
+  cairo_surface_t *surface;
+  cairo_t         *cr;
+  gchar           *path = g_build_filename (out_dir, name, NULL);
+
+  wait_ms (300);      /* what just changed takes its place */
+  width = gtk_widget_get_allocated_width (win);
+  height = gtk_widget_get_allocated_height (win);
+  surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
+  cr = cairo_create (surface);
+  gtk_widget_draw (win, cr);
+  CHECK (cairo_surface_write_to_png (surface, path) == CAIRO_STATUS_SUCCESS);
+  g_free (path);
+  cairo_destroy (cr);
+  cairo_surface_destroy (surface);
+}
+
 /* ---- acting as the user ------------------------------------------------- */
 
 static void
@@ -1285,6 +1307,77 @@ win_state (const gchar *name)
   if (state != NULL)
     g_variant_unref (state);
   return on;
+}
+
+/* How many points of the drawings of the toolbar are as light as white
+ * lines: next to none if the lines took the colour of the paper. */
+static gint
+toolbar_light_points (void)
+{
+  GtkWidget *toolbar = find_descendant (window (), GTK_TYPE_TOOLBAR);
+  gint       i, x, y, light = 0;
+
+  for (i = 0; i < gtk_toolbar_get_n_items (GTK_TOOLBAR (toolbar)); i++)
+    {
+      GtkToolItem     *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (toolbar), i);
+      cairo_surface_t *surface = NULL, *copy;
+      cairo_t         *cr;
+
+      if (!GTK_IS_TOOL_BUTTON (item))
+        continue;
+      g_object_get (gtk_tool_button_get_icon_widget (GTK_TOOL_BUTTON (item)),
+                    "surface", &surface, NULL);
+      if (surface == NULL)
+        continue;
+      copy = cairo_image_surface_create (CAIRO_FORMAT_RGB24, 24, 24);
+      cr = cairo_create (copy);
+      cairo_set_source_surface (cr, surface, 0, 0);
+      cairo_paint (cr);
+      cairo_destroy (cr);
+      cairo_surface_flush (copy);
+      for (y = 0; y < 24; y++)
+        for (x = 0; x < 24; x++)
+          {
+            guint32 c = ((guint32 *) (cairo_image_surface_get_data (copy) +
+                y * cairo_image_surface_get_stride (copy)))[x];
+            gint    red = (c >> 16) & 255, green = (c >> 8) & 255,
+                    blue = c & 255;
+
+            /* grey, not the colour of what the command does */
+            if (red > 140 && ABS (red - green) < 12 && ABS (green - blue) < 12)
+              light++;
+          }
+      cairo_surface_destroy (copy);
+      cairo_surface_destroy (surface);
+    }
+  return light;
+}
+
+/* The colours of Yaru dark in a window without the focus: white text, a
+ * little transparent, on a dark paper. The lines must still be seen. */
+static gboolean
+toolbar_seen_in_white (void)
+{
+  GtkCssProvider *css = gtk_css_provider_new ();
+  gint            light;
+
+  gtk_css_provider_load_from_data (
+      css,
+      "@define-color theme_base_color #272727;"
+      "toolbar image { color: rgba(255,255,255,0.65); transition: none; }",
+      -1, NULL);
+  gtk_style_context_add_provider_for_screen (
+      gdk_screen_get_default (), GTK_STYLE_PROVIDER (css),
+      GTK_STYLE_PROVIDER_PRIORITY_USER + 10);
+  wait_ms (300);
+  light = toolbar_light_points ();
+  gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (),
+                                                GTK_STYLE_PROVIDER (css));
+  g_object_unref (css);
+  wait_ms (300);
+  if (light < 200)
+    g_printerr ("light points in the toolbar: %d\n", light);
+  return light >= 200;
 }
 
 /* Every button of the toolbar shows one of the program's own drawings,
@@ -1990,6 +2083,42 @@ test_syntax_changes (void)
   g_free (large);
 }
 
+/* What a person does in the window that asks for new keys. */
+static gint keys_step;
+
+static gboolean
+press_new_keys (gpointer user_data)
+{
+  GtkWidget *dialog = NULL, *set;
+  GList     *tops = gtk_window_list_toplevels (), *l;
+
+  for (l = tops; l != NULL; l = l->next)
+    if (g_strcmp0 (gtk_window_get_title (l->data), "Change Shortcut") == 0)
+      dialog = l->data;
+  g_list_free (tops);
+  if (dialog == NULL)
+    return G_SOURCE_REMOVE;
+  set = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog),
+                                            GTK_RESPONSE_OK);
+  switch (++keys_step)
+    {
+    case 1:
+      send_key (dialog, GDK_KEY_k, 0);
+      CHECK (!gtk_widget_get_sensitive (set));
+      return G_SOURCE_CONTINUE;
+    case 2:
+      send_key (dialog, GDK_KEY_s, GDK_CONTROL_MASK);
+      CHECK (gtk_widget_get_sensitive (set));
+      CHECK (find_widget (dialog, is_label_saying,
+                          "Now it is “Save”, which will be left without it."));
+      snapshot_of (dialog, "31a-new-keys.png");
+      return G_SOURCE_CONTINUE;
+    default:
+      gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+      return G_SOURCE_REMOVE;
+    }
+}
+
 static gboolean
 next_step (gpointer user_data)
 {
@@ -2008,6 +2137,7 @@ next_step (gpointer user_data)
       CHECK (!settings_get ()->activity_log);
       check_activity_off ();
       CHECK (toolbar_icons_found ());
+      CHECK (toolbar_seen_in_white ());
       /* The desktop's icons; Manzolo is not installed here, so it is not
        * offered, and asking for it changes nothing. */
       {
@@ -2710,14 +2840,84 @@ next_step (gpointer user_data)
         CHECK (page_of_keys != NULL);
         if (page_of_keys != NULL)
           {
-            /* From the menus, with their keys; and what has no menu. */
-            CHECK (find_widget (page_of_keys, is_label_saying, "Ctrl+H"));
+            GtkWidget *search = find_descendant (page_of_keys,
+                                                 GTK_TYPE_SEARCH_ENTRY);
+            GtkWidget *list = find_descendant (page_of_keys, GTK_TYPE_LIST_BOX);
+            gchar     *kept = g_build_filename (g_get_user_config_dir (),
+                                                "manzolo-notepad",
+                                                "shortcuts.ini", NULL);
+            gchar     *text = NULL;
+
+            /* From the menus; and what has no menu. */
             CHECK (find_widget (page_of_keys, is_label_saying, "Replace"));
+            CHECK (find_widget (page_of_keys, is_label_saying, "mouse wheel"));
             CHECK (find_widget (page_of_keys, is_label_saying,
-                                "Ctrl+mouse wheel"));
-            /* A menu entry without a key is not listed. */
-            CHECK (!find_widget (page_of_keys, is_label_saying,
-                                 "Column Selection"));
+                                "Reopen the Closed Tab"));
+            /* One without keys can be given some. */
+            CHECK (find_widget (page_of_keys, is_label_saying,
+                                "Column Selection"));
+            wait_ms (400);
+            snapshot_of (page_of_keys, "31-shortcuts.png");
+            /* Searched by its keys: one row left. */
+            gtk_entry_set_text (GTK_ENTRY (search), "ctrl+h");
+            wait_ms (400);
+            {
+              GList *rows = gtk_container_get_children (GTK_CONTAINER (list));
+              GList *r;
+              gint   shown = 0;
+
+              for (r = rows; r != NULL; r = r->next)
+                shown += gtk_widget_get_child_visible (r->data);
+              g_list_free (rows);
+              CHECK (shown == 1);
+            }
+            gtk_entry_set_text (GTK_ENTRY (search), "");
+            wait_ms (300);
+
+            /* The first row (New Tab) chosen: a letter alone is refused,
+             * Ctrl+S is taken from Save, and Enter confirms. */
+            keys_step = 0;
+            g_timeout_add (300, press_new_keys, NULL);
+            g_signal_emit_by_name (list, "row-activated",
+                                   gtk_list_box_get_row_at_index (
+                                       GTK_LIST_BOX (list), 0));
+            CHECK (keys_step == 3);
+            CHECK (has_accel ("win.new", "<Primary>s"));
+            CHECK (!has_accel ("win.new", "<Primary>n"));
+            CHECK (!has_accel ("win.save", "<Primary>s"));
+            CHECK (g_file_get_contents (kept, &text, NULL, NULL));
+            CHECK (text != NULL && strstr (text, "win.new=<Primary>s;") &&
+                   strstr (text, "win.save=\n") && !strstr (text, "win.open"));
+            g_free (text);
+            wait_ms (300);
+            snapshot_of (page_of_keys, "31b-shortcuts-changed.png");
+            /* Read again, as at the next start. */
+            shortcuts_init (app, kept);
+            CHECK (has_accel ("win.new", "<Primary>s"));
+            CHECK (!has_accel ("win.save", "<Primary>s"));
+            /* A damaged line counts for nothing. */
+            CHECK (g_file_set_contents (kept, "[shortcuts]\nwin.open=xx;\n"
+                                        "win.find=F7;\n", -1, NULL));
+            shortcuts_init (app, kept);
+            CHECK (has_accel ("win.open", "<Primary>o"));
+            CHECK (has_accel ("win.find", "F7"));
+            /* Save back to its keys takes them from who has them now. */
+            shortcuts_set ("win.new", "<Primary>s");
+            shortcuts_reset ("win.save");
+            CHECK (has_accel ("win.save", "<Primary>s"));
+            CHECK (!has_accel ("win.new", "<Primary>s"));
+            shortcuts_reset_all ();
+            CHECK (has_accel ("win.new", "<Primary>n"));
+            CHECK (has_accel ("win.save", "<Primary>s"));
+            CHECK (has_accel ("win.close-tab", "<Primary>F4"));
+            CHECK (shortcuts_refusal (GDK_KEY_a, GDK_SHIFT_MASK) != NULL);
+            CHECK (shortcuts_refusal (GDK_KEY_Left, GDK_CONTROL_MASK) != NULL);
+            CHECK (shortcuts_refusal (GDK_KEY_k, GDK_CONTROL_MASK) == NULL);
+            CHECK (shortcuts_refusal (GDK_KEY_F6, 0) == NULL);
+            text = shortcuts_describe ("Save", "win.save");
+            CHECK (g_strcmp0 (text, "Save (Ctrl+S)") == 0);
+            g_free (text);
+            g_free (kept);
             gtk_widget_destroy (page_of_keys);
           }
       }
@@ -3277,6 +3477,71 @@ next_step (gpointer user_data)
               CHECK (line == 180 && column == 3);
               CHECK (cursor_in_sight ());
             }
+          /* A column selection with the lines wrapped: they stop wrapping
+           * while it lasts, the text under the pointer stays there, and
+           * they wrap again after the click that ends it. */
+          {
+            GtkWidget   *view;
+            GtkTextIter  iter;
+            GdkRectangle where;
+            gint         before_y, after_y, x, y, col;
+
+            g_action_group_change_action_state (G_ACTION_GROUP (app), "wrap",
+                                                g_variant_new_boolean (TRUE));
+            wait_ms (500);
+            CHECK (cursor_in_sight ());     /* wrapping moves nothing */
+            view = GTK_WIDGET (editor_get_view (editor ()));
+            CHECK (gtk_text_view_get_wrap_mode (GTK_TEXT_VIEW (view)) !=
+                   GTK_WRAP_NONE);
+            gtk_text_buffer_get_iter_at_line_offset (buffer (), &iter, 179, 0);
+            col = 150;      /* on the second row of the wrapped line */
+            gtk_text_iter_set_line_offset (&iter, col);
+            gtk_text_view_get_iter_location (GTK_TEXT_VIEW (view), &iter,
+                                             &where);
+            gtk_text_view_buffer_to_window_coords (
+                GTK_TEXT_VIEW (view), GTK_TEXT_WINDOW_WIDGET, where.x, where.y,
+                &x, &before_y);
+            send_button (view, GDK_BUTTON_PRESS, 179, col, GDK_MOD1_MASK);
+            wait_ms (500);
+            CHECK (gtk_text_view_get_wrap_mode (GTK_TEXT_VIEW (view)) ==
+                   GTK_WRAP_NONE);
+            CHECK (settings_get ()->wrap);
+            gtk_text_view_get_iter_location (GTK_TEXT_VIEW (view), &iter,
+                                             &where);
+            gtk_text_view_buffer_to_window_coords (
+                GTK_TEXT_VIEW (view), GTK_TEXT_WINDOW_WIDGET, where.x, where.y,
+                &y, &after_y);
+            if (ABS (after_y - before_y) > 3 || ABS (x - y) > 3)
+              g_printerr ("place %d,%d -> %d,%d\n", x, before_y, y, after_y);
+            CHECK (ABS (after_y - before_y) <= 3 && ABS (x - y) <= 3);
+            send_motion (view, 181, col + 3, GDK_MOD1_MASK | GDK_BUTTON1_MASK);
+            send_button (view, GDK_BUTTON_RELEASE, 181, col + 3,
+                         GDK_MOD1_MASK | GDK_BUTTON1_MASK);
+            CHECK (window_says_at_end ("·  9 selected, 3 lines"));
+            take_snapshot ("39b-column-unwrapped.png");
+            wait_ms (300);
+            send_button (view, GDK_BUTTON_PRESS, 180, col, 0);
+            CHECK (!editor_column_active (editor ()));
+            send_button (view, GDK_BUTTON_RELEASE, 180, col, 0);
+            wait_ms (500);
+            CHECK (gtk_text_view_get_wrap_mode (GTK_TEXT_VIEW (view)) !=
+                   GTK_WRAP_NONE);
+            editor_get_cursor (editor (), &line, &column);
+            CHECK (line == 181 && column == col + 1);
+            CHECK (cursor_in_sight ());
+            /* The same with the button of the toolbar. */
+            g_action_group_change_action_state (G_ACTION_GROUP (window ()),
+                                                "column-mode",
+                                                g_variant_new_boolean (TRUE));
+            CHECK (gtk_text_view_get_wrap_mode (GTK_TEXT_VIEW (view)) ==
+                   GTK_WRAP_NONE);
+            g_action_group_change_action_state (G_ACTION_GROUP (window ()),
+                                                "column-mode",
+                                                g_variant_new_boolean (FALSE));
+            wait_ms (300);
+            CHECK (gtk_text_view_get_wrap_mode (GTK_TEXT_VIEW (view)) !=
+                   GTK_WRAP_NONE);
+          }
           g_action_group_change_action_state (G_ACTION_GROUP (app), "wrap",
                                               g_variant_new_boolean (wrap));
         }

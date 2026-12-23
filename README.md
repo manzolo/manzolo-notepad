@@ -144,7 +144,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
   of the file, so a Windows file stays CRLF and never becomes mixed
 - Column selection: hold Alt and drag, or Alt+Shift+arrows from the
   keyboard; or turn on *Edit › Column Selection* (also an icon of the bar),
-  and a plain drag and Shift+arrows select columns. The block shows whole,
+  and a plain drag and Shift+arrows select columns. With word wrap on, the
+  lines stop wrapping while it lasts. The block shows whole,
   past the end of short lines too. Typing, Backspace and Delete act on every
   line of it (short lines are filled with spaces to reach the column), and
   go on doing so after a deletion; copy and cut take the block as lines,
@@ -258,6 +259,11 @@ log, the hexadecimal view, full screen (F11) and zoom.
 | Alt+drag / Alt+Shift+arrows | Column selection |
 | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 | Next / previous match |
 | Ctrl++ / Ctrl+- / Ctrl+0 | Larger / smaller / normal text |
+
+*Help › Keyboard Shortcuts* (F1) lists them all, searches them by command or
+by keys, and changes them: click a command and press the new ones. A key
+taken from another command is said before; each one, or all, can go back to
+the default. They are kept in `~/.config/manzolo-notepad/shortcuts.ini`.
 
 ## Download
 
@@ -383,6 +389,7 @@ src/recent.c     the files of the tabs closed lately, for File › Open Recent
 src/format.c     Tools › Format: JSON laid out or compact, the other formatters
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini
+src/shortcuts.c  the keys of the commands, and the window that changes them
 data/            desktop entry, icon, the drawings of the toolbar
 tests/           the tests
 ```
