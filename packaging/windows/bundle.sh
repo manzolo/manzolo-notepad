@@ -60,9 +60,9 @@ cp -r "$prefix/share/icons/Adwaita" "$stage/share/icons/"
 rm -rf "$stage"/share/icons/Adwaita/256x256 "$stage"/share/icons/Adwaita/512x512 \
        "$stage"/share/icons/Adwaita/cursors
 cp -r "$prefix/share/icons/hicolor" "$stage/share/icons/"
-mkdir -p "$stage/share/icons/hicolor/scalable/apps" "$stage/share/manzolo-notepad/icons"
+mkdir -p "$stage/share/icons/hicolor/scalable/apps" "$stage/share/manzolo-notepad/icons/toolbar"
 cp "$root/data/it.manzolo.Notepad.svg" "$stage/share/icons/hicolor/scalable/apps/"
-cp "$root"/data/icons/*.svg "$stage/share/manzolo-notepad/icons/"
+cp "$root"/data/toolbar/*.svg "$stage/share/manzolo-notepad/icons/toolbar/"
 gtk-update-icon-cache -q -f "$stage/share/icons/Adwaita" || true
 gtk-update-icon-cache -q -f "$stage/share/icons/hicolor" || true
 

@@ -2505,6 +2505,113 @@ on_focus_in (GtkWidget *widget, GdkEvent *event, gpointer user_data)
   return FALSE;
 }
 
+/* ---- the toolbar ------------------------------------------------------- */
+
+#define TOOL_ICON_SIZE 24
+
+/* The icons of the toolbar are the program's own, one set drawn on the same
+ * grid with the same line: taken from a theme, they came from several
+ * hands. They are SVG in three colours, which are replaced here by those of
+ * the theme in use: the text's for the lines, the base's for the paper and
+ * the selection's for what the command does. */
+static gchar *
+hex_colour (const GdkRGBA *c)
+{
+  return g_strdup_printf ("#%02x%02x%02x", (guint) (c->red * 255 + 0.5),
+                          (guint) (c->green * 255 + 0.5),
+                          (guint) (c->blue * 255 + 0.5));
+}
+
+static gchar *
+tool_icon_source (const gchar *name)
+{
+  gchar       *installed = notepad_app_toolbar_icons_dir ();
+  const gchar *dirs[] = { installed, SOURCE_TOOLBAR_ICONS_DIR };
+  gchar       *file = g_strconcat (name, ".svg", NULL);
+  gchar       *text = NULL;
+  gsize        i;
+
+  for (i = 0; text == NULL && i < G_N_ELEMENTS (dirs); i++)
+    {
+      gchar *path = g_build_filename (dirs[i], file, NULL);
+
+      g_file_get_contents (path, &text, NULL, NULL);
+      g_free (path);
+    }
+  g_free (file);
+  g_free (installed);
+  return text;
+}
+
+static void
+paint_tool_icon (GtkWidget *image)
+{
+  static const gchar *const drawn[] = { "#2e3436", "#ffffff", "#3584e4" };
+  GtkStyleContext *context = gtk_widget_get_style_context (image);
+  const gchar     *name = g_object_get_data (G_OBJECT (image), "notepad-icon");
+  GdkRGBA          colours[3];
+  gchar           *hex[3], *key, *svg;
+  gint             scale = gtk_widget_get_scale_factor (image);
+  gsize            i;
+
+  gtk_style_context_get_color (context, GTK_STATE_FLAG_NORMAL, &colours[0]);
+  if (!gtk_style_context_lookup_color (context, "theme_base_color",
+                                       &colours[1]))
+    gdk_rgba_parse (&colours[1], drawn[1]);
+  if (!gtk_style_context_lookup_color (context, "theme_selected_bg_color",
+                                       &colours[2]))
+    gdk_rgba_parse (&colours[2], drawn[2]);
+  /* On a dark theme the selection's colour is too deep for a thin line. */
+  if (colours[0].red + colours[0].green + colours[0].blue > 1.5)
+    {
+      colours[2].red += (1 - colours[2].red) * 0.45;
+      colours[2].green += (1 - colours[2].green) * 0.45;
+      colours[2].blue += (1 - colours[2].blue) * 0.45;
+    }
+  for (i = 0; i < 3; i++)
+    hex[i] = hex_colour (&colours[i]);
+  key = g_strdup_printf ("%s %s %s %d", hex[0], hex[1], hex[2], scale);
+
+  /* Painted again only when the theme or the scale changed. */
+  if (g_strcmp0 (key, g_object_get_data (G_OBJECT (image), "notepad-painted")) != 0
+      && (svg = tool_icon_source (name)) != NULL)
+    {
+      GString      *text = g_string_new (svg);
+      GInputStream *in;
+      GdkPixbuf    *pixbuf;
+
+      for (i = 0; i < 3; i++)
+        g_string_replace (text, drawn[i], hex[i], 0);
+      in = g_memory_input_stream_new_from_data (text->str, text->len, NULL);
+      pixbuf = gdk_pixbuf_new_from_stream_at_scale (
+          in, TOOL_ICON_SIZE * scale, TOOL_ICON_SIZE * scale, TRUE,
+          NULL, NULL);
+      g_object_unref (in);
+      g_string_free (text, TRUE);
+      g_free (svg);
+      if (pixbuf != NULL)
+        {
+          cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf (
+              pixbuf, scale, gtk_widget_get_window (image));
+
+          g_object_set_data_full (G_OBJECT (image), "notepad-painted",
+                                  g_strdup (key), g_free);
+          gtk_image_set_from_surface (GTK_IMAGE (image), surface);
+          cairo_surface_destroy (surface);
+          g_object_unref (pixbuf);
+        }
+    }
+  for (i = 0; i < 3; i++)
+    g_free (hex[i]);
+  g_free (key);
+}
+
+static void
+on_tool_icon_scale (GObject *image, GParamSpec *pspec, gpointer user_data)
+{
+  paint_tool_icon (GTK_WIDGET (image));
+}
+
 /* The commands used most, as icons. Each button runs a window action, so
  * it is greyed out when the action is (Undo with nothing to undo). */
 static GtkWidget *
@@ -2516,21 +2623,21 @@ build_toolbar (void)
     const gchar *action;
     gboolean     toggle;
   } items[] = {
-    { "document-new", "New tab (Ctrl+N)", "win.new" },
-    { "document-open", "Open (Ctrl+O)", "win.open" },
-    { "document-save", "Save (Ctrl+S)", "win.save" },
+    { "new", "New tab (Ctrl+N)", "win.new" },
+    { "open", "Open (Ctrl+O)", "win.open" },
+    { "save", "Save (Ctrl+S)", "win.save" },
     { NULL },
-    { "edit-undo", "Undo (Ctrl+Z)", "win.undo" },
-    { "edit-redo", "Redo (Ctrl+Y)", "win.redo" },
+    { "undo", "Undo (Ctrl+Z)", "win.undo" },
+    { "redo", "Redo (Ctrl+Y)", "win.redo" },
     { NULL },
-    { "edit-cut", "Cut (Ctrl+X)", "win.cut" },
-    { "edit-copy", "Copy (Ctrl+C)", "win.copy" },
-    { "edit-paste", "Paste (Ctrl+V)", "win.paste" },
+    { "cut", "Cut (Ctrl+X)", "win.cut" },
+    { "copy", "Copy (Ctrl+C)", "win.copy" },
+    { "paste", "Paste (Ctrl+V)", "win.paste" },
     { NULL },
-    { "edit-find", "Find (Ctrl+F)", "win.find" },
-    { "edit-find-replace", "Replace (Ctrl+H)", "win.replace" },
+    { "find", "Find (Ctrl+F)", "win.find" },
+    { "replace", "Replace (Ctrl+H)", "win.replace" },
     { NULL },
-    { "edit-select-column", "Column selection (also Alt+drag)",
+    { "column", "Column selection (also Alt+drag)",
       "win.column-mode", TRUE },
   };
   GtkWidget *toolbar = gtk_toolbar_new ();
@@ -2539,11 +2646,10 @@ build_toolbar (void)
   gtk_toolbar_set_style (GTK_TOOLBAR (toolbar), GTK_TOOLBAR_ICONS);
   gtk_style_context_add_class (gtk_widget_get_style_context (toolbar),
                                "notepad-toolbar");
-  gtk_toolbar_set_icon_size (GTK_TOOLBAR (toolbar),
-                             GTK_ICON_SIZE_LARGE_TOOLBAR);
   for (i = 0; i < G_N_ELEMENTS (items); i++)
     {
       GtkToolItem *item;
+      GtkWidget   *image;
 
       if (items[i].icon == NULL)
         item = gtk_separator_tool_item_new ();
@@ -2552,8 +2658,17 @@ build_toolbar (void)
           item = items[i].toggle ? gtk_toggle_tool_button_new ()
                                  : gtk_tool_button_new (NULL, NULL);
           gtk_tool_button_set_label (GTK_TOOL_BUTTON (item), items[i].label);
-          gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (item),
-                                         items[i].icon);
+          image = gtk_image_new ();
+          gtk_widget_set_name (image, items[i].icon);
+          gtk_widget_set_size_request (image, TOOL_ICON_SIZE, TOOL_ICON_SIZE);
+          g_object_set_data (G_OBJECT (image), "notepad-icon",
+                             (gpointer) items[i].icon);
+          g_signal_connect (image, "style-updated",
+                            G_CALLBACK (paint_tool_icon), NULL);
+          g_signal_connect (image, "notify::scale-factor",
+                            G_CALLBACK (on_tool_icon_scale), NULL);
+          gtk_tool_button_set_icon_widget (GTK_TOOL_BUTTON (item), image);
+          paint_tool_icon (image);
           gtk_tool_item_set_tooltip_text (item, items[i].label);
           gtk_actionable_set_action_name (GTK_ACTIONABLE (item),
                                           items[i].action);

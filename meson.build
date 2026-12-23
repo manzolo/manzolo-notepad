@@ -19,8 +19,8 @@ icons_dir = get_option('prefix') / get_option('datadir') / 'manzolo-notepad' / '
 
 add_project_arguments(
   '-DAPP_ID="@0@"'.format(app_id),
-  '-DICONS_DIR="@0@"'.format(icons_dir),
-  '-DSOURCE_ICONS_DIR="@0@"'.format(meson.current_source_dir() / 'data' / 'icons'),
+  '-DTOOLBAR_ICONS_DIR="@0@"'.format(icons_dir / 'toolbar'),
+  '-DSOURCE_TOOLBAR_ICONS_DIR="@0@"'.format(meson.current_source_dir() / 'data' / 'toolbar'),
   '-DAPP_VERSION="@0@"'.format(meson.project_version()),
   # GTK callbacks rarely use all of their arguments.
   '-Wno-unused-parameter',
@@ -122,8 +122,19 @@ test('drag-drop', find_program('tests' / 'drag-drop.sh'),
   suite: 'window',
 )
 
-# Icons the standard themes lack: the program's own, looked at last.
+# The icons of the toolbar: one set, drawn for it on the grid and in the
+# colours of Manzolo Commander's.
 install_data(
-  'data' / 'icons' / 'edit-select-column.svg',
-  install_dir: icons_dir,
+  'data' / 'toolbar' / 'column.svg',
+  'data' / 'toolbar' / 'copy.svg',
+  'data' / 'toolbar' / 'cut.svg',
+  'data' / 'toolbar' / 'find.svg',
+  'data' / 'toolbar' / 'new.svg',
+  'data' / 'toolbar' / 'open.svg',
+  'data' / 'toolbar' / 'paste.svg',
+  'data' / 'toolbar' / 'redo.svg',
+  'data' / 'toolbar' / 'replace.svg',
+  'data' / 'toolbar' / 'save.svg',
+  'data' / 'toolbar' / 'undo.svg',
+  install_dir: icons_dir / 'toolbar',
 )

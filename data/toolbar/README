@@ -1,0 +1,4 @@
+The icons of the toolbar, one set with those of Manzolo Commander: a grid of
+24, a line of 1.75 with round ends, three colours that the program replaces
+with those of the theme in use (paint_tool_icon in src/window.c):
+#2e3436 for the lines, #ffffff for the paper, #3584e4 for what the command does.

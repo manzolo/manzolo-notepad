@@ -151,9 +151,11 @@ log, the hexadecimal view, full screen (F11) and zoom.
   and pasting puts one line on each line of the block, or the same text on
   all of them. Any other key, a click or Esc ends it
 - A bar of icons under the menus for the commands used most (*View ›
-  Toolbar* hides it), with the desktop's icons. *Edit › Preferences… › Manzolo icons*
-  switches to the [Manzolo icon theme](https://github.com/manzolo/manzolo-icons), the dark variant
-  with a dark interface: offered when that theme is installed
+  Toolbar* hides it), drawn as one set (the same as Manzolo Commander's) and
+  coloured with the theme in use. The few other icons are the desktop's;
+  *Edit › Preferences… › Manzolo icons* takes them from the
+  [Manzolo icon theme](https://github.com/manzolo/manzolo-icons), the dark
+  variant with a dark interface: offered when that theme is installed
 - A menu on the right button of a tab: copy the path or the name of its
   file, open the folder that holds it, close it, the others, or those to
   its right. The middle button on a tab closes it, as its ×
@@ -381,7 +383,7 @@ src/recent.c     the files of the tabs closed lately, for File › Open Recent
 src/format.c     Tools › Format: JSON laid out or compact, the other formatters
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini
-data/            desktop entry and icon
+data/            desktop entry, icon, the drawings of the toolbar
 tests/           the tests
 ```
 

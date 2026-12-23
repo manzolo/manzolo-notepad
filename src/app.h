@@ -19,6 +19,11 @@ void         notepad_app_recent_closed (GApplication *app, const gchar *path);
 void         notepad_app_recent_opened (GApplication *app, const gchar *path);
 const gchar *notepad_app_recent_last   (GApplication *app);
 
+/* The folder of the drawings of the toolbar, where they are installed: on
+ * Windows next to the program (share/ beside bin/), wherever the folder was
+ * put. Free with g_free(). */
+gchar *notepad_app_toolbar_icons_dir (void);
+
 /* Which fonts the font chooser offers: the monospaced ones. */
 gboolean notepad_font_filter (const PangoFontFamily *family,
                               const PangoFontFace *face, gpointer data);

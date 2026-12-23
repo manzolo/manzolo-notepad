@@ -1487,11 +1487,21 @@ load_chrome_style (void)
       "  border-top: 1px solid alpha(@theme_fg_color, 0.18);"
       "}"
       "button.notepad-activity { padding: 2px 8px; min-height: 0; }"
-      "toolbar.notepad-toolbar {"
-      "  padding: 2px 4px;"
+      /* The buttons as in Manzolo Commander, with whom they share the
+       * drawings: flat, a light ground under the pointer. */
+      ".notepad-toolbar { padding: 1px 3px; }"
+      ".notepad-toolbar toolbutton > button {"
+      "  padding: 3px 5px; border-radius: 4px; border: 1px solid transparent;"
+      "  background-image: none; box-shadow: none;"
       "}"
-      "toolbar.notepad-toolbar toolbutton > button {"
-      "  padding: 4px 6px;"
+      ".notepad-toolbar toolbutton > button:hover {"
+      "  background-color: alpha(@theme_fg_color, 0.07);"
+      "  border-color: alpha(@theme_fg_color, 0.14);"
+      "}"
+      ".notepad-toolbar toolbutton > button:disabled image { opacity: 0.30; }"
+      ".notepad-toolbar toolbutton > button:checked {"
+      "  background-color: alpha(@theme_selected_bg_color, 0.16);"
+      "  border-color: alpha(@theme_selected_bg_color, 0.45);"
       "}";
   GtkCssProvider *provider = gtk_css_provider_new ();
 
@@ -1502,20 +1512,18 @@ load_chrome_style (void)
   g_object_unref (provider);
 }
 
-/* Where the program's own icons are installed: on Windows next to the
- * program (share/ beside bin/), wherever the folder was put. */
-static gchar *
-installed_icons_dir (void)
+gchar *
+notepad_app_toolbar_icons_dir (void)
 {
 #ifdef G_OS_WIN32
   gchar *base = g_win32_get_package_installation_directory_of_module (NULL);
   gchar *dir = g_build_filename (base, "share", "manzolo-notepad", "icons",
-                                 NULL);
+                                 "toolbar", NULL);
 
   g_free (base);
   return dir;
 #else
-  return g_strdup (ICONS_DIR);
+  return g_strdup (TOOLBAR_ICONS_DIR);
 #endif
 }
 
@@ -1554,13 +1562,6 @@ on_startup (GApplication *app, gpointer user_data)
     }
 
   gtk_window_set_default_icon_name (APP_ID);
-  /* The icons no standard theme has, last: installed, or in the sources
-   * when the program runs from its build folder. */
-  path = installed_icons_dir ();
-  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (), path);
-  g_free (path);
-  gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
-                                     SOURCE_ICONS_DIR);
   load_chrome_style ();
   apply_dark_theme ();
   setup_menubar (GTK_APPLICATION (app));
