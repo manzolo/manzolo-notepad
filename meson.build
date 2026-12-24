@@ -1,5 +1,5 @@
 project('manzolo-notepad', 'c',
-  version: '0.20.0',
+  version: '0.21.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -120,6 +120,19 @@ drag_source = executable('drag-source', 'tests' / 'drag-source.c',
 test('drag-drop', find_program('tests' / 'drag-drop.sh'),
   env: ['GUI_SNAPSHOT_BUILD=' + meson.current_build_dir()],
   depends: [drag_source, notepad_exe],
+  timeout: 60,
+  is_parallel: false,
+  suite: 'window',
+)
+
+# The page drawn whole after the search bar closes: see tests/redraw.sh.
+screen_colour = executable('screen-colour', 'tests' / 'screen-colour.c',
+  dependencies: dependency('gtk+-3.0'),
+  build_by_default: false,
+)
+test('redraw', find_program('tests' / 'redraw.sh'),
+  env: ['GUI_SNAPSHOT_BUILD=' + meson.current_build_dir()],
+  depends: [screen_colour, notepad_exe],
   timeout: 60,
   is_parallel: false,
   suite: 'window',

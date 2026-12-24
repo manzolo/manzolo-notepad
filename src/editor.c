@@ -48,6 +48,8 @@ struct _Editor {
   gdouble         place_x, place_y; /* where in the window, 0 to 1 */
   guint           scroll_idle;      /* the view to the cursor, once sized */
   gulong          scroll_on_size;
+  gint            drawn_width;      /* the size the view was drawn at */
+  gint            drawn_height;
   gint            anchor_line, anchor_col;
   gint            moving_line, moving_col;
 };
@@ -838,24 +840,110 @@ on_enter_key_press (GtkWidget *widget, GdkEventKey *event,
   return TRUE;
 }
 
-/* Tab, when it types spaces: as many as reach the next stop, over the
- * selection if there is one on a single line. A selection over several
- * lines keeps GTK's own Tab. */
+/* Is a block selected: more than one line, or the whole text of one? */
+static gboolean
+block_is_selected (Editor *e)
+{
+  GtkTextIter start, end;
+
+  if (!gtk_text_buffer_get_selection_bounds (e->buffer, &start, &end))
+    return FALSE;
+  return gtk_text_iter_get_line (&start) != gtk_text_iter_get_line (&end) ||
+         (gtk_text_iter_starts_line (&start) && gtk_text_iter_ends_line (&end));
+}
+
+/* One step more, or less, of room at the start of the lines selected, or of
+ * the line of the cursor. Empty lines stay empty; a selection that ends
+ * where a line starts leaves that line out. The block stays selected, for
+ * another step, and one undo takes a step back. */
+static void
+shift_lines (Editor *e, gboolean more)
+{
+  GtkTextIter  start, end, cursor;
+  GtkTextMark *last;
+  gchar       *room = e->tab_spaces ? g_strnfill (e->tab_width, ' ')
+                                    : g_strdup ("\t");
+  gboolean     selected, backwards;
+  gint         line, from, to;
+
+  selected = gtk_text_buffer_get_selection_bounds (e->buffer, &start, &end);
+  gtk_text_buffer_get_iter_at_mark (e->buffer, &cursor,
+                                    gtk_text_buffer_get_insert (e->buffer));
+  backwards = gtk_text_iter_equal (&cursor, &start);
+  from = gtk_text_iter_get_line (&start);
+  to = gtk_text_iter_get_line (&end);
+  if (to > from && gtk_text_iter_starts_line (&end))
+    to--;
+  last = gtk_text_buffer_create_mark (e->buffer, NULL, &end, FALSE);
+
+  gtk_text_buffer_begin_user_action (e->buffer);
+  for (line = from; line <= to; line++)
+    {
+      GtkTextIter at, after;
+      gint        n = 0;
+
+      gtk_text_buffer_get_iter_at_line (e->buffer, &at, line);
+      if (more)
+        {
+          if (!gtk_text_iter_ends_line (&at))
+            gtk_text_buffer_insert (e->buffer, &at, room, -1);
+          continue;
+        }
+      after = at;
+      while (n < e->tab_width && gtk_text_iter_get_char (&after) == ' ')
+        {
+          gtk_text_iter_forward_char (&after);
+          n++;
+        }
+      /* A tab reaches the stop that the spaces before it did not. */
+      if (n < e->tab_width && gtk_text_iter_get_char (&after) == '\t')
+        gtk_text_iter_forward_char (&after);
+      if (!gtk_text_iter_equal (&at, &after))
+        gtk_text_buffer_delete (e->buffer, &at, &after);
+    }
+  gtk_text_buffer_end_user_action (e->buffer);
+
+  if (selected)
+    {
+      gtk_text_buffer_get_iter_at_line (e->buffer, &start, from);
+      gtk_text_buffer_get_iter_at_mark (e->buffer, &end, last);
+      gtk_text_buffer_select_range (e->buffer, backwards ? &start : &end,
+                                    backwards ? &end : &start);
+    }
+  gtk_text_buffer_delete_mark (e->buffer, last);
+  gtk_text_view_scroll_mark_onscreen (e->view,
+                                      gtk_text_buffer_get_insert (e->buffer));
+  g_free (room);
+}
+
+/* Tab on a block moves it to the right, Shift+Tab moves it, or the line of
+ * the cursor, to the left. Otherwise Tab is GTK's own or, when it types
+ * spaces, as many as reach the next stop, over the selection if there is
+ * one. */
 static gboolean
 on_tab_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 {
-  Editor     *e = user_data;
-  GtkTextIter start, end, line_start;
-  gchar      *before, *spaces;
-  gint        n;
+  Editor         *e = user_data;
+  GdkModifierType mods = event->state & gtk_accelerator_get_default_mod_mask ();
+  gboolean        back;
+  GtkTextIter     start, end, line_start;
+  gchar          *before, *spaces;
+  gint            n;
 
-  if (!e->tab_spaces || event->keyval != GDK_KEY_Tab ||
-      (event->state & gtk_accelerator_get_default_mod_mask ()) != 0 ||
+  back = event->keyval == GDK_KEY_ISO_Left_Tab ||
+         (event->keyval == GDK_KEY_Tab && mods == GDK_SHIFT_MASK);
+  if ((!back && event->keyval != GDK_KEY_Tab) ||
+      (mods & ~(back ? GDK_SHIFT_MASK : 0)) != 0 ||
       !gtk_text_view_get_editable (e->view) || e->column_active)
     return FALSE;
-  gtk_text_buffer_get_selection_bounds (e->buffer, &start, &end);
-  if (gtk_text_iter_get_line (&start) != gtk_text_iter_get_line (&end))
+  if (back || block_is_selected (e))
+    {
+      shift_lines (e, !back);
+      return TRUE;
+    }
+  if (!e->tab_spaces)
     return FALSE;
+  gtk_text_buffer_get_selection_bounds (e->buffer, &start, &end);
   line_start = start;
   gtk_text_iter_set_line_offset (&line_start, 0);
   before = gtk_text_buffer_get_text (e->buffer, &line_start, &start, TRUE);
@@ -1081,6 +1169,24 @@ draw_column_cursors (Editor *e, GtkWidget *widget, cairo_t *cr)
   cairo_restore (cr);
 }
 
+/* GTK3 keeps the page drawn in a picture of its own. When the view grows
+ * (the search bar closes) and the lines are wider than it, the part it gained
+ * may be shown without having been painted: a black band. All of it is drawn
+ * again at every new size. */
+static void
+on_view_resized (GtkWidget *widget, GdkRectangle *allocation,
+                 gpointer user_data)
+{
+  Editor *e = user_data;
+
+  if (allocation->width == e->drawn_width &&
+      allocation->height == e->drawn_height)
+    return;
+  e->drawn_width = allocation->width;
+  e->drawn_height = allocation->height;
+  gtk_widget_queue_draw (widget);
+}
+
 static gboolean
 on_view_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
 {
@@ -1238,6 +1344,8 @@ editor_new (void)
                     G_CALLBACK (on_style_updated), e);
   /* After the view has drawn itself, so the numbers end up on top. */
   g_signal_connect_after (e->view, "draw", G_CALLBACK (on_view_draw), e);
+  g_signal_connect_after (e->view, "size-allocate",
+                          G_CALLBACK (on_view_resized), e);
   g_signal_connect (
       gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (e->scroller)),
       "value-changed", G_CALLBACK (on_scrolled), e);

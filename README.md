@@ -152,6 +152,9 @@ with the hexadecimal view, full screen (F11) and zoom.
 - Tabs: the width of a tab (1 to 16 spaces, 8 by default) and, if chosen,
   Tab types the spaces that reach the next tab stop, undone in one step;
   tabs already in the text stay tabs
+- Tab on a selected block moves its lines one step to the right, Shift+Tab to
+  the left; the block stays selected, and each step is undone at once. With
+  nothing selected Shift+Tab moves the line of the cursor
 - New files in the encoding and line endings chosen (UTF-8, with or without
   BOM, Windows-1252, ISO-8859-15; LF or CRLF). Enter writes the line ending
   of the file, so a Windows file stays CRLF and never becomes mixed
@@ -294,6 +297,14 @@ every [release](https://github.com/manzolo/manzolo-notepad/releases/latest):
 
 ```sh
 sudo apt install ./manzolo-notepad_*_amd64.deb
+```
+
+Fedora and Arch (and what is made from it: Manjaro, EndeavourOS) have their
+own packages in the same release:
+
+```sh
+sudo dnf install ./manzolo-notepad-*.x86_64.rpm
+sudo pacman -U manzolo-notepad-*-x86_64.pkg.tar.zst
 ```
 
 For Windows 10 and 11 (64 bit) the same release has

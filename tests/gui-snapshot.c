@@ -2249,6 +2249,97 @@ search_box (void)
   return find_descendant (window (), GTK_TYPE_SEARCH_ENTRY);
 }
 
+/* From character `from` to `to`, the cursor at `to`. */
+static void
+select_from_to (gint from, gint to)
+{
+  GtkTextIter a, b;
+
+  gtk_text_buffer_get_iter_at_offset (buffer (), &a, from);
+  gtk_text_buffer_get_iter_at_offset (buffer (), &b, to);
+  gtk_text_buffer_select_range (buffer (), &b, &a);
+}
+
+static gboolean
+selected_is (const gchar *expected)
+{
+  GtkTextIter a, b;
+  gchar      *text;
+  gboolean    same;
+
+  gtk_text_buffer_get_selection_bounds (buffer (), &a, &b);
+  text = gtk_text_buffer_get_text (buffer (), &a, &b, TRUE);
+  same = g_str_equal (text, expected);
+  if (!same)
+    g_printerr ("selected: \"%s\", expected \"%s\"\n", text, expected);
+  g_free (text);
+  return same;
+}
+
+/* Tab and Shift+Tab on a block. */
+static void
+test_block_indent (void)
+{
+  GtkTextIter start, cursor;
+
+  win_action ("new");
+  type_text ("one\n\n  two\nthree\n");
+
+  /* From inside "one" to inside "two": both whole lines, not the empty one,
+   * and not "three". The block stays selected: another Tab, another step. */
+  select_from_to (1, 8);
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("\tone\n\n\t  two\nthree\n"));
+  CHECK (selected_is ("\tone\n\n\t  t"));
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("\t\tone\n\n\t\t  two\nthree\n"));
+  win_action ("undo");                           /* one step each */
+  CHECK (front_text_is ("\tone\n\n\t  two\nthree\n"));
+  win_action ("undo");
+  CHECK (front_text_is ("one\n\n  two\nthree\n"));
+  win_action ("redo");
+  CHECK (front_text_is ("\tone\n\n\t  two\nthree\n"));
+
+  /* Back, as the keyboard says it; and once more, what is left of it. */
+  select_from_to (0, 13);
+  send_key (front_view (), GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+  CHECK (front_text_is ("one\n\n  two\nthree\n"));
+  send_key (front_view (), GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+  CHECK (front_text_is ("one\n\ntwo\nthree\n"));
+  send_key (front_view (), GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+  CHECK (front_text_is ("one\n\ntwo\nthree\n"));
+
+  /* Selected upwards: the cursor stays at the top. Up to the start of
+   * "two", which is left out. */
+  select_from_to (5, 0);
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("\tone\n\ntwo\nthree\n"));
+  gtk_text_buffer_get_start_iter (buffer (), &start);
+  gtk_text_buffer_get_iter_at_mark (buffer (), &cursor,
+                                    gtk_text_buffer_get_insert (buffer ()));
+  CHECK (gtk_text_iter_equal (&start, &cursor));
+
+  /* Part of a line is replaced, as before. */
+  select_from_to (7, 9);
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("\tone\n\nt\t\nthree\n"));
+  win_action ("undo");
+
+  /* With spaces: a step is as wide as the tab. Shift+Tab with nothing
+   * selected: the line of the cursor. */
+  with_preferences (set_tab_width, GINT_TO_POINTER (4));
+  with_preferences (set_tab_spaces, GINT_TO_POINTER (TRUE));
+  select_from_to (6, 9);                         /* the whole of "two" */
+  send_key (front_view (), GDK_KEY_Tab, 0);
+  CHECK (front_text_is ("\tone\n\n    two\nthree\n"));
+  select_from_to (12, 12);
+  send_key (front_view (), GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK);
+  CHECK (front_text_is ("\tone\n\ntwo\nthree\n"));
+  with_preferences (set_tab_spaces, GINT_TO_POINTER (FALSE));
+  with_preferences (set_tab_width, GINT_TO_POINTER (8));
+  close_front_unsaved ();
+}
+
 /* Tab width and spaces, the encoding and line ending of new files, Enter
  * in a Windows file, the searches remembered. */
 static void
@@ -4563,6 +4654,7 @@ next_step (gpointer user_data)
       CHECK (!gtk_widget_get_mapped (activity_widget ("activity-message")));
       test_preferences_look ();
       test_editing_preferences ();
+  test_block_indent ();
       app_toggle ("activity-log", FALSE);
       check_activity_off ();
 
