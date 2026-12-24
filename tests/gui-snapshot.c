@@ -1902,6 +1902,35 @@ app_state (const gchar *name)
   return on;
 }
 
+/* The light page in the dark window: the window stays dark, the page and
+ * the caret on it are the light ones; without the dark theme there is
+ * nothing to choose. Called with the dark theme on. */
+static void
+check_light_page (void)
+{
+  GActionGroup *actions = G_ACTION_GROUP (app);
+
+  CHECK (menu_runs (gtk_application_get_menubar (app), "app.light-page"));
+  CHECK (g_action_group_get_action_enabled (actions, "light-page"));
+  app_toggle ("light-page", TRUE);
+  wait_ms (150);
+  CHECK (settings_get ()->light_page);
+  CHECK (!palette_is_dark (editor_palette ()));
+  CHECK (editor_palette ()->page == settings_get ()->colors.page);
+  CHECK (page_has_its_colour ());
+  CHECK (caret_shows ());
+  CHECK (!window_is_white_at_top ());
+  snapshot_of (GTK_WIDGET (window ()), "58-light-page-dark-window.png");
+  app_toggle ("dark-theme", FALSE);
+  CHECK (!g_action_group_get_action_enabled (actions, "light-page"));
+  app_toggle ("dark-theme", TRUE);
+  CHECK (g_action_group_get_action_enabled (actions, "light-page"));
+  CHECK (!palette_is_dark (editor_palette ()));
+  app_toggle ("light-page", FALSE);
+  wait_ms (100);
+  CHECK (palette_is_dark (editor_palette ()));
+}
+
 /* The look is chosen in Preferences, not in the View menu: the boxes
  * follow the program's own state both ways, the buttons open the font and
  * colour windows. */
@@ -1947,6 +1976,45 @@ test_preferences_look (void)
   line = find_widget (dialog, is_toggle_labelled,
                       "_Highlight the current line");
   CHECK (dark != NULL && icons != NULL && line != NULL);
+  /* Every choice of the View menu is here, and does the same. */
+  {
+    static const struct { const gchar *label, *action; } shown[] = {
+      { "_Toolbar", "toolbar" }, { "Activity _log", "activity-log" },
+      { "_Word wrap", "wrap" }, { "Line _numbers", "line-numbers" },
+      { "_Highlight the current line", "highlight-line" },
+      { "_Syntax highlighting", "syntax-highlighting" },
+      { "_Invisible characters", "line-endings" },
+    };
+
+    for (i = 0; i < G_N_ELEMENTS (shown); i++)
+      {
+        GtkWidget *box = find_widget (dialog, is_toggle_labelled,
+                                      shown[i].label);
+        gboolean   was = app_state (shown[i].action);
+
+        CHECK (box != NULL);
+        if (box == NULL)
+          continue;
+        CHECK (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (box)) == was);
+        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (box), !was);
+        CHECK (app_state (shown[i].action) == !was);
+        app_toggle (shown[i].action, was);
+        CHECK (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (box)) == was);
+      }
+  }
+  /* The light page is offered with the dark theme only. */
+  {
+    GtkWidget *light = find_widget (dialog, is_toggle_labelled,
+                                    "Light _page with the dark theme");
+    gboolean   was = s->dark_theme;
+
+    CHECK (light != NULL);
+    app_toggle ("dark-theme", TRUE);
+    CHECK (light != NULL && gtk_widget_get_sensitive (light));
+    app_toggle ("dark-theme", FALSE);
+    CHECK (light != NULL && !gtk_widget_get_sensitive (light));
+    app_toggle ("dark-theme", was);
+  }
   font_now = s->font_family[0] != '\0'
                  ? g_strdup_printf ("%s %d", s->font_family, s->font_size)
                  : g_strdup_printf ("Desktop monospace %d", s->font_size);
@@ -1958,7 +2026,23 @@ test_preferences_look (void)
     GtkWidget *look = find_widget (dialog, is_named, "look");
     gchar     *was = g_strdup (s->look);
 
-    snapshot_of (dialog, "57-preferences.png");
+    /* A picture of every tab of it. */
+    {
+      GtkWidget *pages = find_descendant (dialog, GTK_TYPE_NOTEBOOK);
+      gint       n;
+
+      CHECK (pages != NULL &&
+             gtk_notebook_get_n_pages (GTK_NOTEBOOK (pages)) == 4);
+      for (n = 3; pages != NULL && n >= 0; n--)
+        {
+          gchar *name = g_strdup_printf ("57-preferences-%d.png", n + 1);
+
+          gtk_notebook_set_current_page (GTK_NOTEBOOK (pages), n);
+          wait_ms (50);
+          snapshot_of (dialog, name);
+          g_free (name);
+        }
+    }
     CHECK (look != NULL);
     gtk_combo_box_set_active_id (GTK_COMBO_BOX (look), "ocean");
     CHECK (g_str_equal (s->look, "ocean"));
@@ -4366,6 +4450,7 @@ next_step (gpointer user_data)
 
     case 45:    /* Enabling the feature exposes only its status button. */
       CHECK (page_has_its_colour ());
+      check_light_page ();
       check_looks ();
       app_toggle ("activity-log", TRUE);
       CHECK (gtk_widget_get_visible (activity_widget ("activity-button")));

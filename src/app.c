@@ -197,6 +197,8 @@ toggle_setting (const gchar *action_name)
     return &s->activity_log;
   if (g_str_equal (action_name, "dark-theme"))
     return &s->dark_theme;
+  if (g_str_equal (action_name, "light-page"))
+    return &s->light_page;
   if (g_str_equal (action_name, "manzolo-icons"))
     return &s->manzolo_icons;
   return NULL;
@@ -205,6 +207,16 @@ toggle_setting (const gchar *action_name)
 static void save_settings_now (void);
 static GtkWidget *colors_grid;
 static void show_colors (GtkWidget *grid);
+
+/* The light page is a choice only where there is a dark one. */
+static void
+offer_light_page (GtkApplication *app)
+{
+  g_simple_action_set_enabled (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app),
+                                                   "light-page")),
+      settings_get ()->dark_theme);
+}
 
 static void
 on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
@@ -217,6 +229,7 @@ on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
   g_simple_action_set_state (action, state);
 
   apply_dark_theme ();
+  offer_light_page (user_data);
   apply_settings_to_windows (user_data);
   show_colors (colors_grid);
   save_settings_now ();
@@ -569,17 +582,17 @@ on_preference_toggled (GtkToggleButton *button, gpointer setting)
   save_settings_now ();
 }
 
-/* A choice, with what it means underneath in smaller words. */
+/* A check box, with what it means underneath in smaller words (or NULL:
+ * the label says it all). */
 static GtkWidget *
-preference (const gchar *label, const gchar *meaning, gboolean *setting)
+explained (GtkWidget *check, const gchar *meaning)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
-  GtkWidget *check = gtk_check_button_new_with_mnemonic (label);
-  GtkWidget *words = gtk_label_new (meaning);
+  GtkWidget *box, *words;
 
-  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), *setting);
-  g_signal_connect (check, "toggled", G_CALLBACK (on_preference_toggled),
-                    setting);
+  if (meaning == NULL)
+    return check;
+  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  words = gtk_label_new (meaning);
   gtk_label_set_line_wrap (GTK_LABEL (words), TRUE);
   /* A least width too: a label that wraps would otherwise ask for a
    * few words per line, and the window would grow tall. */
@@ -600,50 +613,71 @@ static GtkWidget *
 action_preference (const gchar *label, const gchar *meaning,
                    const gchar *action)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
   GtkWidget *check = gtk_check_button_new_with_mnemonic (label);
-  GtkWidget *words = gtk_label_new (meaning);
 
   gtk_actionable_set_action_name (GTK_ACTIONABLE (check), action);
-  gtk_label_set_line_wrap (GTK_LABEL (words), TRUE);
-  /* A least width too: a label that wraps would otherwise ask for a
-   * few words per line, and the window would grow tall. */
-  gtk_label_set_width_chars (GTK_LABEL (words), 44);
-  gtk_label_set_max_width_chars (GTK_LABEL (words), 52);
-  gtk_label_set_xalign (GTK_LABEL (words), 0.0);
-  gtk_style_context_add_class (gtk_widget_get_style_context (words),
-                               "dim-label");
-  g_object_set (words, "margin-start", 26, NULL);
-  gtk_box_pack_start (GTK_BOX (box), check, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), words, FALSE, FALSE, 0);
-  return box;
+  return explained (check, meaning);
 }
 
-/* A label on the left, a button on the right that opens a window. */
+/* A setting: `toggled` does what is to be done when it changes. */
 static GtkWidget *
-button_preference (const gchar *label, GtkWidget *button)
+preference_with (const gchar *label, const gchar *meaning, gboolean on,
+                 GCallback toggled, gpointer data)
 {
-  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
-  GtkWidget *words = gtk_label_new_with_mnemonic (label);
+  GtkWidget *check = gtk_check_button_new_with_mnemonic (label);
 
-  gtk_label_set_mnemonic_widget (GTK_LABEL (words), button);
-  gtk_label_set_xalign (GTK_LABEL (words), 0.0);
-  gtk_widget_set_size_request (words, 90, -1);
-  gtk_box_pack_start (GTK_BOX (row), words, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (row), button, FALSE, FALSE, 0);
-  return row;
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), on);
+  g_signal_connect (check, "toggled", toggled, data);
+  return explained (check, meaning);
 }
 
+/* A setting that is only to be kept. */
 static GtkWidget *
-section_title (const gchar *text)
+preference (const gchar *label, const gchar *meaning, gboolean *setting)
+{
+  return preference_with (label, meaning, *setting,
+                          G_CALLBACK (on_preference_toggled), setting);
+}
+
+/* A group of choices: its title, and under it a column for them. */
+static GtkWidget *
+preferences_section (GtkWidget *page, const gchar *text)
 {
   GtkWidget *title = gtk_label_new (NULL);
+  GtkWidget *column = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
   gchar     *markup = g_markup_printf_escaped ("<b>%s</b>", text);
 
   gtk_label_set_markup (GTK_LABEL (title), markup);
   gtk_label_set_xalign (GTK_LABEL (title), 0.0);
   g_free (markup);
-  return title;
+  g_object_set (column, "margin-start", 12, "margin-bottom", 12, NULL);
+  gtk_box_pack_start (GTK_BOX (page), title, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (page), column, FALSE, FALSE, 0);
+  return column;
+}
+
+static void
+add_choice (GtkWidget *section, GtkWidget *widget)
+{
+  gtk_box_pack_start (GTK_BOX (section), widget, FALSE, FALSE, 0);
+}
+
+/* A label on the left, what is chosen on the right: as wide in every row
+ * of the window (`names` and `values`), so that they stand in columns. */
+static void
+add_row (GtkWidget *section, const gchar *label, GtkWidget *value,
+         GtkSizeGroup *names, GtkSizeGroup *values)
+{
+  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  GtkWidget *words = gtk_label_new_with_mnemonic (label);
+
+  gtk_label_set_mnemonic_widget (GTK_LABEL (words), value);
+  gtk_label_set_xalign (GTK_LABEL (words), 0.0);
+  gtk_size_group_add_widget (names, words);
+  gtk_size_group_add_widget (values, value);
+  gtk_box_pack_start (GTK_BOX (row), words, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (row), value, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (section), row, FALSE, FALSE, 0);
 }
 
 static void
@@ -701,37 +735,13 @@ choice (const gchar *const *ids, const gchar *const *labels, gchar *target,
   return combo;
 }
 
-/* A check box with its explanation, on a setting that needs more than
- * being kept when it changes. */
-static GtkWidget *
-preference_with (const gchar *label, const gchar *meaning, gboolean on,
-                 GCallback toggled, gpointer data)
-{
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
-  GtkWidget *check = gtk_check_button_new_with_mnemonic (label);
-  GtkWidget *words = gtk_label_new (meaning);
-
-  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check), on);
-  g_signal_connect (check, "toggled", toggled, data);
-  gtk_label_set_line_wrap (GTK_LABEL (words), TRUE);
-  gtk_label_set_width_chars (GTK_LABEL (words), 44);
-  gtk_label_set_max_width_chars (GTK_LABEL (words), 52);
-  gtk_label_set_xalign (GTK_LABEL (words), 0.0);
-  gtk_style_context_add_class (gtk_widget_get_style_context (words),
-                               "dim-label");
-  g_object_set (words, "margin-start", 26, NULL);
-  gtk_box_pack_start (GTK_BOX (box), check, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), words, FALSE, FALSE, 0);
-  return box;
-}
-
 /* A tab of the Preferences window: a column of choices. */
 static GtkWidget *
 preferences_page (GtkWidget *pages, const gchar *title)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
 
-  g_object_set (box, "margin", 16, NULL);
+  g_object_set (box, "margin", 16, "margin-bottom", 4, NULL);
   gtk_notebook_append_page (GTK_NOTEBOOK (pages), box,
                             gtk_label_new_with_mnemonic (title));
   return box;
@@ -792,157 +802,135 @@ static void
 on_preferences (GSimpleAction *action, GVariant *parameter,
                 gpointer user_data)
 {
+  static const gchar *const scheme_labels[] = {
+    "Kate", "Classic", "Tango", "Solarized light",
+  };
+  static const gchar *const encoding_labels[] = {
+    "UTF-8", "UTF-8 with BOM", "Windows-1252 (Western)",
+    "ISO-8859-15 (Western)",
+  };
+  static const gchar *const ending_labels[] = {
+    "LF (Linux, macOS)", "CRLF (Windows)",
+  };
   Settings  *s = settings_get ();
   GtkWidget *dialog = gtk_dialog_new_with_buttons (
       "Preferences", gtk_application_get_active_window (user_data),
       GTK_DIALOG_DESTROY_WITH_PARENT, "_Close", GTK_RESPONSE_CLOSE, NULL);
-  GtkWidget *pages = gtk_notebook_new ();
-  GtkWidget *box = NULL, *files;
-  GtkWidget *colors;
+  GtkWidget    *pages = gtk_notebook_new ();
+  GtkSizeGroup *names = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
+  GtkSizeGroup *values = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
+  GtkWidget    *page, *part, *widget;
 
   /* Its boxes are the program's actions: "app." must reach them. Not
    * gtk_window_set_application(): then it would count as a window of
    * documents (the session, Quit, the active window). */
   gtk_widget_insert_action_group (dialog, "app", G_ACTION_GROUP (user_data));
-  box = preferences_page (pages, "_Appearance");
-  gtk_box_pack_start (GTK_BOX (box),
-                      button_preference ("_Colors", look_choice (user_data)),
-                      FALSE, FALSE, 0);
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      action_preference ("_Dark theme",
-                         "The window and the page dark, the page in colours of "
-                         "its own.",
-                         "app.dark-theme"),
-      FALSE, FALSE, 0);
-  colors = gtk_button_new_with_label ("Page, text, selection…");
-  gtk_actionable_set_action_name (GTK_ACTIONABLE (colors), "app.colors");
-  gtk_box_pack_start (GTK_BOX (box), button_preference ("_Page colors", colors),
-                      FALSE, FALSE, 0);
-  {
-    static const gchar *const scheme_labels[] = {
-      "Kate", "Classic", "Tango", "Solarized light",
-    };
-    GtkWidget *scheme = choice (settings_syntax_schemes, scheme_labels,
-                                s->syntax_scheme, sizeof s->syntax_scheme);
 
-    gtk_widget_set_name (scheme, "syntax-scheme");
-    gtk_widget_set_tooltip_text (scheme,
-                                 "The colours of the syntax, when it is "
-                                 "highlighted (View > Syntax highlighting)");
-    /* After choice() has kept it: the open documents take it at once. */
-    g_signal_connect_data (scheme, "changed",
-                           G_CALLBACK (apply_settings_to_windows), user_data,
-                           NULL, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
-    gtk_box_pack_start (GTK_BOX (box),
-                        button_preference ("_Syntax colours", scheme), FALSE,
-                        FALSE, 0);
-  }
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      action_preference ("_Manzolo icons",
-                         "The Manzolo icon theme instead of the desktop's: "
-                         "offered when it is installed.",
-                         "app.manzolo-icons"),
-      FALSE, FALSE, 0);
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      action_preference ("_Highlight the current line",
-                         "A band of colour under the line of the cursor.",
-                         "app.highlight-line"),
-      FALSE, FALSE, 0);
+  /* How it looks. */
+  page = preferences_page (pages, "_Appearance");
+  part = preferences_section (page, "Theme");
+  add_row (part, "Co_lors", look_choice (user_data), names, values);
+  add_choice (part, action_preference ("_Dark theme", NULL, "app.dark-theme"));
+  widget = action_preference ("Light _page with the dark theme",
+                              "Only the window is dark: the page stays cream, "
+                              "or in the light tint of the colors.",
+                              "app.light-page");
+  g_object_set (widget, "margin-start", 26, NULL);
+  add_choice (part, widget);
+  add_choice (part, action_preference ("_Manzolo icons",
+                                       "Instead of the desktop's, when they "
+                                       "are installed.",
+                                       "app.manzolo-icons"));
+
+  part = preferences_section (page, "Text");
   preferences_font = gtk_button_new ();
   gtk_actionable_set_action_name (GTK_ACTIONABLE (preferences_font),
                                   "app.font");
   gtk_widget_set_tooltip_text (preferences_font,
                                "A font whose letters are all as wide");
   show_font_in_preferences ();
-  gtk_box_pack_start (GTK_BOX (box),
-                      button_preference ("_Font", preferences_font), FALSE,
-                      FALSE, 0);
+  add_row (part, "Fo_nt", preferences_font, names, values);
+  widget = gtk_button_new_with_label ("Page, text, selection…");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (widget), "app.colors");
+  add_row (part, "Pa_ge colors", widget, names, values);
+  widget = choice (settings_syntax_schemes, scheme_labels, s->syntax_scheme,
+                   sizeof s->syntax_scheme);
+  gtk_widget_set_name (widget, "syntax-scheme");
+  gtk_widget_set_tooltip_text (widget,
+                               "The colors of code, when it is highlighted");
+  /* After choice() has kept it: the open documents take it at once. */
+  g_signal_connect_data (widget, "changed",
+                         G_CALLBACK (apply_settings_to_windows), user_data,
+                         NULL, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
+  add_row (part, "_Syntax colors", widget, names, values);
 
-  box = preferences_page (pages, "_Editing");
-  {
-    GtkWidget *spin = gtk_spin_button_new_with_range (SETTINGS_TAB_WIDTH_MIN,
-                                                      SETTINGS_TAB_WIDTH_MAX,
-                                                      1);
+  /* What is shown: the View menu has most of these too. */
+  page = preferences_page (pages, "_View");
+  part = preferences_section (page, "Window");
+  add_choice (part, action_preference ("_Toolbar", NULL, "app.toolbar"));
+  add_choice (part, action_preference ("Activity _log",
+                                       "What was opened, saved and reloaded, "
+                                       "in a strip under the text.",
+                                       "app.activity-log"));
+  part = preferences_section (page, "Page");
+  add_choice (part, action_preference ("_Word wrap", NULL, "app.wrap"));
+  add_choice (part, action_preference ("Line _numbers", NULL,
+                                       "app.line-numbers"));
+  add_choice (part, action_preference ("_Highlight the current line", NULL,
+                                       "app.highlight-line"));
+  add_choice (part, action_preference ("_Syntax highlighting", NULL,
+                                       "app.syntax-highlighting"));
+  add_choice (part, action_preference ("_Invisible characters",
+                                       "Spaces, tabs and the ends of lines.",
+                                       "app.line-endings"));
 
-    gtk_spin_button_set_value (GTK_SPIN_BUTTON (spin), s->tab_width);
-    gtk_widget_set_name (spin, "tab-width");
-    g_signal_connect (spin, "value-changed",
-                      G_CALLBACK (on_tab_width_changed), user_data);
-    gtk_box_pack_start (GTK_BOX (box),
-                        button_preference ("_Tab width", spin), FALSE, FALSE,
-                        0);
-  }
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      preference_with ("Tab inserts _spaces",
-                       "As many as reach the next tab stop. Tabs already in "
-                       "the text stay tabs.",
-                       s->tab_spaces, G_CALLBACK (on_tab_spaces_toggled),
-                       user_data),
-      FALSE, FALSE, 0);
+  page = preferences_page (pages, "_Editing");
+  part = preferences_section (page, "Tab key");
+  widget = gtk_spin_button_new_with_range (SETTINGS_TAB_WIDTH_MIN,
+                                           SETTINGS_TAB_WIDTH_MAX, 1);
+  gtk_spin_button_set_value (GTK_SPIN_BUTTON (widget), s->tab_width);
+  gtk_widget_set_name (widget, "tab-width");
+  g_signal_connect (widget, "value-changed",
+                    G_CALLBACK (on_tab_width_changed), user_data);
+  add_row (part, "_Tab width", widget, names, values);
+  add_choice (part, preference_with ("Tab inserts _spaces",
+                                     "Up to the next tab stop. Tabs already "
+                                     "in the text stay tabs.",
+                                     s->tab_spaces,
+                                     G_CALLBACK (on_tab_spaces_toggled),
+                                     user_data));
+  part = preferences_section (page, "Search");
+  add_choice (part, preference_with ("Re_member searches",
+                                     "The last 20, for the next start too. "
+                                     "Off: until the program closes, and the "
+                                     "file that kept them is removed.",
+                                     s->remember_searches,
+                                     G_CALLBACK (on_remember_toggled),
+                                     user_data));
 
-  box = files = preferences_page (pages, "_Files");
-  gtk_box_pack_start (GTK_BOX (box), section_title ("New files"), FALSE,
-                      FALSE, 0);
-  {
-    static const gchar *const encoding_labels[] = {
-      "UTF-8", "UTF-8 with BOM", "Windows-1252 (Western)",
-      "ISO-8859-15 (Western)",
-    };
-    static const gchar *const ending_labels[] = {
-      "LF (Linux, macOS)", "CRLF (Windows)",
-    };
-    GtkWidget *encoding = choice (settings_new_encodings, encoding_labels,
-                                  s->new_encoding, sizeof s->new_encoding);
-    GtkWidget *ending = choice (settings_new_line_endings, ending_labels,
-                                s->new_line_ending,
-                                sizeof s->new_line_ending);
+  page = preferences_page (pages, "_Files");
+  part = preferences_section (page, "New files");
+  widget = choice (settings_new_encodings, encoding_labels, s->new_encoding,
+                   sizeof s->new_encoding);
+  gtk_widget_set_name (widget, "new-encoding");
+  add_row (part, "E_ncoding", widget, names, values);
+  widget = choice (settings_new_line_endings, ending_labels,
+                   s->new_line_ending, sizeof s->new_line_ending);
+  gtk_widget_set_name (widget, "new-line-ending");
+  add_row (part, "_Line endings", widget, names, values);
+  part = preferences_section (page, "Opening and closing");
+  add_choice (part, preference ("_Reopen files where they were left",
+                                "At the same line and column. Off: every "
+                                "file opens at its start.",
+                                &s->reopen_where_left));
+  add_choice (part, preference ("_Warn about unsaved changes when closing",
+                                "They are kept for the next start anyway: "
+                                "this says so first, with a chance to save "
+                                "them.",
+                                &s->warn_unsaved));
+  g_object_unref (names);
+  g_object_unref (values);
 
-    gtk_widget_set_name (encoding, "new-encoding");
-    gtk_widget_set_name (ending, "new-line-ending");
-    gtk_box_pack_start (GTK_BOX (box),
-                        button_preference ("_Encoding", encoding), FALSE,
-                        FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (box),
-                        button_preference ("Line _endings", ending), FALSE,
-                        FALSE, 0);
-  }
-
-  box = preferences_page (pages, "_Search");
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      preference_with ("Re_member searches",
-                       "The last 20 searches and replacements, for the next "
-                       "start: Up and Down in the boxes go through them, "
-                       "typing suggests from them. Off: they last until the "
-                       "program closes, and the file that kept them is "
-                       "removed.",
-                       s->remember_searches, G_CALLBACK (on_remember_toggled),
-                       user_data),
-      FALSE, FALSE, 0);
-
-  box = files;
-  gtk_box_pack_start (GTK_BOX (box), section_title ("Opening and closing"),
-                      FALSE, FALSE, 6);
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      preference ("_Reopen files where they were left",
-                  "Line and column as they were when the file was closed, "
-                  "for files opened again and for the tabs of the last "
-                  "session. Off: every file opens at its start.",
-                  &s->reopen_where_left),
-      FALSE, FALSE, 0);
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      preference ("_Warn about unsaved changes when closing",
-                  "Closing the window or quitting keeps unsaved changes "
-                  "for the next start anyway: this says so first, with a "
-                  "chance to save them.",
-                  &s->warn_unsaved),
-      FALSE, FALSE, 0);
   g_object_set (pages, "margin", 8, NULL);
   gtk_box_pack_start (
       GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), pages,
@@ -1196,6 +1184,7 @@ static const GActionEntry app_actions[] = {
   { "toolbar", NULL, NULL, "false", on_toggle_changed },
   { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
+  { "light-page", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
   { "look", NULL, "s", "'cream'", on_look_changed },
 };
@@ -1240,11 +1229,14 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
   g_object_unref (menu);
 }
 
-/* The looks; each colour of the page has its own window (Preferences). */
+/* The looks, and the light page in a dark window; each colour of the page
+ * has its own window (Preferences). */
 static GMenuModel *
 looks_menu (void)
 {
   GMenu *menu = g_menu_new ();
+  GMenu *all = g_menu_new ();
+  GMenu *page = g_menu_new ();
   guint  i;
 
   for (i = 0; i < n_looks; i++)
@@ -1255,7 +1247,12 @@ looks_menu (void)
       g_menu_append_item (menu, item);
       g_object_unref (item);
     }
-  return G_MENU_MODEL (menu);
+  g_menu_append (page, "Light _Page with the Dark Theme", "app.light-page");
+  g_menu_append_section (all, NULL, G_MENU_MODEL (menu));
+  g_menu_append_section (all, NULL, G_MENU_MODEL (page));
+  g_object_unref (menu);
+  g_object_unref (page);
+  return G_MENU_MODEL (all);
 }
 
 static void
@@ -1523,7 +1520,7 @@ on_startup (GApplication *app, gpointer user_data)
 {
   static const gchar *const toggles[] = {
     "wrap", "line-numbers", "highlight-line", "line-endings", "toolbar",
-    "dark-theme", "manzolo-icons", "activity-log", "syntax-highlighting"
+    "dark-theme", "light-page", "manzolo-icons", "activity-log", "syntax-highlighting"
   };
   gchar *path = settings_default_path ();
   gsize  i;
@@ -1559,6 +1556,7 @@ on_startup (GApplication *app, gpointer user_data)
       g_variant_new_string (settings_get ()->look));
   apply_look ();
   apply_dark_theme ();
+  offer_light_page (GTK_APPLICATION (app));
   setup_menubar (GTK_APPLICATION (app));
   path = recent_default_store ();
   recent_paths = recent_load (path);

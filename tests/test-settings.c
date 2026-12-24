@@ -47,6 +47,7 @@ test_defaults (void)
   g_assert_cmpstr (s.syntax_scheme, ==, "kate");
   g_assert_false (s.line_endings);
   g_assert_false (s.dark_theme);
+  g_assert_false (s.light_page);
   g_assert_false (s.activity_log);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_true (s.reopen_where_left);
@@ -75,6 +76,7 @@ test_round_trip (void)
   g_strlcpy (saved.syntax_scheme, "tango", sizeof saved.syntax_scheme);
   saved.line_endings = TRUE;
   saved.dark_theme = TRUE;
+  saved.light_page = TRUE;
   saved.activity_log = TRUE;
   saved.manzolo_icons = TRUE;
   saved.reopen_where_left = FALSE;
@@ -113,6 +115,7 @@ test_round_trip (void)
   g_assert_cmpstr (loaded.syntax_scheme, ==, "tango");
   g_assert_true (loaded.line_endings);
   g_assert_true (loaded.dark_theme);
+  g_assert_true (loaded.light_page);
   g_assert_true (loaded.activity_log);
   g_assert_true (loaded.manzolo_icons);
   g_assert_false (loaded.reopen_where_left);
@@ -360,7 +363,20 @@ test_looks (void)
     g_assert_cmphex (settings_page (&back)->page, ==, 0x000000);
     g_assert_cmphex (settings_page (&back)->text, ==,
                      look_palette (sage, TRUE).text);
+    /* A light page in a dark window is the light one, with what was chosen
+     * by hand for it; the dark one is as it was when it comes back. */
+    back.light_page = TRUE;
+    g_assert_false (settings_page_is_dark (&back));
+    g_assert_true (settings_page (&back) == &back.colors);
+    g_assert_true (settings_own_colors (&back) == &back.own_colors);
+    g_assert_cmphex (settings_page (&back)->text, ==, 0x111111);
+    back.light_page = FALSE;
+    g_assert_true (settings_page_is_dark (&back));
+    g_assert_true (settings_own_colors (&back) == &back.own_dark_colors);
+    g_assert_cmphex (settings_page (&back)->page, ==, 0x000000);
+    back.light_page = TRUE;       /* nothing to say in a light window */
     back.dark_theme = FALSE;
+    g_assert_false (settings_page_is_dark (&back));
     g_assert_cmphex (settings_page (&back)->page, ==,
                      look_palette (sage, FALSE).page);
     g_assert_cmphex (settings_page (&back)->text, ==, 0x111111);

@@ -48,6 +48,7 @@ settings_set_defaults (Settings *s)
   s->toolbar = TRUE;
   s->activity_log = FALSE;
   s->dark_theme = FALSE;
+  s->light_page = FALSE;
   s->manzolo_icons = FALSE;
   s->reopen_where_left = TRUE;
   s->warn_unsaved = TRUE;
@@ -117,16 +118,22 @@ read_choice (GKeyFile *kf, const gchar *group, const gchar *key,
   g_free (text);
 }
 
+gboolean
+settings_page_is_dark (const Settings *s)
+{
+  return s->dark_theme && !s->light_page;
+}
+
 Palette *
 settings_page (Settings *s)
 {
-  return s->dark_theme ? &s->dark_colors : &s->colors;
+  return settings_page_is_dark (s) ? &s->dark_colors : &s->colors;
 }
 
 guint *
 settings_own_colors (Settings *s)
 {
-  return s->dark_theme ? &s->own_dark_colors : &s->own_colors;
+  return settings_page_is_dark (s) ? &s->own_dark_colors : &s->own_colors;
 }
 
 void
@@ -211,6 +218,8 @@ settings_load_from (Settings *s, const gchar *path)
                                       s->activity_log);
       s->dark_theme = read_boolean (kf, GROUP_VIEW, "dark-theme",
                                     s->dark_theme);
+      s->light_page = read_boolean (kf, GROUP_VIEW, "light-page",
+                                    s->light_page);
       s->manzolo_icons = read_boolean (kf, GROUP_VIEW, "manzolo-icons",
                                        s->manzolo_icons);
       s->reopen_where_left = read_boolean (kf, GROUP_FILES,
@@ -279,6 +288,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "activity-log", s->activity_log);
   g_key_file_set_boolean (kf, GROUP_VIEW, "dark-theme", s->dark_theme);
+  g_key_file_set_boolean (kf, GROUP_VIEW, "light-page", s->light_page);
   g_key_file_set_boolean (kf, GROUP_VIEW, "manzolo-icons", s->manzolo_icons);
   g_key_file_set_boolean (kf, GROUP_FILES, "reopen-where-left",
                           s->reopen_where_left);

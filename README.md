@@ -54,14 +54,15 @@ characters on (tabs `⇥`, spaces `·`, line ends `↵`).
 
 ![The Preferences window, on its Appearance tab](docs/screenshots/preferences.png)
 
-**Preferences (Edit › Preferences…).** What is chosen once, on four tabs:
-the look (dark theme, Manzolo icons, the highlight of the current line,
-syntax colours, font and colours), editing (tab width, and whether Tab types spaces), files
-(the encoding and line endings of new files; how files open and close) and
-search (whether searches are remembered). Every choice takes effect, and is
-kept, at once. The View menu keeps what is switched while working: toolbar, word
-wrap, line numbers, syntax highlighting, invisible characters, the activity
-log, the hexadecimal view, full screen (F11) and zoom.
+**Preferences (Edit › Preferences…).** Everything there is to choose, on four
+tabs: *Appearance* (the colors, the dark theme, with a dark or a light page,
+the icons, the font, the colors of the page and of code), *View* (what the
+window and the page show: toolbar, activity log, word wrap, line numbers,
+the current line, syntax highlighting, invisible characters), *Editing* (the
+Tab key, whether searches are remembered) and *Files* (the encoding and line
+endings of new files; how files open and close). Every choice takes effect,
+and is kept, at once. The View menu has what is switched while working too,
+with the hexadecimal view, full screen (F11) and zoom.
 
 ## What it does
 
@@ -71,7 +72,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
   JSON, C/C++, PHP, HTML/XML, JavaScript, CSS, Python, shell, Markdown,
   Meson, Makefile and INI. Save As and reload detect it again. The status
   bar shows the language, or *Plain text* when none is detected. The colour
-  scheme is chosen in *Preferences › Appearance › Syntax colours* (Kate by
+  scheme is chosen in *Preferences › Appearance › Syntax colors* (Kate by
   default; also Classic, Tango, Solarized Light), kept as `syntax-scheme`; on
   a dark page each gives way to a dark one (Oblivion, Cobalt, Solarized
   Dark); the palette still controls plain text and the page.
@@ -228,7 +229,9 @@ log, the hexadecimal view, full screen (F11) and zoom.
   the characters of the digits
 - The dark theme darkens the page too, and *Show Changes* with it. The dark
   page has colours of its own, a set for each look: those chosen by hand
-  while it is on are kept apart from the light page's (`[colors-dark]`)
+  while it is on are kept apart from the light page's (`[colors-dark]`).
+  *View › Colors › Light Page with the Dark Theme* darkens the window only:
+  the page stays cream, or in the light tint of the look
 - A file changed by another program is noticed when the window comes back
   to the front: a bar offers to read it again. And saving never writes over
   such a change without asking: overwrite, reload from disk, or cancel.

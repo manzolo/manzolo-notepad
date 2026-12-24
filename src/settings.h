@@ -35,6 +35,7 @@ typedef struct {
   gboolean toolbar;       /* the bar of icons under the menus */
   gboolean activity_log;  /* show the optional activity strip */
   gboolean dark_theme;
+  gboolean light_page;    /* the light page also with the dark theme */
   gboolean manzolo_icons; /* the Manzolo icon theme, not the desktop's */
   /* A file opens again where it was left (else at its start). */
   gboolean reopen_where_left;
@@ -69,7 +70,9 @@ void settings_set_defaults (Settings *settings);
 void settings_load_from (Settings *settings, const gchar *path);
 gboolean settings_save_to (const Settings *settings, const gchar *path);
 
-/* The colours of the page now, by the theme, and those chosen by hand. */
+/* Is the page now the dark one? */
+gboolean settings_page_is_dark (const Settings *settings);
+/* The colours of the page now, and those chosen by hand. */
 Palette *settings_page       (Settings *settings);
 guint   *settings_own_colors (Settings *settings);
 /* What the page of a look is brought to, keeping those. */
