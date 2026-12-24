@@ -14,6 +14,7 @@ struct _SearchBar {
   GtkWidget *bar;       /* GtkSearchBar */
   GtkWidget *entry;
   GtkWidget *status;
+  GtkWidget *match_case, *whole_word;
   GtkWidget *replace_row;
   GtkWidget *replace_entry;
   GtkWidget *replace_button;
@@ -354,15 +355,60 @@ on_box_popup (GtkEntry *entry, GtkWidget *popup, gpointer user_data)
   gtk_menu_shell_append (GTK_MENU_SHELL (popup), item);
 }
 
+static gboolean
+is_word_letter (gunichar c)
+{
+  return c == '_' || g_unichar_isalnum (c) || g_unichar_ismark (c);
+}
+
+/* Is there a word going on through this place? */
+static gboolean
+inside_word (const GtkTextIter *at)
+{
+  GtkTextIter before = *at;
+
+  return is_word_letter (gtk_text_iter_get_char (at)) &&
+         gtk_text_iter_backward_char (&before) &&
+         is_word_letter (gtk_text_iter_get_char (&before));
+}
+
+/* The next match from `from`, or the one before it: `limit` may be NULL. */
+static gboolean
+next_match (const GtkTextIter *from, const gchar *needle,
+            SearchOptions options, gboolean forward, GtkTextIter *match_start,
+            GtkTextIter *match_end, const GtkTextIter *limit)
+{
+  GtkTextSearchFlags flags = GTK_TEXT_SEARCH_TEXT_ONLY;
+  GtkTextIter        at = *from;
+
+  if ((options & SEARCH_CASE) == 0)
+    flags |= GTK_TEXT_SEARCH_CASE_INSENSITIVE;
+  while (forward ? gtk_text_iter_forward_search (&at, needle, flags,
+                                                 match_start, match_end, limit)
+                 : gtk_text_iter_backward_search (&at, needle, flags,
+                                                  match_start, match_end,
+                                                  limit))
+    {
+      if ((options & SEARCH_WORD) == 0 ||
+          (!inside_word (match_start) && !inside_word (match_end)))
+        return TRUE;
+      /* A part of a word: from one letter further on. */
+      at = forward ? *match_start : *match_end;
+      if (forward ? !gtk_text_iter_forward_char (&at)
+                  : !gtk_text_iter_backward_char (&at))
+        return FALSE;
+    }
+  return FALSE;
+}
+
 gboolean
 search_find (GtkTextBuffer *buffer,
              const gchar   *needle,
+             SearchOptions  options,
              gboolean       forward,
              gboolean       from_selection_start,
              gboolean      *wrapped)
 {
-  const GtkTextSearchFlags flags = GTK_TEXT_SEARCH_CASE_INSENSITIVE |
-                                   GTK_TEXT_SEARCH_TEXT_ONLY;
   GtkTextIter sel_start, sel_end, from, match_start, match_end;
   gboolean    found;
 
@@ -373,36 +419,19 @@ search_find (GtkTextBuffer *buffer,
 
   /* Without a selection both ends are the cursor. */
   gtk_text_buffer_get_selection_bounds (buffer, &sel_start, &sel_end);
-
-  if (forward)
+  from = forward && !from_selection_start ? sel_end : sel_start;
+  found = next_match (&from, needle, options, forward, &match_start,
+                      &match_end, NULL);
+  if (!found)
     {
-      from = from_selection_start ? sel_start : sel_end;
-      found = gtk_text_iter_forward_search (&from, needle, flags,
-                                            &match_start, &match_end, NULL);
-      if (!found)
-        {
-          gtk_text_buffer_get_start_iter (buffer, &from);
-          found = gtk_text_iter_forward_search (&from, needle, flags,
-                                                &match_start, &match_end,
-                                                NULL);
-          if (found && wrapped != NULL)
-            *wrapped = TRUE;
-        }
-    }
-  else
-    {
-      from = sel_start;
-      found = gtk_text_iter_backward_search (&from, needle, flags,
-                                             &match_start, &match_end, NULL);
-      if (!found)
-        {
-          gtk_text_buffer_get_end_iter (buffer, &from);
-          found = gtk_text_iter_backward_search (&from, needle, flags,
-                                                 &match_start, &match_end,
-                                                 NULL);
-          if (found && wrapped != NULL)
-            *wrapped = TRUE;
-        }
+      if (forward)
+        gtk_text_buffer_get_start_iter (buffer, &from);
+      else
+        gtk_text_buffer_get_end_iter (buffer, &from);
+      found = next_match (&from, needle, options, forward, &match_start,
+                          &match_end, NULL);
+      if (found && wrapped != NULL)
+        *wrapped = TRUE;
     }
 
   if (found)
@@ -410,17 +439,49 @@ search_find (GtkTextBuffer *buffer,
   return found;
 }
 
+guint
+search_count (GtkTextBuffer *buffer,
+              const gchar   *needle,
+              SearchOptions  options,
+              guint         *current,
+              gboolean      *more)
+{
+  GtkTextIter from, match_start, match_end, sel_start, sel_end;
+  gint64      until = g_get_monotonic_time () + 150 * 1000;
+  guint       count = 0;
+
+  *current = 0;
+  *more = FALSE;
+  if (needle == NULL || *needle == '\0')
+    return 0;
+  gtk_text_buffer_get_selection_bounds (buffer, &sel_start, &sel_end);
+  gtk_text_buffer_get_start_iter (buffer, &from);
+  while (next_match (&from, needle, options, TRUE, &match_start, &match_end,
+                     NULL))
+    {
+      if (count == SEARCH_COUNT_MAX || g_get_monotonic_time () > until)
+        {
+          *more = TRUE;
+          break;
+        }
+      count++;
+      if (gtk_text_iter_equal (&match_start, &sel_start) &&
+          gtk_text_iter_equal (&match_end, &sel_end))
+        *current = count;
+      from = match_end;
+    }
+  return count;
+}
+
 /* Is [start, end) a match of `needle`, as the search would find it? */
 static gboolean
 is_match (const GtkTextIter *start, const GtkTextIter *end,
-          const gchar *needle)
+          const gchar *needle, SearchOptions options)
 {
   GtkTextIter match_start, match_end;
 
-  return gtk_text_iter_forward_search (start, needle,
-                                       GTK_TEXT_SEARCH_CASE_INSENSITIVE |
-                                       GTK_TEXT_SEARCH_TEXT_ONLY,
-                                       &match_start, &match_end, end) &&
+  return next_match (start, needle, options, TRUE, &match_start, &match_end,
+                     end) &&
          gtk_text_iter_equal (&match_start, start) &&
          gtk_text_iter_equal (&match_end, end);
 }
@@ -428,6 +489,7 @@ is_match (const GtkTextIter *start, const GtkTextIter *end,
 gboolean
 search_replace (GtkTextBuffer *buffer,
                 const gchar   *needle,
+                SearchOptions  options,
                 const gchar   *replacement,
                 gboolean      *wrapped)
 {
@@ -440,7 +502,7 @@ search_replace (GtkTextBuffer *buffer,
     return FALSE;
 
   if (gtk_text_buffer_get_selection_bounds (buffer, &start, &end) &&
-      is_match (&start, &end, needle))
+      is_match (&start, &end, needle, options))
     {
       gtk_text_buffer_begin_user_action (buffer);
       gtk_text_buffer_delete (buffer, &start, &end);
@@ -452,13 +514,14 @@ search_replace (GtkTextBuffer *buffer,
       replaced = TRUE;
     }
 
-  search_find (buffer, needle, TRUE, FALSE, wrapped);
+  search_find (buffer, needle, options, TRUE, FALSE, wrapped);
   return replaced;
 }
 
 guint
 search_replace_all (GtkTextBuffer *buffer,
                     const gchar   *needle,
+                    SearchOptions  options,
                     const gchar   *replacement)
 {
   GtkTextIter from, match_start, match_end;
@@ -472,10 +535,8 @@ search_replace_all (GtkTextBuffer *buffer,
   mark = gtk_text_buffer_create_mark (buffer, NULL, &from, FALSE);
 
   gtk_text_buffer_begin_user_action (buffer);
-  while (gtk_text_iter_forward_search (&from, needle,
-                                       GTK_TEXT_SEARCH_CASE_INSENSITIVE |
-                                       GTK_TEXT_SEARCH_TEXT_ONLY,
-                                       &match_start, &match_end, NULL))
+  while (next_match (&from, needle, options, TRUE, &match_start, &match_end,
+                     NULL))
     {
       gtk_text_buffer_delete (buffer, &match_start, &match_end);
       gtk_text_buffer_insert (buffer, &match_start, replacement, -1);
@@ -490,38 +551,77 @@ search_replace_all (GtkTextBuffer *buffer,
   return count;
 }
 
+/* What the two buttons of the bar say. */
+static SearchOptions
+bar_options (SearchBar *sb)
+{
+  SearchOptions options = 0;
+
+  if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (sb->match_case)))
+    options |= SEARCH_CASE;
+  if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (sb->whole_word)))
+    options |= SEARCH_WORD;
+  return options;
+}
+
+/* "3 of 17", and where it went on from; to be freed. */
+static gchar *
+count_message (SearchBar *sb, const gchar *needle, gboolean wrapped,
+               gboolean forward)
+{
+  gboolean     more;
+  guint        current;
+  guint        count = search_count (editor_get_buffer (sb->editor), needle,
+                                     bar_options (sb), &current, &more);
+  const gchar *around = !wrapped ? ""
+                        : forward ? "  ·  from the top"
+                                  : "  ·  from the end";
+
+  if (current == 0)     /* beyond what was counted */
+    return g_strdup_printf ("More than %u%s", count, around);
+  return g_strdup_printf ("%u of %u%s%s", current, count, more ? "+" : "",
+                          around);
+}
+
 static void
 run_search (SearchBar *sb, gboolean forward, gboolean from_selection_start)
 {
   gchar           *needle = box_text (sb, sb->entry);
   GtkStyleContext *context = gtk_widget_get_style_context (sb->entry);
   gboolean         wrapped = FALSE;
-  const gchar     *message = "";
+  gchar           *message = NULL;
 
   gtk_style_context_remove_class (context, GTK_STYLE_CLASS_ERROR);
 
   if (*needle != '\0' && sb->editor != NULL)
     {
-      if (search_find (editor_get_buffer (sb->editor), needle, forward,
-                       from_selection_start, &wrapped))
+      if (search_find (editor_get_buffer (sb->editor), needle,
+                       bar_options (sb), forward, from_selection_start,
+                       &wrapped))
         {
           editor_scroll_to_cursor (sb->editor);
-          if (wrapped)
-            message = forward ? "Wrapped around to the top"
-                              : "Wrapped around to the bottom";
+          message = count_message (sb, needle, wrapped, forward);
         }
       else
         {
           gtk_style_context_add_class (context, GTK_STYLE_CLASS_ERROR);
-          message = "Not found";
+          message = g_strdup ("Not found");
         }
     }
   g_free (needle);
-  show_status (sb, message);
+  show_status (sb, message != NULL ? message : "");
+  g_free (message);
 }
 
 static void
 on_search_changed (GtkSearchEntry *entry, gpointer user_data)
+{
+  run_search (user_data, TRUE, TRUE);
+}
+
+/* The match in front may not be one any more, or be one again. */
+static void
+on_option_toggled (GtkToggleButton *button, gpointer user_data)
 {
   run_search (user_data, TRUE, TRUE);
 }
@@ -605,16 +705,19 @@ on_replace (GtkWidget *widget, gpointer user_data)
   remember_box (sb->replace_entry, replace_history);
   needle = box_text (sb, sb->entry);
   replacement = box_text (sb, sb->replace_entry);
-  search_replace (buffer, needle, replacement, &wrapped);
-  g_free (needle);
-  g_free (replacement);
+  search_replace (buffer, needle, bar_options (sb), replacement, &wrapped);
   if (!gtk_text_buffer_get_has_selection (buffer))
     set_status (sb, "No more matches", FALSE);
   else
     {
-      set_status (sb, wrapped ? "Wrapped around to the top" : "", FALSE);
+      gchar *message = count_message (sb, needle, wrapped, TRUE);
+
+      set_status (sb, message, FALSE);
+      g_free (message);
       editor_scroll_to_cursor (sb->editor);
     }
+  g_free (needle);
+  g_free (replacement);
 }
 
 static void
@@ -637,7 +740,7 @@ on_replace_all (GtkWidget *widget, gpointer user_data)
   needle = box_text (sb, sb->entry);
   replacement = box_text (sb, sb->replace_entry);
   count = search_replace_all (editor_get_buffer (sb->editor), needle,
-                              replacement);
+                              bar_options (sb), replacement);
   g_free (needle);
   g_free (replacement);
   message = count == 0 ? g_strdup ("Not found")
@@ -647,11 +750,24 @@ on_replace_all (GtkWidget *widget, gpointer user_data)
   g_free (message);
 }
 
+static GtkWidget *
+option_button (SearchBar *sb, const gchar *label, const gchar *name,
+               const gchar *tooltip)
+{
+  GtkWidget *button = gtk_toggle_button_new_with_label (label);
+
+  gtk_widget_set_name (button, name);
+  gtk_widget_set_tooltip_text (button, tooltip);
+  gtk_widget_set_focus_on_click (button, FALSE);
+  g_signal_connect (button, "toggled", G_CALLBACK (on_option_toggled), sb);
+  return button;
+}
+
 SearchBar *
 search_bar_new (Editor *editor)
 {
   SearchBar *sb = g_new0 (SearchBar, 1);
-  GtkWidget *box, *rows, *previous, *next, *replace, *replace_all;
+  GtkWidget *box, *rows, *options, *previous, *next, *replace, *replace_all;
 
   ensure_history ();
   sb->editor = editor;
@@ -664,12 +780,25 @@ search_bar_new (Editor *editor)
   next = icon_button ("go-down-symbolic", "Find next (Enter)");
 
   gtk_entry_set_width_chars (GTK_ENTRY (sb->entry), 30);
+  gtk_entry_set_max_width_chars (GTK_ENTRY (sb->entry), 60);
+  gtk_entry_set_placeholder_text (GTK_ENTRY (sb->entry), "Find");
+  gtk_label_set_width_chars (GTK_LABEL (sb->status), 24);
   /* A long message is cut, whole in its tooltip: the bar keeps its size. */
   gtk_label_set_ellipsize (GTK_LABEL (sb->status), PANGO_ELLIPSIZE_END);
   gtk_label_set_xalign (GTK_LABEL (sb->status), 0.0);
 
   box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start (GTK_BOX (box), sb->entry, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), sb->entry, TRUE, TRUE, 0);
+  sb->match_case = option_button (sb, "Aa", "match-case",
+                                  "Match case: Rome is not rome");
+  sb->whole_word = option_button (sb, "“ab”", "whole-word",
+                                  "Whole words only: art is not in part");
+  options = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_style_context_add_class (gtk_widget_get_style_context (options),
+                               GTK_STYLE_CLASS_LINKED);
+  gtk_box_pack_start (GTK_BOX (options), sb->match_case, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (options), sb->whole_word, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), options, FALSE, FALSE, 0);
   {
     /* Previous and next, joined in one control. */
     GtkWidget *arrows = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -680,11 +809,12 @@ search_bar_new (Editor *editor)
     gtk_box_pack_start (GTK_BOX (arrows), next, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (box), arrows, FALSE, FALSE, 0);
   }
-  gtk_box_pack_start (GTK_BOX (box), sb->status, TRUE, TRUE, 4);
+  gtk_box_pack_start (GTK_BOX (box), sb->status, FALSE, FALSE, 4);
 
   /* The row to replace, under the one to find: shown by Ctrl+H only. */
   sb->replace_entry = gtk_entry_new ();
   gtk_entry_set_width_chars (GTK_ENTRY (sb->replace_entry), 30);
+  gtk_entry_set_max_width_chars (GTK_ENTRY (sb->replace_entry), 60);
   gtk_entry_set_placeholder_text (GTK_ENTRY (sb->replace_entry),
                                   "Replace with");
   replace = gtk_button_new_with_mnemonic ("_Replace");
@@ -701,6 +831,7 @@ search_bar_new (Editor *editor)
                       0);
 
   rows = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_set_hexpand (rows, TRUE);
   {
     /* The two boxes as wide as each other, one above the other. */
     GtkSizeGroup *same = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);

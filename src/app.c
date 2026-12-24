@@ -203,6 +203,8 @@ toggle_setting (const gchar *action_name)
 }
 
 static void save_settings_now (void);
+static GtkWidget *colors_grid;
+static void show_colors (GtkWidget *grid);
 
 static void
 on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
@@ -216,6 +218,7 @@ on_toggle_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
 
   apply_dark_theme ();
   apply_settings_to_windows (user_data);
+  show_colors (colors_grid);
   save_settings_now ();
 }
 
@@ -358,19 +361,24 @@ on_color_set (GtkColorButton *button, gpointer user_data)
   GdkRGBA             rgba;
 
   gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (button), &rgba);
-  palette_set (&settings_get ()->colors, entry, color_of (&rgba));
-  settings_get ()->own_colors |= 1u << (entry - palette_entries);
+  palette_set (settings_page (settings_get ()), entry, color_of (&rgba));
+  *settings_own_colors (settings_get ()) |= 1u << (entry - palette_entries);
   apply_settings_to_windows (user_data);
   save_settings_now ();
 }
+
+/* The buttons of the Colors window, while it is open. */
+static GtkWidget *colors_grid;
 
 /* The buttons show the colours of the settings again. */
 static void
 show_colors (GtkWidget *grid)
 {
-  GList *children = gtk_container_get_children (GTK_CONTAINER (grid));
-  GList *l;
+  GList *children, *l;
 
+  if (grid == NULL)
+    return;
+  children = gtk_container_get_children (GTK_CONTAINER (grid));
   for (l = children; l != NULL; l = l->next)
     {
       const PaletteEntry *entry = g_object_get_data (l->data,
@@ -379,7 +387,7 @@ show_colors (GtkWidget *grid)
 
       if (entry == NULL)
         continue;
-      rgba_of (palette_get (&settings_get ()->colors, entry), &rgba);
+      rgba_of (palette_get (settings_page (settings_get ()), entry), &rgba);
       gtk_color_chooser_set_rgba (GTK_COLOR_CHOOSER (l->data), &rgba);
     }
   g_list_free (children);
@@ -395,11 +403,18 @@ on_colors_response (GtkDialog *dialog, gint response, gpointer user_data)
       gtk_widget_destroy (GTK_WIDGET (dialog));
       return;
     }
-  settings_get ()->colors = look_palette (look_find (settings_get ()->look));
-  settings_get ()->own_colors = 0;
-  show_colors (g_object_get_data (G_OBJECT (dialog), "grid"));
+  *settings_own_colors (settings_get ()) = 0;
+  settings_set_look (settings_get (), look_find (settings_get ()->look));
+  show_colors (colors_grid);
   apply_settings_to_windows (user_data);
   save_settings_now ();
+}
+
+static void
+on_colors_destroyed (GtkWidget *grid, gpointer user_data)
+{
+  if (colors_grid == grid)
+    colors_grid = NULL;
 }
 
 static void
@@ -431,7 +446,8 @@ on_colors (GSimpleAction *action, GVariant *parameter, gpointer user_data)
       gtk_grid_attach (GTK_GRID (grid), button, 1, (gint) i, 1, 1);
     }
   show_colors (grid);
-  g_object_set_data (G_OBJECT (dialog), "grid", grid);
+  colors_grid = grid;
+  g_signal_connect (grid, "destroy", G_CALLBACK (on_colors_destroyed), NULL);
   gtk_box_pack_start (
       GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), grid, TRUE,
       TRUE, 0);
@@ -727,6 +743,50 @@ on_preferences_destroy (GtkWidget *dialog, gpointer user_data)
   preferences_font = NULL;
 }
 
+/* The looks of View > Colors, here too: the two follow each other. */
+static void
+on_look_chosen (GtkComboBox *combo, gpointer app)
+{
+  const gchar *id = gtk_combo_box_get_active_id (combo);
+
+  if (id != NULL && !g_str_equal (id, settings_get ()->look))
+    g_action_group_activate_action (G_ACTION_GROUP (app), "look",
+                                    g_variant_new_string (id));
+}
+
+static void
+on_look_state (GActionGroup *app, const gchar *name, GVariant *state,
+               gpointer combo)
+{
+  gtk_combo_box_set_active_id (combo, g_variant_get_string (state, NULL));
+}
+
+static GtkWidget *
+look_choice (GtkApplication *app)
+{
+  GtkWidget *combo = gtk_combo_box_text_new ();
+  guint      i;
+
+  for (i = 0; i < n_looks; i++)
+    {
+      gchar **parts = g_strsplit (looks[i].label, "_", -1);
+      gchar  *label = g_strjoinv (NULL, parts);
+
+      gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (combo), looks[i].id,
+                                 label);
+      g_free (label);
+      g_strfreev (parts);
+    }
+  gtk_widget_set_name (combo, "look");
+  gtk_widget_set_tooltip_text (combo,
+                               "Of the window and of the page (View > Colors)");
+  gtk_combo_box_set_active_id (GTK_COMBO_BOX (combo), settings_get ()->look);
+  g_signal_connect (combo, "changed", G_CALLBACK (on_look_chosen), app);
+  g_signal_connect_object (app, "action-state-changed::look",
+                           G_CALLBACK (on_look_state), combo, 0);
+  return combo;
+}
+
 /* Edit > Preferences…: each choice takes effect, and is kept, at once. */
 static void
 on_preferences (GSimpleAction *action, GVariant *parameter,
@@ -745,26 +805,20 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
    * documents (the session, Quit, the active window). */
   gtk_widget_insert_action_group (dialog, "app", G_ACTION_GROUP (user_data));
   box = preferences_page (pages, "_Appearance");
+  gtk_box_pack_start (GTK_BOX (box),
+                      button_preference ("_Colors", look_choice (user_data)),
+                      FALSE, FALSE, 0);
   gtk_box_pack_start (
       GTK_BOX (box),
       action_preference ("_Dark theme",
-                         "The window dark; the page keeps its own colours "
-                         "(Colors below).",
+                         "The window and the page dark, the page in colours of "
+                         "its own.",
                          "app.dark-theme"),
       FALSE, FALSE, 0);
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      action_preference ("_Manzolo icons",
-                         "The Manzolo icon theme instead of the desktop's: "
-                         "offered when it is installed.",
-                         "app.manzolo-icons"),
-      FALSE, FALSE, 0);
-  gtk_box_pack_start (
-      GTK_BOX (box),
-      action_preference ("_Highlight the current line",
-                         "A band of colour under the line of the cursor.",
-                         "app.highlight-line"),
-      FALSE, FALSE, 0);
+  colors = gtk_button_new_with_label ("Page, text, selection…");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (colors), "app.colors");
+  gtk_box_pack_start (GTK_BOX (box), button_preference ("_Page colors", colors),
+                      FALSE, FALSE, 0);
   {
     static const gchar *const scheme_labels[] = {
       "Kate", "Classic", "Tango", "Solarized light",
@@ -784,6 +838,19 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
                         button_preference ("_Syntax colours", scheme), FALSE,
                         FALSE, 0);
   }
+  gtk_box_pack_start (
+      GTK_BOX (box),
+      action_preference ("_Manzolo icons",
+                         "The Manzolo icon theme instead of the desktop's: "
+                         "offered when it is installed.",
+                         "app.manzolo-icons"),
+      FALSE, FALSE, 0);
+  gtk_box_pack_start (
+      GTK_BOX (box),
+      action_preference ("_Highlight the current line",
+                         "A band of colour under the line of the cursor.",
+                         "app.highlight-line"),
+      FALSE, FALSE, 0);
   preferences_font = gtk_button_new ();
   gtk_actionable_set_action_name (GTK_ACTIONABLE (preferences_font),
                                   "app.font");
@@ -793,10 +860,6 @@ on_preferences (GSimpleAction *action, GVariant *parameter,
   gtk_box_pack_start (GTK_BOX (box),
                       button_preference ("_Font", preferences_font), FALSE,
                       FALSE, 0);
-  colors = gtk_button_new_with_label ("Page, text, selection…");
-  gtk_actionable_set_action_name (GTK_ACTIONABLE (colors), "app.colors");
-  gtk_box_pack_start (GTK_BOX (box), button_preference ("C_olors", colors),
-                      FALSE, FALSE, 0);
 
   box = preferences_page (pages, "_Editing");
   {
@@ -1004,7 +1067,7 @@ on_make_default (GSimpleAction *action, GVariant *parameter,
     g_object_unref (now);
 }
 
-/* ---- File > Open Recent ------------------------------------------------- */
+/* ---- File > Recently Closed --------------------------------------------- */
 
 static GPtrArray *recent_paths;     /* the last closed first */
 static GMenu     *recent_items;     /* the section of the menu with them */
@@ -1104,8 +1167,8 @@ on_look_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
   Settings   *s = settings_get ();
   const Look *look = look_find (g_variant_get_string (state, NULL));
 
-  look_change (&s->colors, look, s->own_colors);
-  s->look = look->id;
+  settings_set_look (s, look);
+  show_colors (colors_grid);
   g_simple_action_set_state (action, g_variant_new_string (look->id));
   apply_look ();
   apply_settings_to_windows (user_data);
@@ -1206,6 +1269,7 @@ setup_menubar (GtkApplication *app)
     { NULL },
     { "_Save", "win.save" },
     { "Save _As…", "win.save-as" },
+    { "Sa_ve All", "win.save-all" },
     { "Show C_hanges…", "win.show-changes" },
     { NULL },
     { "Make _Default Text Editor…", "app.make-default" },
@@ -1232,6 +1296,8 @@ setup_menubar (GtkApplication *app)
     { "_Replace…", "win.replace" },
     { "Find _Next", "win.find-next" },
     { "Find _Previous", "win.find-previous" },
+    { NULL },
+    { "_Go to Line…", "win.go-to-line" },
   };
   static const MenuItem view_items[] = {
     { "_Toolbar", "app.toolbar" },
@@ -1266,14 +1332,14 @@ setup_menubar (GtkApplication *app)
   GMenu *clear = g_menu_new ();
   GMenu *first;
 
-  /* Open Recent, after Open: the files, then Clear List. */
+  /* Recently Closed, after Open: the files, then Clear List. */
   recent_items = g_menu_new ();
   g_menu_append_section (recent_menu, NULL, G_MENU_MODEL (recent_items));
   g_menu_append (clear, "_Clear List", "app.clear-recent");
   g_menu_append_section (recent_menu, NULL, G_MENU_MODEL (clear));
   first = G_MENU (g_menu_model_get_item_link (G_MENU_MODEL (file_menu), 0,
                                               G_MENU_LINK_SECTION));
-  g_menu_insert_submenu (first, 3, "Open _Recent", G_MENU_MODEL (recent_menu));
+  g_menu_insert_submenu (first, 3, "Recentl_y Closed", G_MENU_MODEL (recent_menu));
   g_object_unref (first);
   g_object_unref (clear);
   g_object_unref (recent_menu);
@@ -1297,7 +1363,7 @@ setup_menubar (GtkApplication *app)
     /* Tools: Format, a submenu (laid out, or compact), then the line
      * endings. */
     static const MenuItem format_items[] = {
-      { "_Indent Document", "win.format" },
+      { "_Format Document", "win.format" },
       { "_Compact JSON", "win.compact" },
     };
     GMenu *tools = build_menu (tools_items, G_N_ELEMENTS (tools_items));
@@ -1383,12 +1449,14 @@ load_chrome_style (void)
       "notebook.notepad-tabs > header > tabs > tab label.notepad-modified-dot {"
       "  color: #c87563; font-size: 0.8em;"
       "}"
-      ".notepad-status-field {"
-      "  padding: 3px 8px; border-radius: 4px;"
-      "  border: 1px solid alpha(@theme_fg_color, 0.18);"
-      "  background: shade(@theme_bg_color, 0.96);"
-      "  box-shadow: inset 0 1px 3px alpha(black, 0.14),"
-      "    0 1px alpha(white, 0.12);"
+      /* Words of the status bar; those that do something light up. */
+      ".notepad-status-field, .notepad-status-button { padding: 3px 8px; }"
+      ".notepad-status-button {"
+      "  min-height: 0; border: none; border-radius: 4px; font-weight: normal;"
+      "  background: none; box-shadow: none; color: inherit;"
+      "}"
+      ".notepad-status-button:hover, .notepad-status-button:checked {"
+      "  background: alpha(@theme_fg_color, 0.12);"
       "}"
       /* The keys of the shortcuts, drawn as keys. */
       ".notepad-key {"

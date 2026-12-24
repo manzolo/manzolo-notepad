@@ -294,7 +294,7 @@ test_looks (void)
   for (i = 0; i < n_looks; i++)
     {
       const Look *look = &looks[i];
-      Palette     p = look_palette (look), mine;
+      Palette     p = look_palette (look, FALSE), mine;
       gchar      *css = look_css (look);
 
       g_test_message ("%s", look->id);
@@ -314,14 +314,66 @@ test_looks (void)
       /* there with a colour of one's own, and back */
       mine = *palette_defaults ();
       mine.text = 0x123456;
-      look_change (&mine, look, 1u << 1);
+      look_change (&mine, look, FALSE, 1u << 1);
       g_assert_cmphex (mine.text, ==, 0x123456);
       g_assert_cmphex (mine.page, ==, p.page);
       g_assert_cmphex (mine.gutter_line, ==, p.gutter_line);
-      look_change (&mine, &looks[0], 1u << 1);
+      look_change (&mine, &looks[0], FALSE, 1u << 1);
       g_assert_cmphex (mine.text, ==, 0x123456);
       g_assert_cmphex (mine.page, ==, palette_defaults ()->page);
     }
+  /* The dark pages are dark, and as easy to read. */
+  for (i = 0; i < n_looks; i++)
+    {
+      Palette light = look_palette (&looks[i], FALSE);
+      Palette p = look_palette (&looks[i], TRUE);
+
+      g_test_message ("%s, dark", looks[i].id);
+      g_assert_false (palette_is_dark (&light));
+      g_assert_true (palette_is_dark (&p));
+      g_assert_cmpfloat (contrast (p.page, p.text), >=, 7.0);
+      g_assert_cmpfloat (contrast (p.current_line, p.text), >=, 7.0);
+      g_assert_cmpfloat (contrast (p.selection, p.selection_text), >=, 5.5);
+      g_assert_cmpfloat (contrast (p.column, p.column_text), >=, 5.5);
+      g_assert_cmpfloat (contrast (p.gutter, p.gutter_text), >=, 4.5);
+      g_assert_cmphex (p.page, !=, p.current_line);
+      g_assert_cmphex (p.column, !=, p.selection);
+    }
+  /* Each page keeps its own colours chosen by hand, through the file too;
+   * one written before there was a dark page gets the look's. */
+  {
+    const Look *sage = look_find ("sage");
+    gchar      *path = temp_path ();
+    Settings    s, back;
+
+    settings_set_defaults (&s);
+    settings_page (&s)->text = 0x111111;
+    *settings_own_colors (&s) |= 1u << 1;
+    s.dark_theme = TRUE;
+    g_assert_cmphex (settings_page (&s)->text, !=, 0x111111);
+    settings_page (&s)->page = 0x000000;
+    *settings_own_colors (&s) |= 1u << 0;
+    settings_set_look (&s, sage);
+    g_assert_true (settings_save_to (&s, path));
+    settings_set_defaults (&back);
+    settings_load_from (&back, path);
+    g_assert_cmphex (settings_page (&back)->page, ==, 0x000000);
+    g_assert_cmphex (settings_page (&back)->text, ==,
+                     look_palette (sage, TRUE).text);
+    back.dark_theme = FALSE;
+    g_assert_cmphex (settings_page (&back)->page, ==,
+                     look_palette (sage, FALSE).page);
+    g_assert_cmphex (settings_page (&back)->text, ==, 0x111111);
+    g_assert_true (g_file_set_contents (
+        path, "[view]\ndark-theme=true\nlook=sage\n[colors]\npage=#ffffff\n",
+        -1, NULL));
+    settings_set_defaults (&back);
+    settings_load_from (&back, path);
+    g_assert_cmphex (settings_page (&back)->page, ==,
+                     look_palette (sage, TRUE).page);
+    g_assert_cmpuint (back.own_dark_colors, ==, 0);
+    remove_temp (path);
+  }
   /* A colour chosen that is also another look's stays, through that look
    * and through the settings file. */
   {
@@ -330,17 +382,17 @@ test_looks (void)
     Settings    s, back;
 
     settings_set_defaults (&s);
-    s.colors.page = look_palette (ocean).page;
+    s.colors.page = look_palette (ocean, FALSE).page;
     s.own_colors = 1u << 0;
-    look_change (&s.colors, ocean, s.own_colors);
+    look_change (&s.colors, ocean, FALSE, s.own_colors);
     s.look = ocean->id;
     g_assert_true (settings_save_to (&s, path));
     settings_set_defaults (&back);
     settings_load_from (&back, path);
     g_assert_cmpuint (back.own_colors, ==, 1u << 0);
-    look_change (&back.colors, sage, back.own_colors);
-    g_assert_cmphex (back.colors.page, ==, look_palette (ocean).page);
-    g_assert_cmphex (back.colors.gutter, ==, look_palette (sage).gutter);
+    look_change (&back.colors, sage, FALSE, back.own_colors);
+    g_assert_cmphex (back.colors.page, ==, look_palette (ocean, FALSE).page);
+    g_assert_cmphex (back.colors.gutter, ==, look_palette (sage, FALSE).gutter);
     /* 0.18.0 did not write the list: what is not the look's is one's own. */
     g_assert_true (g_file_set_contents (
         path, "[view]\nlook=sage\n[colors]\ntext=#123456\n", -1, NULL));

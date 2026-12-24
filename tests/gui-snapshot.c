@@ -847,10 +847,11 @@ cell_has_ink (GtkWidget *view, gint line, gint col)
   return ink;
 }
 
-/* Is the cursor drawn dark, so that it shows on the light page? It is put
- * on an empty line (the third), where nothing else is drawn. */
+/* Is the cursor drawn in the colour of the text, so that it shows on the
+ * page whatever the theme? It is put on an empty line (the third), where
+ * nothing else is drawn. */
 static gboolean
-caret_is_dark (void)
+caret_shows (void)
 {
   GtkWidget       *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
   GtkTextIter      iter;
@@ -858,7 +859,7 @@ caret_is_dark (void)
   gint             x0, y0, x, y, width, height;
   cairo_surface_t *surface;
   cairo_t         *cr;
-  gboolean         dark = FALSE;
+  gboolean         shows = FALSE;
 
   gtk_widget_grab_focus (view);
   gtk_text_buffer_get_iter_at_line (buffer (), &iter, 2);
@@ -876,19 +877,19 @@ caret_is_dark (void)
   cr = cairo_create (surface);
   draw_settled (view, cr);
   cairo_surface_flush (surface);
-  for (y = MAX (0, y0 + 2); y < MIN (height, y0 + strong.height - 2) && !dark;
+  for (y = MAX (0, y0 + 2); y < MIN (height, y0 + strong.height - 2) && !shows;
        y++)
     for (x = MAX (0, x0 - 2); x < MIN (width, x0 + 3); x++)
       if ((*(guint32 *) (cairo_image_surface_get_data (surface) +
                          y * cairo_image_surface_get_stride (surface) +
-                         x * 4) & 0xff) < 0x50)
+                         x * 4) & 0xffffff) == editor_palette ()->text)
         {
-          dark = TRUE;
+          shows = TRUE;
           break;
         }
   cairo_destroy (cr);
   cairo_surface_destroy (surface);
-  return dark;
+  return shows;
 }
 
 /* A key pressed in the window, before any widget of it sees it. */
@@ -1028,7 +1029,8 @@ check_looks (void)
                                               : g_str_equal (look->id, "sage")));
       wait_ms (200);
       CHECK (page_has_its_colour ());
-      CHECK (editor_palette ()->page == look_palette (look).page);
+      CHECK (editor_palette ()->page ==
+             look_palette (look, settings_get ()->dark_theme).page);
       /* on a dark window the icons have a lighter shade of it */
       if (look->accent != 0 && !g_str_equal (look->id, "sage"))
         CHECK (icons_wear (look->accent));
@@ -1310,6 +1312,162 @@ static gboolean
 question_was_about (const gchar *words)
 {
   return dialog_question != NULL && strstr (dialog_question, words) != NULL;
+}
+
+/* Show Changes wears the colours of the page. */
+static void
+check_changes_on_the_page (void)
+{
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *shown = changes_view_new ("one\ntwo\nthree\n",
+                                       "one\n2\nthree\n", NULL);
+
+  gtk_window_set_default_size (GTK_WINDOW (win), 420, 220);
+  gtk_container_add (GTK_CONTAINER (win), shown);
+  gtk_widget_show_all (win);
+  wait_ms (300);
+  CHECK (pixel_of (find_descendant (win, GTK_TYPE_TEXT_VIEW), -10, -10) ==
+         editor_palette ()->page);
+  snapshot_of (win, "41b-changes-dark.png");
+  gtk_widget_destroy (win);
+}
+
+/* ---- find, go, save all ------------------------------------------------- */
+
+static gboolean
+says_count (GtkWidget *widget, gconstpointer text)
+{
+  return GTK_IS_LABEL (widget) && gtk_widget_get_mapped (widget) &&
+         g_str_has_prefix (gtk_label_get_text (GTK_LABEL (widget)), text);
+}
+
+/* The second of the two "leggero" is selected; the bar says which it is. */
+static void
+check_search_options (void)
+{
+  GtkWidget *entry = find_descendant (window (), GTK_TYPE_SEARCH_ENTRY);
+  GtkWidget *match_case = find_widget (window (), is_named, "match-case");
+  GtkWidget *whole_word = find_widget (window (), is_named, "whole-word");
+  gchar     *sought = g_strdup (gtk_entry_get_text (GTK_ENTRY (entry)));
+  gint       width = gtk_widget_get_allocated_width (entry);
+
+  CHECK (match_case != NULL && whole_word != NULL);
+  CHECK (width > 220);
+  if (width <= 220)
+    g_printerr ("search box: %d pixels wide\n", width);
+  CHECK (window_says ("2 of 2"));
+  win_action ("find-next");
+  CHECK (window_says ("1 of 2  ·  from the top"));
+  win_action ("find-previous");
+  CHECK (window_says ("2 of 2  ·  from the end"));
+  CHECK (gtk_widget_get_allocated_width (entry) == width);
+  /* "LEGGERO" was typed: none with those capitals. */
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (match_case), TRUE);
+  CHECK (window_says ("Not found"));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (match_case), FALSE);
+  CHECK (find_widget (window (), says_count, "2 of 2") != NULL);
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (whole_word), TRUE);
+  gtk_entry_set_text (GTK_ENTRY (entry), "legger");
+  wait_ms (400);
+  CHECK (window_says ("Not found"));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (whole_word), FALSE);
+  CHECK (find_widget (window (), says_count, "2 of 2") != NULL);
+  gtk_entry_set_text (GTK_ENTRY (entry), sought);
+  wait_ms (400);
+  CHECK (window_says ("2 of 2"));
+  g_free (sought);
+}
+
+static void
+check_go_to_line (void)
+{
+  GtkWidget *entry;
+  gint       line, column;
+
+  CHECK (has_accel ("win.go-to-line", "<Primary>i"));
+  win_action ("go-to-line");
+  wait_ms (300);
+  entry = gtk_window_get_focus (GTK_WINDOW (window ()));
+  CHECK (entry != NULL && g_str_equal (gtk_widget_get_name (entry),
+                                       "go-to-line"));
+  if (entry == NULL || !GTK_IS_ENTRY (entry))
+    return;
+  gtk_entry_set_text (GTK_ENTRY (entry), "nowhere");
+  gtk_widget_activate (entry);
+  CHECK (gtk_style_context_has_class (gtk_widget_get_style_context (entry),
+                                      "error"));
+  gtk_entry_set_text (GTK_ENTRY (entry), "4:3");
+  CHECK (!gtk_style_context_has_class (gtk_widget_get_style_context (entry),
+                                       "error"));
+  take_snapshot ("56-go-to-line.png");
+  gtk_widget_activate (entry);
+  editor_get_cursor (editor (), &line, &column);
+  CHECK (line == 4 && column == 3);
+  wait_ms (300);
+  CHECK (gtk_window_get_focus (GTK_WINDOW (window ())) ==
+         GTK_WIDGET (editor_get_view (editor ())));
+  /* Beyond the end: the last line. */
+  win_action ("go-to-line");
+  gtk_entry_set_text (GTK_ENTRY (entry), "100000");
+  gtk_widget_activate (entry);
+  editor_get_cursor (editor (), &line, &column);
+  CHECK (line == gtk_text_buffer_get_line_count (buffer ()));
+  wait_ms (300);
+}
+
+/* Two files changed and one not, in a window of their own; and another
+ * encoding, from the button of the status bar. */
+static void
+check_save_all (void)
+{
+  static const gchar *const names[] = { "all-a.txt", "all-b.txt",
+                                        "all-c.txt" };
+  GtkWidget    *again = notepad_window_new (app);
+  GActionGroup *actions = G_ACTION_GROUP (again);
+  Document     *d[3];
+  gchar        *path[3], *raw;
+  gsize         length;
+  gint          i;
+
+  gtk_widget_show (again);
+  for (i = 0; i < 3; i++)
+    {
+      GFile *file;
+
+      path[i] = g_build_filename (g_get_tmp_dir (), names[i], NULL);
+      write_as_another_program (path[i], "old\n");
+      file = g_file_new_for_path (path[i]);
+      CHECK (notepad_window_open_file (again, file));
+      g_object_unref (file);
+      d[i] = notepad_window_get_current_document (again);
+    }
+  CHECK (!g_action_group_get_action_enabled (actions, "save-all"));
+  gtk_text_buffer_set_text (editor_get_buffer (document_get_editor (d[0])),
+                            "new a\n", -1);
+  gtk_text_buffer_set_text (editor_get_buffer (document_get_editor (d[1])),
+                            "new b\n", -1);
+  CHECK (g_action_group_get_action_enabled (actions, "save-all"));
+  g_action_group_activate_action (actions, "save-all", NULL);
+  CHECK (file_contains (path[0], "new a\n"));
+  CHECK (file_contains (path[1], "new b\n"));
+  CHECK (file_contains (path[2], "old\n"));
+  CHECK (notepad_window_get_current_document (again) == d[2]);
+  CHECK (!g_action_group_get_action_enabled (actions, "save-all"));
+
+  g_action_group_change_action_state (actions, "encoding",
+                                      g_variant_new_string ("UTF-16LE"));
+  CHECK (document_is_modified (d[2]));
+  CHECK (find_widget (again, is_label_saying, "UTF-16LE") != NULL);
+  g_action_group_activate_action (actions, "save-all", NULL);
+  CHECK (g_file_get_contents (path[2], &raw, &length, NULL) && length == 10 &&
+         memcmp (raw, "\xff\xfeo\0l\0d\0\n\0", 10) == 0);
+  g_free (raw);
+  gtk_widget_destroy (again);
+  for (i = 0; i < 3; i++)
+    {
+      g_unlink (path[i]);
+      g_free (path[i]);
+    }
 }
 
 /* ---- nothing typed is lost ---------------------------------------------- */
@@ -1795,6 +1953,21 @@ test_preferences_look (void)
   font = find_widget (dialog, is_button_labelled, font_now);
   colors = find_widget (dialog, is_button_labelled, "Page, text, selection…");
   CHECK (font != NULL && colors != NULL);
+  {
+    /* The look is here too, and the two follow each other. */
+    GtkWidget *look = find_widget (dialog, is_named, "look");
+    gchar     *was = g_strdup (s->look);
+
+    snapshot_of (dialog, "57-preferences.png");
+    CHECK (look != NULL);
+    gtk_combo_box_set_active_id (GTK_COMBO_BOX (look), "ocean");
+    CHECK (g_str_equal (s->look, "ocean"));
+    g_action_group_activate_action (G_ACTION_GROUP (app), "look",
+                                    g_variant_new_string (was));
+    CHECK (g_strcmp0 (gtk_combo_box_get_active_id (GTK_COMBO_BOX (look)),
+                      was) == 0);
+    g_free (was);
+  }
   if (dark != NULL && icons != NULL && line != NULL)
     {
       gboolean was_dark = s->dark_theme, was_line = s->highlight_line;
@@ -2269,7 +2442,7 @@ check_syntax (const gchar *language, gint coloured_offset, gboolean enabled)
   CHECK (syntax_has_colour (buffer (), coloured_offset) == enabled);
   CHECK (gtk_source_buffer_get_max_undo_levels (b) == 0);
   CHECK (!gtk_source_buffer_can_undo (b));
-  CHECK (!gtk_source_buffer_get_highlight_matching_brackets (b));
+  CHECK (gtk_source_buffer_get_highlight_matching_brackets (b));
   CHECK (!gtk_source_view_get_show_line_numbers (view));
   CHECK (!gtk_source_view_get_highlight_current_line (view));
   CHECK (gtk_text_view_get_border_window_size (GTK_TEXT_VIEW (view),
@@ -2509,6 +2682,7 @@ next_step (gpointer user_data)
       win_action ("find-next");
       gtk_text_buffer_get_selection_bounds (buffer (), &start, &end);
       CHECK (gtk_text_iter_get_line (&start) == 11);
+      check_search_options ();
       /* Moving the highlight around must not count as an edit. */
       CHECK (!gtk_text_buffer_get_modified (buffer ()));
       snapshot ("02-search.png");
@@ -2852,6 +3026,8 @@ next_step (gpointer user_data)
       break;
 
     case 14:     /* a second file opens in a tab; this one is from Windows */
+      check_go_to_line ();
+      check_save_all ();
       check_nothing_is_lost ();
       check_hex_leaves_the_text ();
       app_toggle ("line-endings", TRUE);
@@ -3094,11 +3270,19 @@ next_step (gpointer user_data)
       snapshot ("07-dark-wrap.png");
       break;
 
-    case 29:    /* dark menus and bars, and still a white page */
+    case 29:    /* dark menus and bars, and a dark page with them */
       CHECK (page_has_its_colour ());
       CHECK (!window_is_white_at_top ());
-      /* With a dark cursor on it. */
-      CHECK (caret_is_dark ());
+      CHECK (palette_is_dark (editor_palette ()));
+      check_changes_on_the_page ();
+      /* With a light cursor on it, a dark one on the light page. */
+      CHECK (caret_shows ());
+      app_toggle ("dark-theme", FALSE);
+      wait_ms (100);
+      CHECK (!palette_is_dark (editor_palette ()));
+      CHECK (caret_shows ());
+      app_toggle ("dark-theme", TRUE);
+      wait_ms (100);
       app_toggle ("line-numbers", FALSE);
       app_toggle ("highlight-line", FALSE);
       app_toggle ("line-endings", FALSE);
@@ -3361,7 +3545,7 @@ next_step (gpointer user_data)
             /* Each button shows the colour it stands for. */
             gtk_color_chooser_get_rgba (l->data, &shown);
             CHECK (rgba_hex (&shown) ==
-                   palette_get (&settings_get ()->colors, entry));
+                   palette_get (settings_page (settings_get ()), entry));
             if (g_strcmp0 (entry->key, "page") == 0)
               page_button = l->data;
             if (g_strcmp0 (entry->key, "column") == 0)
@@ -3396,14 +3580,17 @@ next_step (gpointer user_data)
 
         gtk_dialog_response (GTK_DIALOG (dialog), 1);  /* Restore Defaults */
         CHECK (page_has_its_colour ());
-        CHECK (settings_get ()->colors.page == palette_defaults ()->page);
-        CHECK (settings_get ()->colors.column == palette_defaults ()->column);
+        CHECK (settings_page (settings_get ())->page ==
+               look_palette (&looks[0], settings_get ()->dark_theme).page);
+        CHECK (settings_page (settings_get ())->column ==
+               look_palette (&looks[0], settings_get ()->dark_theme).column);
         {
           GdkRGBA shown;
 
           gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (page_button),
                                       &shown);
-          CHECK (rgba_hex (&shown) == palette_defaults ()->page);
+          CHECK (rgba_hex (&shown) ==
+                 settings_page (settings_get ())->page);
         }
         CHECK (g_file_get_contents (path, &ini, NULL, NULL) &&
                strstr (ini, "page=#fbf8f0") != NULL);
@@ -4714,6 +4901,7 @@ next_step (gpointer user_data)
         if (dialog != NULL)
           gtk_widget_destroy (dialog);
       }
+      editor_set_cursor (editor (), 1, 2);
       snapshot ("53-syntax-json.png");
       break;
 
@@ -4724,6 +4912,11 @@ next_step (gpointer user_data)
 
     case 62:
       check_syntax ("C", 0, TRUE);
+      CHECK (g_str_equal (gtk_source_style_scheme_get_id (
+                              gtk_source_buffer_get_style_scheme (
+                                  GTK_SOURCE_BUFFER (buffer ()))),
+                          "oblivion"));
+      editor_set_cursor (editor (), 5, 2);      /* after the brace */
       snapshot ("54-syntax-c.png");
       break;
 

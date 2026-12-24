@@ -978,7 +978,7 @@ document_apply_settings (Document *d)
   gchar    *css;
 
   /* First the colours: the CSS below is made with them. */
-  editor_set_palette (&settings->colors);
+  editor_set_palette (settings_page (settings));
   editor_refresh_colors (d->editor);
   css = editor_view_css (settings->font_family, settings->font_size);
 

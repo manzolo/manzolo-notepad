@@ -133,6 +133,35 @@ test_damaged (void)
   remove_store (store);
 }
 
+static void
+test_parse (void)
+{
+  static const struct {
+    const gchar *text;
+    gint         line, column;          /* 0: refused */
+  } cases[] = {
+    { "12", 12, 1 },      { " 12 ", 12, 1 },  { "12:5", 12, 5 },
+    { "12, 5", 12, 5 },   { "12 5", 12, 5 },  { "99999999999", G_MAXINT, 1 },
+    { "", 0, 0 },         { "0", 0, 0 },      { "-3", 0, 0 },
+    { "12:", 0, 0 },      { "12:0", 0, 0 },   { "a12", 0, 0 },
+    { "12:5x", 0, 0 },    { "12:5:7", 0, 0 },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      gint     line = 0, column = 0;
+      gboolean ok = position_parse (cases[i].text, &line, &column);
+
+      g_test_message ("“%s”", cases[i].text);
+      g_assert_cmpint (ok, ==, cases[i].line != 0);
+      if (!ok)
+        continue;
+      g_assert_cmpint (line, ==, cases[i].line);
+      g_assert_cmpint (column, ==, cases[i].column);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -142,5 +171,6 @@ main (int argc, char **argv)
   g_test_add_func ("/positions/oldest-forgotten", test_oldest_forgotten);
   g_test_add_func ("/positions/damaged", test_damaged);
 
+  g_test_add_func ("/positions/parse", test_parse);
   return g_test_run ();
 }

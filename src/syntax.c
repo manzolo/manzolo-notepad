@@ -37,15 +37,28 @@ static void
 apply (Syntax *s)
 {
   gboolean active = s->enabled && !s->blocked && s->language != NULL;
+  const gchar *scheme = settings_get ()->syntax_scheme;
   const gchar *name = s->language != NULL
       ? gtk_source_language_get_name (s->language) : "Plain text";
 
   /* The scheme of the preferences, read again each time: changing it in
    * Preferences > Appearance reconfigures every document. */
+  if (palette_is_dark (settings_page (settings_get ())))
+    {
+      gsize i;
+
+      for (i = 0; settings_syntax_schemes[i] != NULL; i++)
+        if (g_str_equal (scheme, settings_syntax_schemes[i]))
+          {
+            scheme = settings_dark_syntax_schemes[i];
+            break;
+          }
+    }
   gtk_source_buffer_set_style_scheme (s->buffer,
       gtk_source_style_scheme_manager_get_scheme (
-          gtk_source_style_scheme_manager_get_default (),
-          settings_get ()->syntax_scheme));
+          gtk_source_style_scheme_manager_get_default (), scheme));
+  /* In any text, a plain one too; not where the lines are too long. */
+  gtk_source_buffer_set_highlight_matching_brackets (s->buffer, !s->blocked);
   /* Disabling colours alone still leaves context parsing enabled. */
   gtk_source_buffer_set_highlight_syntax (s->buffer, active);
   gtk_source_buffer_set_language (s->buffer, active ? s->language : NULL);
@@ -123,7 +136,6 @@ syntax_buffer_new (void)
   s->buffer = gtk_source_buffer_new (NULL);
   s->label = g_strdup ("Plain text");
   gtk_source_buffer_set_max_undo_levels (s->buffer, 0);
-  gtk_source_buffer_set_highlight_matching_brackets (s->buffer, FALSE);
   gtk_source_buffer_set_highlight_syntax (s->buffer, FALSE);
   gtk_source_buffer_set_implicit_trailing_newline (s->buffer, FALSE);
   g_object_set_data_full (G_OBJECT (s->buffer), "notepad-syntax", s,

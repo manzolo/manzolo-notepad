@@ -20,8 +20,10 @@
 extern const gchar *const settings_new_encodings[];
 extern const gchar *const settings_new_line_endings[];
 /* The colour schemes of the syntax (GtkSourceView's), the first the
- * default: all four ship with GtkSourceView 4 and suit a light page. */
+ * default: all four ship with GtkSourceView 4 and suit a light page; each
+ * has one that suits a dark page. */
 extern const gchar *const settings_syntax_schemes[];
+extern const gchar *const settings_dark_syntax_schemes[];
 
 typedef struct {
   gboolean wrap;
@@ -53,6 +55,8 @@ typedef struct {
   const gchar *look;      /* the id of one of looks[], never NULL */
   Palette  colors;        /* of the page */
   guint    own_colors;    /* those chosen by hand: see look_change() */
+  Palette  dark_colors;   /* the same with the dark theme */
+  guint    own_dark_colors;
 } Settings;
 
 /* The settings of the running application. */
@@ -64,6 +68,12 @@ void settings_set_defaults (Settings *settings);
  * out of range are brought back in. */
 void settings_load_from (Settings *settings, const gchar *path);
 gboolean settings_save_to (const Settings *settings, const gchar *path);
+
+/* The colours of the page now, by the theme, and those chosen by hand. */
+Palette *settings_page       (Settings *settings);
+guint   *settings_own_colors (Settings *settings);
+/* What the page of a look is brought to, keeping those. */
+void     settings_set_look   (Settings *settings, const Look *look);
 
 /* ~/.config/manzolo-notepad/settings.ini; free with g_free(). */
 gchar *settings_default_path (void);

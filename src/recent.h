@@ -1,5 +1,5 @@
 /* recent.h - the files of the tabs closed lately, the last closed first,
- * for File > Open Recent. No display needed. */
+ * for File > Recently Closed. No display needed. */
 #ifndef MANZOLO_NOTEPAD_RECENT_H
 #define MANZOLO_NOTEPAD_RECENT_H
 

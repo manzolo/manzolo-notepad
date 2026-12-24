@@ -6,7 +6,13 @@
 
 #include "editor.h"
 
-/* Looks for `needle` in the buffer, ignoring case, and selects the match.
+/* What a match has to be; none: any letters, their case ignored. */
+typedef enum {
+  SEARCH_CASE = 1 << 0,         /* the same capitals */
+  SEARCH_WORD = 1 << 1,         /* not a part of a longer word */
+} SearchOptions;
+
+/* Looks for `needle` in the buffer and selects the match.
  *
  * Forward, the search starts after the selection, or at its beginning when
  * `from_selection_start` is set (search while typing: the current match must
@@ -17,6 +23,7 @@
  * Returns FALSE, and leaves the selection alone, when there is no match. */
 gboolean search_find (GtkTextBuffer *buffer,
                       const gchar   *needle,
+                      SearchOptions  options,
                       gboolean       forward,
                       gboolean       from_selection_start,
                       gboolean      *wrapped);
@@ -24,12 +31,13 @@ gboolean search_find (GtkTextBuffer *buffer,
 /* Replace. Each change is one user action, so it is undone in one step.
  *
  * search_replace() replaces the selection if it is a match of `needle`
- * (case ignored, as in the search), then selects the next match. A
+ * (as the search finds it), then selects the next match. A
  * selection that is not a match is left alone: the call only finds the
  * next one, so the first press shows what the second would replace.
  * Returns TRUE if something was replaced. */
 gboolean search_replace (GtkTextBuffer *buffer,
                          const gchar   *needle,
+                         SearchOptions  options,
                          const gchar   *replacement,
                          gboolean      *wrapped);
 
@@ -38,7 +46,18 @@ gboolean search_replace (GtkTextBuffer *buffer,
  * contains `needle` ends. Returns how many were replaced. */
 guint search_replace_all (GtkTextBuffer *buffer,
                           const gchar   *needle,
+                          SearchOptions  options,
                           const gchar   *replacement);
+
+/* How many matches there are, and in `*current` which of them, from 1, is
+ * selected (0: none). It stops after SEARCH_COUNT_MAX, or when it takes too
+ * long to be done while typing: `*more` then. */
+#define SEARCH_COUNT_MAX 9999
+guint search_count (GtkTextBuffer *buffer,
+                    const gchar   *needle,
+                    SearchOptions  options,
+                    guint         *current,
+                    gboolean      *more);
 
 /* What a one-line box cannot hold, as signs: ↵ is a line break, ⇥ a tab,
  * ␍ a carriage return. search_unescape() reads the signs, search_escape()

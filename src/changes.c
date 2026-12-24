@@ -2,6 +2,7 @@
 #include "changes.h"
 
 #include "diff.h"
+#include "editor.h"
 
 #define CONTEXT 3
 
@@ -104,24 +105,34 @@ changes_view_new (const gchar *saved, const gchar *now, gchar **summary)
   GtkTextBuffer *buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
   GPtrArray     *lines = diff_lines (saved, now, CHANGES_MAX);
   GString       *says = g_string_new (NULL);
+  const Palette *page = editor_palette ();
+  gboolean       dark = palette_is_dark (page);
+  gchar         *ground = palette_format (page->page);
+  gchar         *text = palette_format (page->text);
+  gchar         *band = palette_format (page->gutter);
+  gchar         *quiet = palette_format (page->gutter_text);
 
   gtk_text_view_set_editable (GTK_TEXT_VIEW (view), FALSE);
   gtk_text_view_set_cursor_visible (GTK_TEXT_VIEW (view), FALSE);
   gtk_text_view_set_monospace (GTK_TEXT_VIEW (view), TRUE);
   gtk_text_view_set_left_margin (GTK_TEXT_VIEW (view), 6);
   gtk_text_view_set_top_margin (GTK_TEXT_VIEW (view), 6);
-  /* Light colours, whatever the theme: the notepad's page is light. */
-  gtk_text_buffer_create_tag (buffer, "plain", "foreground", "#2e3436",
-                              "paragraph-background", "#fcfbf7", NULL);
-  gtk_text_buffer_create_tag (buffer, "removed", "foreground", "#8f1d1d",
-                              "paragraph-background", "#fbe1df", NULL);
-  gtk_text_buffer_create_tag (buffer, "added", "foreground", "#1d5e20",
-                              "paragraph-background", "#ddf3dc", NULL);
-  gtk_text_buffer_create_tag (buffer, "number", "foreground", "#8a8a8a",
-                              NULL);
-  gtk_text_buffer_create_tag (buffer, "fold", "foreground", "#7a7a7a",
+  /* The colours of the notepad's page, light or dark. */
+  gtk_text_buffer_create_tag (buffer, "plain", "foreground", text,
+                              "paragraph-background", ground, NULL);
+  gtk_text_buffer_create_tag (buffer, "removed", "foreground",
+                              dark ? "#f4bdb8" : "#8f1d1d",
+                              "paragraph-background",
+                              dark ? "#4b2826" : "#fbe1df", NULL);
+  gtk_text_buffer_create_tag (buffer, "added", "foreground",
+                              dark ? "#bfe5bb" : "#1d5e20",
+                              "paragraph-background",
+                              dark ? "#25402a" : "#ddf3dc", NULL);
+  gtk_text_buffer_create_tag (buffer, "number", "foreground",
+                              dark ? "#a0a0a0" : "#707070", NULL);
+  gtk_text_buffer_create_tag (buffer, "fold", "foreground", quiet,
                               "style", PANGO_STYLE_ITALIC,
-                              "paragraph-background", "#f1efe8", NULL);
+                              "paragraph-background", band, NULL);
 
   if (lines == NULL)
     g_string_append_printf (says, "Too many changes to show line by line "
@@ -147,19 +158,23 @@ changes_view_new (const gchar *saved, const gchar *now, gchar **summary)
                                : "; the line break at the end removed");
 
   {
-    /* A light page, as the notepad's, whatever the theme. */
     GtkCssProvider *css = gtk_css_provider_new ();
+    gchar          *style = g_strdup_printf (
+        "textview, textview text { background-color: %s; color: %s; }",
+        ground, text);
 
-    gtk_css_provider_load_from_data (
-        css, "textview, textview text { background-color: #fcfbf7; "
-             "color: #2e3436; }",
-        -1, NULL);
+    gtk_css_provider_load_from_data (css, style, -1, NULL);
+    g_free (style);
     gtk_style_context_add_provider (gtk_widget_get_style_context (view),
                                     GTK_STYLE_PROVIDER (css),
                                     GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref (css);
   }
   gtk_container_add (GTK_CONTAINER (scroller), view);
+  g_free (ground);
+  g_free (text);
+  g_free (band);
+  g_free (quiet);
   if (summary != NULL)
     *summary = g_string_free (says, FALSE);
   else

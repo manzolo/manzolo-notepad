@@ -42,6 +42,15 @@ palette_set (Palette *palette, const PaletteEntry *entry, guint32 color)
 }
 
 gboolean
+palette_is_dark (const Palette *palette)
+{
+  guint32 page = palette->page;
+
+  return (page >> 16 & 0xff) * 299 + (page >> 8 & 0xff) * 587 +
+             (page & 0xff) * 114 < 128 * 1000;
+}
+
+gboolean
 palette_parse (const gchar *text, guint32 *color)
 {
   guint32 value = 0;

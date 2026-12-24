@@ -124,3 +124,41 @@ positions_remember (const gchar *store, const gchar *path, gint line,
   g_free (file);
   return ok;
 }
+
+/* A number of at least 1, too large ones made G_MAXINT; NULL if none. */
+static const gchar *
+read_number (const gchar *text, gint *number)
+{
+  gint64 value = 0;
+
+  if (!g_ascii_isdigit (*text))
+    return NULL;
+  for (; g_ascii_isdigit (*text); text++)
+    value = MIN (value * 10 + (*text - '0'), G_MAXINT);
+  *number = (gint) value;
+  return value > 0 ? text : NULL;
+}
+
+static const gchar *
+skip_spaces (const gchar *text)
+{
+  while (g_ascii_isspace (*text))
+    text++;
+  return text;
+}
+
+gboolean
+position_parse (const gchar *text, gint *line, gint *column)
+{
+  *column = 1;
+  text = read_number (skip_spaces (text), line);
+  if (text == NULL)
+    return FALSE;
+  text = skip_spaces (text);
+  if (*text == '\0')
+    return TRUE;
+  if (*text == ':' || *text == ',')
+    text = skip_spaces (text + 1);
+  text = read_number (text, column);
+  return text != NULL && *skip_spaces (text) == '\0';
+}

@@ -39,7 +39,8 @@ typedef struct {
   GtkWidget *toolbar;
   SearchBar *search;
   GtkWidget *path_label;
-  GtkWidget *position_label;
+  GtkWidget *position_label, *position_button;
+  GtkWidget *go_to, *go_to_entry, *go_to_hint;   /* NULL until asked for */
   GtkWidget *line_ending_label;
   GtkWidget *encoding_label;
   GtkWidget *language_label;
@@ -289,6 +290,8 @@ set_action_enabled (NotepadWindow *w, const gchar *name, gboolean enabled)
 
   g_simple_action_set_enabled (G_SIMPLE_ACTION (action), enabled);
 }
+
+static gboolean can_save_all (NotepadWindow *w);
 
 static void
 update_position (NotepadWindow *w)
@@ -633,6 +636,16 @@ update_window (NotepadWindow *w)
                                          !document_is_read_only (d));
   search_bar_update (w->search, text_shown && !document_is_read_only (d));
   set_action_enabled (w, "find-next", text_shown);
+  set_action_enabled (w, "go-to-line", text_shown);
+  set_action_enabled (w, "save-all", can_save_all (w));
+  set_action_enabled (w, "encoding", text_shown &&
+                                          !document_is_read_only (d));
+  g_simple_action_set_state (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (w->window),
+                                                   "encoding")),
+      g_variant_new_string (document_get_encoding (d) != NULL
+                                ? document_get_encoding (d)
+                                : ""));
   set_action_enabled (w, "find-previous", text_shown);
   set_action_enabled (w, "convert-lf", text_shown &&
                                             !document_is_read_only (d));
@@ -660,6 +673,7 @@ on_document_state_changed (Document *d, gpointer user_data)
   NotepadWindow *w = user_data;
 
   update_tab_label (d);
+  set_action_enabled (w, "save-all", can_save_all (w));
   if (d == current_document (w))
     update_window (w);
 }
@@ -757,32 +771,44 @@ ask (NotepadWindow *w, const gchar *question, const gchar *detail, ...)
   return response;
 }
 
-/* Asks where to open from or save to. Returns NULL if cancelled. */
-static GFile *
-choose_file (NotepadWindow *w, Document *d, gboolean save)
+/* Asks for the files to open, more than one with `several`. A list of
+ * GFile, empty if cancelled: free it with g_slist_free_full(). */
+static GSList *
+choose_to_open (NotepadWindow *w, const gchar *title, gboolean several)
 {
   GtkFileChooserNative *chooser = gtk_file_chooser_native_new (
-      save ? "Save As" : "Open File", GTK_WINDOW (w->window),
-      save ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
-      save ? "_Save" : "_Open", "_Cancel");
+      title, GTK_WINDOW (w->window), GTK_FILE_CHOOSER_ACTION_OPEN, "_Open",
+      "_Cancel");
+  GSList *files = NULL;
+
+  gtk_file_chooser_set_select_multiple (GTK_FILE_CHOOSER (chooser), several);
+  if (gtk_native_dialog_run (GTK_NATIVE_DIALOG (chooser)) ==
+      GTK_RESPONSE_ACCEPT)
+    files = gtk_file_chooser_get_files (GTK_FILE_CHOOSER (chooser));
+  g_object_unref (chooser);
+  return files;
+}
+
+/* Asks where to save. Returns NULL if cancelled. */
+static GFile *
+choose_to_save (NotepadWindow *w, Document *d)
+{
+  GtkFileChooserNative *chooser = gtk_file_chooser_native_new (
+      "Save As", GTK_WINDOW (w->window), GTK_FILE_CHOOSER_ACTION_SAVE,
+      "_Save", "_Cancel");
   GFile *file = NULL;
 
-  if (save)
-    {
-      gtk_file_chooser_set_do_overwrite_confirmation (
-          GTK_FILE_CHOOSER (chooser), TRUE);
-      if (document_get_file (d) != NULL)
-        gtk_file_chooser_set_file (GTK_FILE_CHOOSER (chooser),
-                                   document_get_file (d), NULL);
-      else
-        gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (chooser),
-                                           "Untitled.txt");
-    }
-
+  gtk_file_chooser_set_do_overwrite_confirmation (GTK_FILE_CHOOSER (chooser),
+                                                  TRUE);
+  if (document_get_file (d) != NULL)
+    gtk_file_chooser_set_file (GTK_FILE_CHOOSER (chooser),
+                               document_get_file (d), NULL);
+  else
+    gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (chooser),
+                                       "Untitled.txt");
   if (gtk_native_dialog_run (GTK_NATIVE_DIALOG (chooser)) ==
       GTK_RESPONSE_ACCEPT)
     file = gtk_file_chooser_get_file (GTK_FILE_CHOOSER (chooser));
-
   g_object_unref (chooser);
   return file;
 }
@@ -954,7 +980,7 @@ save_to (NotepadWindow *w, Document *d, GFile *file, gboolean check_disk)
 static gboolean
 save_as (NotepadWindow *w, Document *d)
 {
-  GFile   *file = choose_file (w, d, TRUE);
+  GFile   *file = choose_to_save (w, d);
   gboolean ok;
 
   if (file == NULL)
@@ -1187,7 +1213,7 @@ remove_document (NotepadWindow *w, Document *d, gboolean closed)
       if (document_is_modified (d))
         on_document_activity (d, "Discarded changes to", w);
       on_document_activity (d, "Closed tab", w);
-      if (file != NULL)                 /* File > Open Recent */
+      if (file != NULL)                 /* Recently Closed */
         {
           gchar *path = g_file_get_path (file);
 
@@ -1769,13 +1795,11 @@ static void
 on_open (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
-  GFile         *file = choose_file (w, current_document (w), FALSE);
+  GSList        *files = choose_to_open (w, "Open Files", TRUE), *l;
 
-  if (file != NULL)
-    {
-      notepad_window_open_file (w->window, file);
-      g_object_unref (file);
-    }
+  for (l = files; l != NULL; l = l->next)
+    notepad_window_open_file (w->window, l->data);
+  g_slist_free_full (files, g_object_unref);
 }
 
 /* Compare With…: another file beside the one in front. */
@@ -1784,15 +1808,14 @@ on_compare (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
   Document      *d = current_document (w);
-  GFile         *file;
+  GSList        *files;
 
   if (d == NULL || compare_of (d) != NULL)
     return;
-  file = choose_file (w, d, FALSE);
-  if (file == NULL)
-    return;
-  notepad_window_compare_with (w->window, file);
-  g_object_unref (file);
+  files = choose_to_open (w, "Compare With", FALSE);
+  if (files != NULL)
+    notepad_window_compare_with (w->window, files->data);
+  g_slist_free_full (files, g_object_unref);
 }
 
 /* File > Show Changes…: then save, go back to the file, or go on. */
@@ -1811,6 +1834,44 @@ on_show_changes (GSimpleAction *action, GVariant *parameter,
     save (w, d);
   else if (response == RESPONSE_DISCARD)
     discard_changes (w, d);
+}
+
+static gboolean
+can_save_all (NotepadWindow *w)
+{
+  guint i;
+
+  for (i = 0; i < w->documents->len; i++)
+    if (document_is_modified (g_ptr_array_index (w->documents, i)))
+      return TRUE;
+  return FALSE;
+}
+
+/* File > Save All: each tab with changes, one after the other. What has to
+ * be asked is asked with its tab in front, and a no stops there. */
+static void
+on_save_all (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  GtkNotebook   *notebook = GTK_NOTEBOOK (w->notebook);
+  gint           was = gtk_notebook_get_current_page (notebook);
+  GPtrArray     *documents = g_ptr_array_new ();
+  gboolean       all = TRUE;
+  guint          i;
+
+  for (i = 0; i < w->documents->len; i++)
+    if (document_is_modified (g_ptr_array_index (w->documents, i)))
+      g_ptr_array_add (documents, g_ptr_array_index (w->documents, i));
+  for (i = 0; all && i < documents->len; i++)
+    {
+      Document *d = g_ptr_array_index (documents, i);
+
+      gtk_notebook_set_current_page (notebook, page_num_of (w, d));
+      all = save (w, d);
+    }
+  if (all)
+    gtk_notebook_set_current_page (notebook, was);
+  g_ptr_array_unref (documents);
 }
 
 static void
@@ -2152,7 +2213,7 @@ on_convert_crlf (GSimpleAction *action, GVariant *parameter,
   document_convert_line_endings (current_document (w), FILEIO_EOL_CRLF);
 }
 
-/* ---- File > Open Recent -------------------------------------------------- */
+/* ---- File > Recently Closed --------------------------------------------- */
 
 /* A file of the list: opened, or told gone and taken out of the list. */
 static void
@@ -2447,6 +2508,93 @@ on_previous_tab (GSimpleAction *action, GVariant *parameter,
   switch_tab (user_data, -1);
 }
 
+/* ---- the status bar's buttons ------------------------------------------- */
+
+/* Another encoding for the file: written with the next save. */
+static void
+on_encoding_changed (GSimpleAction *action, GVariant *state,
+                     gpointer user_data)
+{
+  Document *d = current_document (user_data);
+
+  if (g_strcmp0 (document_get_encoding (d),
+                 g_variant_get_string (state, NULL)) == 0)
+    return;
+  document_set_encoding (d, g_variant_get_string (state, NULL));
+  gtk_text_buffer_set_modified (editor_get_buffer (document_get_editor (d)),
+                                TRUE);
+}
+
+static void
+on_go_to_changed (GtkEditable *entry, gpointer user_data)
+{
+  gtk_style_context_remove_class (
+      gtk_widget_get_style_context (GTK_WIDGET (entry)),
+      GTK_STYLE_CLASS_ERROR);
+}
+
+static void
+on_go_to_entered (GtkEntry *entry, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  gint           line, column;
+
+  if (!position_parse (gtk_entry_get_text (entry), &line, &column))
+    {
+      gtk_style_context_add_class (
+          gtk_widget_get_style_context (GTK_WIDGET (entry)),
+          GTK_STYLE_CLASS_ERROR);
+      return;
+    }
+  editor_set_cursor (document_get_editor (d), line, column);
+  editor_scroll_to_cursor (document_get_editor (d));
+  gtk_popover_popdown (GTK_POPOVER (w->go_to));
+  document_grab_focus (d);
+}
+
+/* Search > Go to Line…, or a click on the position: a box over it. */
+static void
+on_go_to_line (GSimpleAction *action, GVariant *parameter, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  GtkTextBuffer *buffer = editor_get_buffer (
+      document_get_editor (current_document (w)));
+  gchar         *hint;
+
+  if (w->go_to == NULL)
+    {
+      GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+      GtkWidget *entry = gtk_entry_new ();
+
+      w->go_to = gtk_popover_new (w->position_button);
+      gtk_popover_set_position (GTK_POPOVER (w->go_to), GTK_POS_TOP);
+      gtk_widget_set_name (entry, "go-to-line");
+      gtk_entry_set_placeholder_text (GTK_ENTRY (entry),
+                                      "Line, or line:column");
+      gtk_entry_set_width_chars (GTK_ENTRY (entry), 22);
+      w->go_to_hint = gtk_label_new ("");
+      gtk_style_context_add_class (
+          gtk_widget_get_style_context (w->go_to_hint), "dim-label");
+      gtk_label_set_xalign (GTK_LABEL (w->go_to_hint), 0.0);
+      g_object_set (box, "margin", 10, NULL);
+      gtk_box_pack_start (GTK_BOX (box), entry, FALSE, FALSE, 0);
+      gtk_box_pack_start (GTK_BOX (box), w->go_to_hint, FALSE, FALSE, 0);
+      gtk_container_add (GTK_CONTAINER (w->go_to), box);
+      gtk_widget_show_all (box);
+      g_signal_connect (entry, "activate", G_CALLBACK (on_go_to_entered), w);
+      g_signal_connect (entry, "changed", G_CALLBACK (on_go_to_changed), w);
+      w->go_to_entry = entry;
+    }
+  hint = g_strdup_printf ("Go to a line, 1 to %d",
+                          gtk_text_buffer_get_line_count (buffer));
+  gtk_label_set_text (GTK_LABEL (w->go_to_hint), hint);
+  g_free (hint);
+  gtk_entry_set_text (GTK_ENTRY (w->go_to_entry), "");
+  gtk_popover_popup (GTK_POPOVER (w->go_to));
+  gtk_widget_grab_focus (w->go_to_entry);
+}
+
 /* ---- the whole screen (F11) ---------------------------------------------- */
 
 static void
@@ -2495,6 +2643,9 @@ static const GActionEntry window_actions[] = {
   { "open", on_open },
   { "save", on_save },
   { "save-as", on_save_as },
+  { "save-all", on_save_all },
+  { "go-to-line", on_go_to_line },
+  { "encoding", NULL, "s", "'UTF-8'", on_encoding_changed },
   { "reload", on_reload },
   { "close-tab", on_close_tab },
   { "compare", on_compare },
@@ -2805,6 +2956,65 @@ build_toolbar (void)
   return toolbar;
 }
 
+/* A field of the status bar that does something: flat, but for the pointer. */
+static GtkWidget *
+status_button (GtkWidget *button, GtkWidget *label, const gchar *tooltip)
+{
+  gtk_container_add (GTK_CONTAINER (button), label);
+  gtk_button_set_relief (GTK_BUTTON (button), GTK_RELIEF_NONE);
+  gtk_widget_set_focus_on_click (button, FALSE);
+  gtk_widget_set_tooltip_text (button, tooltip);
+  gtk_style_context_add_class (gtk_widget_get_style_context (button),
+                               "notepad-status-button");
+  return button;
+}
+
+static GtkWidget *
+status_menu (GtkWidget *label, const gchar *tooltip, GMenu *menu)
+{
+  GtkWidget *button = status_button (gtk_menu_button_new (), label, tooltip);
+
+  gtk_menu_button_set_direction (GTK_MENU_BUTTON (button), GTK_ARROW_UP);
+  gtk_menu_button_set_menu_model (GTK_MENU_BUTTON (button),
+                                  G_MENU_MODEL (menu));
+  g_object_unref (menu);
+  return button;
+}
+
+static GMenu *
+line_endings_menu (void)
+{
+  GMenu *menu = g_menu_new ();
+
+  g_menu_append (menu, "Convert to LF (Unix)", "win.convert-lf");
+  g_menu_append (menu, "Convert to CRLF (Windows)", "win.convert-crlf");
+  return menu;
+}
+
+static GMenu *
+encodings_menu (void)
+{
+  static const gchar *const encodings[] = {
+    "UTF-8", "UTF-8 BOM", FILEIO_UTF16LE, FILEIO_UTF16BE, "WINDOWS-1252",
+    "ISO-8859-15"
+  };
+  GMenu *menu = g_menu_new (), *items = g_menu_new ();
+  gsize  i;
+
+  for (i = 0; i < G_N_ELEMENTS (encodings); i++)
+    {
+      GMenuItem *item = g_menu_item_new (encodings[i], NULL);
+
+      g_menu_item_set_action_and_target (item, "win.encoding", "s",
+                                         encodings[i]);
+      g_menu_append_item (items, item);
+      g_object_unref (item);
+    }
+  g_menu_append_section (menu, "Save the file in", G_MENU_MODEL (items));
+  g_object_unref (items);
+  return menu;
+}
+
 static GtkWidget *
 build_statusbar (NotepadWindow *w)
 {
@@ -2821,9 +3031,6 @@ build_statusbar (NotepadWindow *w)
   gtk_label_set_xalign (GTK_LABEL (w->path_label), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (w->path_label),
                            PANGO_ELLIPSIZE_START);
-  gtk_widget_set_tooltip_text (w->line_ending_label,
-                               "How the lines of the file end");
-  gtk_widget_set_tooltip_text (w->encoding_label, "Encoding of the file");
 
   g_object_set (box, "margin-start", 10, "margin-end", 10, "margin-top", 5,
                 "margin-bottom", 5, NULL);
@@ -2835,18 +3042,21 @@ build_statusbar (NotepadWindow *w)
   gtk_stack_add_named (GTK_STACK (w->status_stack), w->path_label, "path");
   gtk_stack_add_named (GTK_STACK (w->status_stack), w->activity_message,
                        "activity");
-  gtk_style_context_add_class (gtk_widget_get_style_context (w->status_stack),
-                               "notepad-status-field");
-  gtk_style_context_add_class (gtk_widget_get_style_context (w->position_label),
-                               "notepad-status-field");
-  gtk_style_context_add_class (gtk_widget_get_style_context (w->line_ending_label),
-                               "notepad-status-field");
-  gtk_style_context_add_class (gtk_widget_get_style_context (w->encoding_label),
-                               "notepad-status-field");
+  w->position_button = status_button (gtk_button_new (), w->position_label,
+                                      "Go to a line");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (w->position_button),
+                                  "win.go-to-line");
   gtk_box_pack_start (GTK_BOX (box), w->status_stack, TRUE, TRUE, 0);
-  gtk_box_pack_start (GTK_BOX (box), w->position_label, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), w->line_ending_label, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), w->encoding_label, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), w->position_button, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box),
+                      status_menu (w->line_ending_label,
+                                   "How the lines of the file end",
+                                   line_endings_menu ()),
+                      FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box),
+                      status_menu (w->encoding_label, "Encoding of the file",
+                                   encodings_menu ()),
+                      FALSE, FALSE, 0);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->language_label),
                                "notepad-status-field");
   gtk_box_pack_start (GTK_BOX (box), w->language_label, FALSE, FALSE, 0);
@@ -2867,7 +3077,7 @@ build_statusbar (NotepadWindow *w)
 static void
 apply_tab_palette (NotepadWindow *w)
 {
-  const Palette *p = &settings_get ()->colors;
+  const Palette *p = settings_page (settings_get ());
   gchar *css = g_strdup_printf (
       "notebook.notepad-tabs > header > tabs > tab:checked {"
       " color: #%06x; border-bottom-color: #%06x;"

@@ -16,4 +16,8 @@ gboolean positions_remember (const gchar *store, const gchar *path,
 gboolean positions_recall (const gchar *store, const gchar *path,
                            gint *line, gint *column);
 
+/* A place typed by hand: "12", or "12:5" for a column too ("12,5" and "12 5"
+ * are the same). Counted from 1; FALSE for anything else. */
+gboolean position_parse (const gchar *text, gint *line, gint *column);
+
 #endif

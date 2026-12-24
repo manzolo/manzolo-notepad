@@ -42,6 +42,9 @@ guint32 palette_get (const Palette *palette, const PaletteEntry *entry);
 void    palette_set (Palette *palette, const PaletteEntry *entry,
                      guint32 color);
 
+/* Is its page a dark one, to be read in light letters? */
+gboolean palette_is_dark (const Palette *palette);
+
 /* "#rrggbb" (case ignored) to 0xRRGGBB; FALSE for anything else. */
 gboolean palette_parse (const gchar *text, guint32 *color);
 

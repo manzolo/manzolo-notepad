@@ -61,7 +61,7 @@ test_buffer (void)
   g_assert_false (gtk_text_buffer_get_modified (buffer));
   g_assert_false (undo_stack_can_undo (undo));
   g_assert_false (gtk_source_buffer_can_undo (source));
-  g_assert_false (gtk_source_buffer_get_highlight_matching_brackets (source));
+  g_assert_true (gtk_source_buffer_get_highlight_matching_brackets (source));
   g_assert_cmpint (gtk_source_buffer_get_max_undo_levels (source), ==, 0);
   syntax_configure (buffer, "test.c", 0, FALSE, FALSE);
   g_assert_cmpstr (syntax_label (buffer), ==, "C");

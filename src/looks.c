@@ -39,10 +39,40 @@ mix (guint32 ground, guint32 colour, guint percent)
   return mixed;
 }
 
+static Palette
+dark_palette (const Look *look)
+{
+  static const Palette warm = {
+    .page = 0x23211d, .text = 0xe6e1d5, .gutter = 0x2d2a25,
+    .gutter_text = 0x9f998b, .gutter_line = 0x403c34,
+    .current_line = 0x302d27, .selection = 0x36536e,
+    .selection_text = 0xf7f4ea, .column = 0x7a5a20, .column_text = 0xfffaf0,
+  };
+  const guint32 ground = 0x1b1c1e;
+  Palette       p;
+
+  if (look->accent == 0)
+    return warm;
+  p.page = mix (ground, look->accent, 8);
+  p.text = 0xe6e6e6;
+  p.current_line = mix (ground, look->accent, 20);
+  p.gutter = mix (ground, look->accent, 17);
+  p.gutter_line = mix (ground, look->accent, 38);
+  p.gutter_text = mix (look->accent, 0xffffff, 55);
+  p.selection = mix (ground, look->accent, 65);
+  p.selection_text = 0xffffff;
+  p.column = mix (look->column, 0x000000, 55);
+  p.column_text = 0xffffff;
+  return p;
+}
+
 Palette
-look_palette (const Look *look)
+look_palette (const Look *look, gboolean dark)
 {
   Palette p = *palette_defaults ();
+
+  if (dark)
+    return dark_palette (look);
 
   if (look->accent == 0)
     return p;
@@ -60,9 +90,9 @@ look_palette (const Look *look)
 }
 
 void
-look_change (Palette *palette, const Look *to, guint own)
+look_change (Palette *palette, const Look *to, gboolean dark, guint own)
 {
-  Palette after = look_palette (to);
+  Palette after = look_palette (to, dark);
   guint   i;
 
   for (i = 0; i < palette_n_entries; i++)
@@ -72,9 +102,9 @@ look_change (Palette *palette, const Look *to, guint own)
 }
 
 guint
-look_own_colors (const Palette *palette, const Look *look)
+look_own_colors (const Palette *palette, const Look *look, gboolean dark)
 {
-  Palette its = look_palette (look);
+  Palette its = look_palette (look, dark);
   guint   i, own = 0;
 
   for (i = 0; i < palette_n_entries; i++)
@@ -112,9 +142,6 @@ look_css (const Look *look)
       "  background: mix(@theme_bg_color, @theme_selected_bg_color, 0.44); }"
       "notebook.notepad-tabs > header > tabs > tab:checked {"
       "  box-shadow: inset 0 2px @theme_selected_bg_color; }"
-      ".notepad-status-field { box-shadow: none;"
-      "  border-color: alpha(@theme_selected_bg_color, 0.35);"
-      "  background: mix(@theme_base_color, @theme_selected_bg_color, 0.14); }"
       ".notepad-key { border-color: alpha(@theme_selected_bg_color, 0.55); }",
       look->accent);
 }

@@ -13,10 +13,11 @@ interface is in English.
 ![Four files in tabs, a C file coloured by its syntax](docs/screenshots/tabs.png)
 
 **Tabs, a light page, syntax colours.** Every file in its own tab, line
-numbers, the current line marked; the page stays light even with a dark
-desktop. Code is coloured by its language (here C, with the Kate scheme).
+numbers, the current line marked; the page is light even on a dark
+desktop, until the dark theme is chosen. Code is coloured by its language (here C, with the Kate scheme).
 The status bar has the file's path, the position, the line endings, the
-encoding and the language, each in its own box.
+encoding and the language: a click on the position goes to a line, one on
+the line endings or the encoding changes them.
 
 ![The find and replace bar over the text](docs/screenshots/find-replace.png)
 
@@ -71,8 +72,9 @@ log, the hexadecimal view, full screen (F11) and zoom.
   Meson, Makefile and INI. Save As and reload detect it again. The status
   bar shows the language, or *Plain text* when none is detected. The colour
   scheme is chosen in *Preferences › Appearance › Syntax colours* (Kate by
-  default; also Classic, Tango, Solarized Light), kept as `syntax-scheme`; the
-  palette still controls plain text and the page.
+  default; also Classic, Tango, Solarized Light), kept as `syntax-scheme`; on
+  a dark page each gives way to a dark one (Oblivion, Cobalt, Solarized
+  Dark); the palette still controls plain text and the page.
   Above 1 MiB (file bytes or decoded UTF-8), or 4,096 characters on any line,
   parsing is disabled and the language field says *no colours: too long*.
   Pasting and joining lines enforce the same limits before parsing. After
@@ -100,12 +102,12 @@ log, the hexadecimal view, full screen (F11) and zoom.
   each change with three lines around it and the rest folded; from there
   save, or discard the changes and go back to the file. Closing a tab with
   changes offers it too, before deciding
-- *File › Open Recent*: the files of the tabs closed lately, the last closed
+- *File › Recently Closed*: the files of the tabs closed lately, the last closed
   first (ten at most), shared by every window; Ctrl+Shift+T opens the last
   one again. A file opened again leaves the list, one no longer there is told
   and taken out, and *Clear List* empties it. Kept in
   `~/.local/share/manzolo-notepad/recent.ini`, readable by its owner only
-- *Tools › Format › Indent Document* (Ctrl+Shift+L): the document laid out again, in
+- *Tools › Format › Format Document* (Ctrl+Shift+L): the document laid out again, in
   one step of Undo. JSON is done by the editor itself, with the indent of
   *Preferences › Editing* (a tab, or spaces), strings and numbers as written;
   a broken JSON is told with its line and column and left as it is. Other
@@ -124,7 +126,14 @@ log, the hexadecimal view, full screen (F11) and zoom.
 - Files dragged onto the window open in tabs, wherever they are dropped
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
-- Find (case is ignored), next and previous, going round at the end of the text
+- Find, next and previous, going round at the end of the text; the bar says
+  which match it is and of how many (`3 of 17`). *Aa* tells capitals from
+  small letters, *“ab”* takes whole words only; without them any match goes
+- *Search › Go to Line…* (Ctrl+I, or a click on the position in the status
+  bar): a line, or line and column as `12:5`
+- *File › Save All* (Ctrl+Alt+S) saves every tab of the window with changes;
+  *Open* takes several files at once
+- The bracket that goes with the one at the cursor is lit
 - Replace (Ctrl+H): one match at a time (the first press shows the match,
   the next replaces it and moves on) or all at once, undone in one step.
   Line breaks and tabs can be looked for and put in too: in the boxes they
@@ -217,8 +226,9 @@ log, the hexadecimal view, full screen (F11) and zoom.
   saved as, sixteen a line with the text beside them. Selecting bytes on
   one side marks them on the other: the digits of the characters selected,
   the characters of the digits
-- The page keeps its chosen colours whatever the theme: the dark theme
-  darkens the menus and the bars, not the page
+- The dark theme darkens the page too, and *Show Changes* with it. The dark
+  page has colours of its own, a set for each look: those chosen by hand
+  while it is on are kept apart from the light page's (`[colors-dark]`)
 - A file changed by another program is noticed when the window comes back
   to the front: a bar offers to read it again. And saving never writes over
   such a change without asking: overwrite, reload from disk, or cancel.
@@ -250,7 +260,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
 |---|---|
 | Ctrl+N / Ctrl+Shift+N | New tab / new window |
 | Ctrl+O | Open |
-| Ctrl+S / Ctrl+Shift+S | Save / save as |
+| Ctrl+S / Ctrl+Shift+S / Ctrl+Alt+S | Save / save as / save all |
 | Ctrl+Shift+D | Show the changes not saved yet |
 | Ctrl+Shift+T | Open the tab closed last again |
 | Ctrl+Shift+L | Indent the document (Format) |
@@ -263,6 +273,7 @@ log, the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
 | Ctrl+F | Find |
+| Ctrl+I | Go to a line |
 | Ctrl+H | Replace |
 | Alt+drag / Alt+Shift+arrows | Column selection |
 | Ctrl+G or F3 / Ctrl+Shift+G or Shift+F3 | Next / previous match |
@@ -393,7 +404,7 @@ src/undo.c       the undo history of a text buffer
 src/syntax.c     language detection, colours and bounded parsing guards
 src/search.c     find text, and the search bar
 src/history.c    the searches remembered, in ~/.local/share/manzolo-notepad/
-src/recent.c     the files of the tabs closed lately, for File › Open Recent
+src/recent.c     the files of the tabs closed lately, for File › Recently Closed
 src/format.c     Tools › Format: JSON laid out or compact, the other formatters
 src/fileio.c     files, encodings, line endings, the hexadecimal dump
 src/settings.c   the preferences, in ~/.config/manzolo-notepad/settings.ini

@@ -4,6 +4,7 @@
 #define GROUP_VIEW   "view"
 #define GROUP_WINDOW "window"
 #define GROUP_COLORS "colors"
+#define GROUP_DARK_COLORS "colors-dark"
 #define GROUP_FILES  "files"
 #define GROUP_EDIT   "editing"
 #define GROUP_SEARCH "search"
@@ -14,6 +15,10 @@ const gchar *const settings_new_encodings[] = {
 const gchar *const settings_new_line_endings[] = { "LF", "CRLF", NULL };
 const gchar *const settings_syntax_schemes[] = {
   "kate", "classic", "tango", "solarized-light", NULL
+};
+/* One for each of those, in their order. */
+const gchar *const settings_dark_syntax_schemes[] = {
+  "oblivion", "cobalt", "oblivion", "solarized-dark", NULL
 };
 
 static Settings app_settings;
@@ -58,8 +63,8 @@ settings_set_defaults (Settings *s)
   s->width = 800;
   s->height = 600;
   s->look = looks[0].id;
-  s->colors = look_palette (&looks[0]);
-  s->own_colors = 0;
+  s->own_colors = s->own_dark_colors = 0;
+  settings_set_look (s, &looks[0]);
 }
 
 gchar *
@@ -112,22 +117,75 @@ read_choice (GKeyFile *kf, const gchar *group, const gchar *key,
   g_free (text);
 }
 
-/* Each colour that is there and readable; the others stay. */
-static void
-read_colors (GKeyFile *kf, Palette *colors)
+Palette *
+settings_page (Settings *s)
 {
-  guint i;
+  return s->dark_theme ? &s->dark_colors : &s->colors;
+}
+
+guint *
+settings_own_colors (Settings *s)
+{
+  return s->dark_theme ? &s->own_dark_colors : &s->own_colors;
+}
+
+void
+settings_set_look (Settings *s, const Look *look)
+{
+  s->look = look->id;
+  look_change (&s->colors, look, FALSE, s->own_colors);
+  look_change (&s->dark_colors, look, TRUE, s->own_dark_colors);
+}
+
+/* Each colour that is there and readable; the others are the look's.
+ * Returns those chosen by hand: the ones that are not the look's, and the
+ * ones in the list, which may be the look's all the same. */
+static guint
+read_colors (GKeyFile *kf, const gchar *group, const Look *look,
+             gboolean dark, Palette *colors)
+{
+  gchar **list = g_key_file_get_string_list (kf, group, "own", NULL, NULL);
+  guint   i, own;
+
+  *colors = look_palette (look, dark);
 
   for (i = 0; i < palette_n_entries; i++)
     {
-      gchar  *text = g_key_file_get_string (kf, GROUP_COLORS,
-                                            palette_entries[i].key, NULL);
+      gchar  *text = g_key_file_get_string (kf, group, palette_entries[i].key,
+                                            NULL);
       guint32 color;
 
       if (palette_parse (text, &color))
         palette_set (colors, &palette_entries[i], color);
       g_free (text);
     }
+  own = look_own_colors (colors, look, dark);
+  for (i = 0; list != NULL && i < palette_n_entries; i++)
+    if (g_strv_contains ((const gchar *const *) list, palette_entries[i].key))
+      own |= 1u << i;
+  g_strfreev (list);
+  return own;
+}
+
+static void
+write_colors (GKeyFile *kf, const gchar *group, const Palette *colors,
+              guint own)
+{
+  const gchar *list[32];
+  gsize        n = 0;
+  guint        i;
+
+  for (i = 0; i < palette_n_entries; i++)
+    {
+      gchar *text = palette_format (palette_get (colors, &palette_entries[i]));
+
+      g_key_file_set_string (kf, group, palette_entries[i].key, text);
+      g_free (text);
+      if ((own & 1u << i) != 0)
+        list[n++] = palette_entries[i].key;
+    }
+  if (n > 0)
+    g_key_file_set_string_list (kf, group, "own", list, n);
 }
 
 void
@@ -184,24 +242,13 @@ settings_load_from (Settings *s, const gchar *path)
 
         if (look != NULL)
           s->look = look_find (look)->id;
-        s->colors = look_palette (look_find (s->look));
         g_free (look);
       }
-      read_colors (kf, &s->colors);
-      /* One that is not the look's was chosen by hand, and one that is may
-       * have been too: then it is in the list. */
-      s->own_colors = look_own_colors (&s->colors, look_find (s->look));
-      {
-        gchar **own = g_key_file_get_string_list (kf, GROUP_COLORS, "own",
-                                                  NULL, NULL);
-        guint   i;
-
-        for (i = 0; own != NULL && i < palette_n_entries; i++)
-          if (g_strv_contains ((const gchar *const *) own,
-                               palette_entries[i].key))
-            s->own_colors |= 1u << i;
-        g_strfreev (own);
-      }
+      s->own_colors = read_colors (kf, GROUP_COLORS, look_find (s->look),
+                                   FALSE, &s->colors);
+      s->own_dark_colors = read_colors (kf, GROUP_DARK_COLORS,
+                                        look_find (s->look), TRUE,
+                                        &s->dark_colors);
       {
         gchar *family = g_key_file_get_string (kf, GROUP_VIEW, "font-family",
                                                NULL);
@@ -220,7 +267,6 @@ settings_save_to (const Settings *s, const gchar *path)
   GKeyFile *kf = g_key_file_new ();
   gchar    *dir = g_path_get_dirname (path);
   gboolean  ok;
-  guint     i;
 
   g_key_file_set_boolean (kf, GROUP_VIEW, "wrap", s->wrap);
   g_key_file_set_boolean (kf, GROUP_VIEW, "line-numbers", s->line_numbers);
@@ -248,24 +294,8 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_string (kf, GROUP_VIEW, "font-family", s->font_family);
   g_key_file_set_integer (kf, GROUP_WINDOW, "width", s->width);
   g_key_file_set_integer (kf, GROUP_WINDOW, "height", s->height);
-  for (i = 0; i < palette_n_entries; i++)
-    {
-      gchar *text = palette_format (palette_get (&s->colors,
-                                                 &palette_entries[i]));
-
-      g_key_file_set_string (kf, GROUP_COLORS, palette_entries[i].key, text);
-      g_free (text);
-    }
-  {
-    const gchar *own[32];
-    gsize        n = 0;
-
-    for (i = 0; i < palette_n_entries; i++)
-      if ((s->own_colors & 1u << i) != 0)
-        own[n++] = palette_entries[i].key;
-    if (n > 0)
-      g_key_file_set_string_list (kf, GROUP_COLORS, "own", own, n);
-  }
+  write_colors (kf, GROUP_COLORS, &s->colors, s->own_colors);
+  write_colors (kf, GROUP_DARK_COLORS, &s->dark_colors, s->own_dark_colors);
 
   g_mkdir_with_parents (dir, 0700);
   ok = g_key_file_save_to_file (kf, path, NULL);
