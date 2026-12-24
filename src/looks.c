@@ -60,16 +60,28 @@ look_palette (const Look *look)
 }
 
 void
-look_change (Palette *palette, const Look *from, const Look *to)
+look_change (Palette *palette, const Look *to, guint own)
 {
-  Palette before = look_palette (from), after = look_palette (to);
+  Palette after = look_palette (to);
   guint   i;
 
   for (i = 0; i < palette_n_entries; i++)
-    if (palette_get (palette, &palette_entries[i]) ==
-        palette_get (&before, &palette_entries[i]))
+    if ((own & 1u << i) == 0)
       palette_set (palette, &palette_entries[i],
                    palette_get (&after, &palette_entries[i]));
+}
+
+guint
+look_own_colors (const Palette *palette, const Look *look)
+{
+  Palette its = look_palette (look);
+  guint   i, own = 0;
+
+  for (i = 0; i < palette_n_entries; i++)
+    if (palette_get (palette, &palette_entries[i]) !=
+        palette_get (&its, &palette_entries[i]))
+      own |= 1u << i;
+  return own;
 }
 
 /* The accent under the names the theme has for its own, and the parts of the

@@ -34,9 +34,11 @@ void column_insert (GtkTextBuffer *buffer, ColumnRect *rect,
                     const gchar *text);
 
 /* Pastes `text`: one line goes on every line; several lines go one per
- * line, over again from the first when the rectangle has more lines. */
+ * line, over again from the first when the rectangle has more lines. An
+ * empty last line counts only in a `block`, a text that column_get_text()
+ * gave: other text just ends with a line break. */
 void column_paste (GtkTextBuffer *buffer, ColumnRect *rect,
-                   const gchar *text);
+                   const gchar *text, gboolean block);
 
 /* With an empty rectangle, the character before (backspace) or after
  * (delete) the column, on each line that has one; otherwise the same as

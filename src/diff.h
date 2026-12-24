@@ -4,8 +4,9 @@
  * turns the old text into the new one. The lines both texts share at the
  * start and at the end are set aside first, so that a small change in a
  * long text costs little. A line is what comes before a '\n' (a '\r'
- * before it is part of the line); a text that ends with '\n' has no empty
- * last line.
+ * before it is part of the line) or before a '\r' alone, and two lines that
+ * end in a different way are different; a text that ends with a line break
+ * has no empty last line.
  */
 #ifndef MANZOLO_NOTEPAD_DIFF_H
 #define MANZOLO_NOTEPAD_DIFF_H
@@ -22,7 +23,7 @@ typedef struct {
   DiffKind kind;
   gint     old_line;  /* 1 = the first; 0 for an added line */
   gint     new_line;  /* 1 = the first; 0 for a removed line */
-  gchar   *text;      /* without its '\n' */
+  gchar   *text;      /* without its '\n' or its '\r' alone */
 } DiffLine;
 
 /* Every line of both texts, in order: the same ones once, a removed one

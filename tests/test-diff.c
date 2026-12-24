@@ -47,6 +47,44 @@ test_same (void)
   g_ptr_array_unref (lines);
 }
 
+/* The lines of the old Macs, and line ends that differ. */
+static void
+test_line_ends (void)
+{
+  const gchar *const cr[] = { "= a", "- b", "+ c", NULL };
+  const gchar *const converted[] = { "- a", "+ a\r", NULL };
+  const gchar *const to_unix[] = { "- a", "+ a", NULL };
+
+  assert_diff ("a\rb\r", "a\rc\r", cr);
+  assert_diff ("a\r", "a\r\n", converted);
+  assert_diff ("a\r", "a\n", to_unix);
+}
+
+/* Nothing in common, and more than may be shown: said at once. With the
+ * long way it took a hundred megabytes. */
+static void
+test_nothing_in_common (void)
+{
+  GString   *a = g_string_new (NULL), *b = g_string_new (NULL);
+  GPtrArray *lines;
+  gint       i;
+
+  for (i = 0; i < 200000; i++)
+    {
+      g_string_append_printf (a, "old %d\n", i);
+      g_string_append_printf (b, "new %d\n", i);
+    }
+  g_test_timer_start ();
+  g_assert_null (diff_lines (a->str, b->str, 50000));
+  g_assert_cmpfloat (g_test_timer_elapsed (), <, 2.0);
+  /* The same lines in another order are not counted as missing. */
+  lines = diff_lines ("a\nb\nc\n", "c\na\nb\n", 2);
+  g_assert_nonnull (lines);
+  g_ptr_array_unref (lines);
+  g_string_free (a, TRUE);
+  g_string_free (b, TRUE);
+}
+
 static void
 test_changed_line (void)
 {
@@ -195,5 +233,7 @@ main (int argc, char **argv)
   g_test_add_func ("/diff/line-endings", test_line_endings);
   g_test_add_func ("/diff/too-different", test_too_different);
   g_test_add_func ("/diff/random", test_random);
+  g_test_add_func ("/diff/line-ends", test_line_ends);
+  g_test_add_func ("/diff/nothing-in-common", test_nothing_in_common);
   return g_test_run ();
 }

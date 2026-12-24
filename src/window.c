@@ -327,8 +327,11 @@ update_position (NotepadWindow *w)
 /* Changes are written a moment after they stop: a burst of typing is one
  * write. */
 #define SESSION_DELAY_MS 1500
+/* Typing without a pause is written too, this often. */
+#define SESSION_MOST_MS  5000
 
 static guint    session_timer;
+static gint64   session_first;       /* the first change not written yet */
 static gboolean session_frozen;
 static gboolean session_restoring;   /* opening it is not changing it */
 
@@ -345,29 +348,36 @@ session_collect (NotepadWindow *w, Session *session, gboolean in_front)
       GFile    *file = document_get_file (d);
       gchar    *path = file != NULL ? g_file_get_path (file) : NULL;
       gchar    *text = NULL;
+      SessionTab *tab;
 
       if (document_is_pristine (d))
         {
           g_free (path);
           continue;
         }
-      if (document_is_modified (d) || path == NULL)
+      if (path == NULL || document_holds_only_copy (d))
         text = editor_get_text (e);
       if (in_front && d == front)
         session->current = session->tabs->len;
-      session_add (session, path, text, editor_get_cursor_offset (e));
+      tab = session_add (session, path, text, editor_get_cursor_offset (e));
+      if (text != NULL)
+        {
+          tab->etag = g_strdup (document_get_etag (d));
+          tab->encoding = g_strdup (document_get_encoding (d));
+          tab->line_ending = g_strdup (document_get_line_ending (d));
+        }
       g_free (text);
       g_free (path);
     }
 }
 
-void
-notepad_session_save_now (GtkApplication *app)
+static gboolean
+save_session (GtkApplication *app, GError **error)
 {
   GList   *l = gtk_application_get_windows (app);   /* the front one first */
   Session *session;
   gchar   *dir;
-  GError  *error = NULL;
+  gboolean saved;
 
   if (session_timer != 0)
     {
@@ -375,7 +385,7 @@ notepad_session_save_now (GtkApplication *app)
       session_timer = 0;
     }
   if (session_frozen)
-    return;
+    return TRUE;
 
   session = session_new ();
   for (; l != NULL; l = l->next)
@@ -386,13 +396,24 @@ notepad_session_save_now (GtkApplication *app)
         session_collect (w, session, l == gtk_application_get_windows (app));
     }
   dir = session_default_dir ();
-  if (!session_save (session, dir, &error))
-    {
-      g_warning ("Could not keep the session in %s: %s", dir, error->message);
-      g_error_free (error);
-    }
+  saved = session_save (session, dir, error);
+  if (saved)
+    session_clear_adopted ();
   g_free (dir);
   session_free (session);
+  return saved;
+}
+
+void
+notepad_session_save_now (GtkApplication *app)
+{
+  GError *error = NULL;
+
+  if (!save_session (app, &error))
+    {
+      g_warning ("Could not keep the session: %s", error->message);
+      g_error_free (error);
+    }
 }
 
 void
@@ -417,12 +438,19 @@ on_session_timer (gpointer user_data)
 static void
 session_changed (void)
 {
+  gint64 since;
+
   if (session_frozen || session_restoring ||
       g_application_get_default () == NULL)
     return;
   if (session_timer != 0)
     g_source_remove (session_timer);
-  session_timer = g_timeout_add (SESSION_DELAY_MS, on_session_timer, NULL);
+  else
+    session_first = g_get_monotonic_time ();
+  since = (g_get_monotonic_time () - session_first) / 1000;
+  session_timer = g_timeout_add (
+      (guint) CLAMP (SESSION_MOST_MS - since, 0, SESSION_DELAY_MS),
+      on_session_timer, NULL);
 }
 
 static void
@@ -603,7 +631,7 @@ update_window (NotepadWindow *w)
   set_action_enabled (w, "find", text_shown);
   set_action_enabled (w, "replace", text_shown &&
                                          !document_is_read_only (d));
-  search_bar_update (w->search);
+  search_bar_update (w->search, text_shown && !document_is_read_only (d));
   set_action_enabled (w, "find-next", text_shown);
   set_action_enabled (w, "find-previous", text_shown);
   set_action_enabled (w, "convert-lf", text_shown &&
@@ -1054,7 +1082,7 @@ confirm_discard (NotepadWindow *w, Document *d)
   gchar *name, *question;
   gint   response;
 
-  if (!document_is_modified (d))
+  if (!document_holds_only_copy (d))
     return TRUE;
 
   /* Show what the question is about. */
@@ -1063,7 +1091,10 @@ confirm_discard (NotepadWindow *w, Document *d)
       page_num_of (w, d));
 
   name = document_get_name (d);
-  question = g_strdup_printf ("Save the changes to “%s”?", name);
+  question = g_strdup_printf (document_is_modified (d)
+                                  ? "Save the changes to “%s”?"
+                                  : "“%s” is no longer on disk. Save it again?",
+                              name);
   do
     {
       if (has_changes_to_show (d))
@@ -1075,7 +1106,9 @@ confirm_discard (NotepadWindow *w, Document *d)
                         "_Save", RESPONSE_SAVE, NULL);
       else
         response = ask (w, question,
-                        "If you don't save, the changes will be lost.",
+                        document_is_modified (d)
+                            ? "If you don't save, the changes will be lost."
+                            : "If you don't save, its text will be lost.",
                         "_Don't Save", RESPONSE_DISCARD,
                         "_Cancel", GTK_RESPONSE_CANCEL,
                         "_Save", RESPONSE_SAVE, NULL);
@@ -1400,10 +1433,22 @@ on_window_key_press (GtkWidget *widget, GdkEventKey *event,
       (event->state & gtk_accelerator_get_default_mod_mask ()) == 0)
     {
       GtkApplication *app = gtk_window_get_application (GTK_WINDOW (widget));
+      gchar         **actions = app != NULL
+                                    ? gtk_application_get_actions_for_accel (
+                                          app, "F1")
+                                    : NULL;
 
-      if (app != NULL)
-        g_action_group_activate_action (G_ACTION_GROUP (app), "shortcuts",
-                                        NULL);
+      /* What the shortcuts say it does, which may be nothing. */
+      if (actions != NULL && actions[0] != NULL)
+        {
+          if (g_str_has_prefix (actions[0], "app."))
+            g_action_group_activate_action (G_ACTION_GROUP (app),
+                                            actions[0] + 4, NULL);
+          else if (g_str_has_prefix (actions[0], "win."))
+            g_action_group_activate_action (G_ACTION_GROUP (widget),
+                                            actions[0] + 4, NULL);
+        }
+      g_strfreev (actions);
       return TRUE;
     }
   if (event->keyval != GDK_KEY_Escape || !search_bar_is_open (w->search))
@@ -1566,13 +1611,20 @@ accept_files_on_view (NotepadWindow *w, GtkWidget *view)
                     G_CALLBACK (on_view_drag_received), w);
 }
 
+static void
+on_document_save_requested (Document *d, gpointer user_data)
+{
+  save (user_data, d);
+}
+
 /* A new tab with an empty document, brought to the front. */
 static Document *
 add_document (NotepadWindow *w)
 {
   DocumentCallbacks callbacks = {
     on_document_state_changed, on_document_cursor_moved,
-    on_document_reload_requested, w, on_document_activity
+    on_document_reload_requested, w, on_document_activity,
+    on_document_save_requested
   };
   Document  *d = document_new (&callbacks);
   GtkWidget *child = document_get_widget (d);
@@ -2988,7 +3040,8 @@ notepad_window_try_close (GtkWidget *window)
        * changes included; said first, when the preferences ask for it. */
       if (!notepad_window_confirm_unsaved (app))
         return FALSE;
-      notepad_session_save_now (app);
+      if (!notepad_session_save_to_quit (app))
+        return FALSE;
       notepad_session_freeze ();
       destroy_window (w);
       return TRUE;
@@ -3007,6 +3060,7 @@ notepad_window_restore_session (GtkWidget *window)
   NotepadWindow *w = get_data (window);
   gchar         *dir = session_default_dir ();
   Session       *session = session_load (dir);
+  guint          adopted = session_adopt (session, NULL);
   Document      *front = NULL;
   gint           restored = 0;
   guint          i;
@@ -3033,22 +3087,22 @@ notepad_window_restore_session (GtkWidget *window)
               if (tab->text != NULL &&
                   g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
                 document_start_new_file (d, file);
+              /* It cannot be read now: the text comes back without a
+               * name, in this tab. */
               else
-                kept = FALSE;
+                kept = tab->text != NULL;
               g_error_free (error);
             }
         }
-      if (kept && tab->text != NULL && document_is_windowed (d))
-        {
-          /* The file grew too large to be read whole since: the text kept
-           * cannot go in it, and is not lost either. It comes back in a new
-           * tab of its own, without a name, next to the file. */
-          d = add_document (w);
-          editor_replace_text (document_get_editor (d), tab->text);
-        }
-      else if (kept && tab->text != NULL && !document_is_binary (d))
-        /* An edit, so undo goes back to what the file has. */
-        editor_replace_text (document_get_editor (d), tab->text);
+      /* The file grew too large to be read whole since, or is not text any
+       * more: the text kept cannot go in it, and is not lost either. It
+       * comes back in a new tab of its own, without a name, next to it. */
+      if (kept && tab->text != NULL &&
+          (document_is_windowed (d) || document_is_binary (d)))
+        d = add_document (w);
+      if (kept && tab->text != NULL)
+        document_restore_text (d, tab->text, tab->etag, tab->encoding,
+                               tab->line_ending);
       if (kept)
         {
           editor_set_cursor_offset (document_get_editor (d),
@@ -3078,6 +3132,10 @@ notepad_window_restore_session (GtkWidget *window)
     }
   session_free (session);
   g_free (dir);
+  /* Another run's tabs are ours now: written here before they go there. */
+  if (adopted > 0)
+    notepad_session_save_now (
+        GTK_APPLICATION (g_application_get_default ()));
   if (restored > 0)
     {
       gchar *message = g_strdup_printf ("Session restored (%d documents)",
@@ -3197,7 +3255,7 @@ notepad_window_confirm_unsaved (GtkApplication *app)
       if (front == NULL)
         front = w;
       for (i = 0; i < w->documents->len; i++)
-        if (document_is_modified (g_ptr_array_index (w->documents, i)))
+        if (document_holds_only_copy (g_ptr_array_index (w->documents, i)))
           g_ptr_array_add (names, document_get_name (
                                       g_ptr_array_index (w->documents, i)));
     }
@@ -3232,4 +3290,46 @@ notepad_window_confirm_unsaved (GtkApplication *app)
   g_string_free (detail, TRUE);
   g_ptr_array_unref (names);
   return response == RESPONSE_CLOSE;
+}
+
+gboolean
+notepad_session_save_to_quit (GtkApplication *app)
+{
+  GError        *error = NULL;
+  NotepadWindow *front = NULL;
+  gboolean       something = FALSE;
+  gchar         *detail;
+  gint           response;
+  GList         *l;
+  guint          i;
+
+  if (save_session (app, &error))
+    return TRUE;
+  for (l = gtk_application_get_windows (app); l != NULL; l = l->next)
+    {
+      NotepadWindow *w = get_data (l->data);
+
+      if (w == NULL)
+        continue;
+      if (front == NULL)
+        front = w;
+      for (i = 0; i < w->documents->len; i++)
+        something = something || document_holds_only_copy (
+                                     g_ptr_array_index (w->documents, i));
+    }
+  if (!something || front == NULL)
+    {
+      g_warning ("Could not keep the session: %s", error->message);
+      g_error_free (error);
+      return TRUE;
+    }
+  detail = g_strdup_printf (
+      "%s\n\nClosing now would lose it: save it in a file first, with "
+      "Save As, or make room and close again.", error->message);
+  response = ask (front, "The text not saved could not be kept", detail,
+                  "Close _without Saving", RESPONSE_DISCARD,
+                  "_Cancel", GTK_RESPONSE_CANCEL, NULL);
+  g_free (detail);
+  g_error_free (error);
+  return response == RESPONSE_DISCARD;
 }

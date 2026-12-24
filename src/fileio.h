@@ -6,15 +6,13 @@
 
 #define FILEIO_UTF8     "UTF-8"
 #define FILEIO_UTF8_BOM "UTF-8 BOM"
-#define FILEIO_UTF16    "UTF-16"
-/* The two orders of UTF-16, as a large file read a part at a time needs
- * them: only its first part has the byte order mark. */
+/* The two orders of UTF-16. */
 #define FILEIO_UTF16LE  "UTF-16LE"
 #define FILEIO_UTF16BE  "UTF-16BE"
 
 /* Turns the bytes of a file into UTF-8 text. The encoding is guessed: UTF-8
- * (with or without a byte order mark), UTF-16 with a byte order mark, then
- * WINDOWS-1252 and ISO-8859-15. `*encoding` receives the name of the one
+ * (with or without a byte order mark), UTF-16 with a byte order mark (LE or
+ * BE), then WINDOWS-1252 and ISO-8859-15. `*encoding` receives the name of the one
  * that was used. Returns NULL and sets `error` (G_IO_ERROR_INVALID_DATA)
  * for binary data. Free the results with g_free(). */
 gchar *fileio_decode (const gchar  *data,
@@ -57,7 +55,8 @@ gchar *fileio_decode_as (const gchar  *data,
                          const gchar  *encoding,
                          GError      **error);
 
-/* The opposite: UTF-8 text into the bytes of `encoding`. Fails with
+/* The opposite: UTF-8 text into the bytes of `encoding`, with the byte
+ * order mark in UTF-16. Fails with
  * G_CONVERT_ERROR_ILLEGAL_SEQUENCE when the text has characters that the
  * encoding cannot represent. */
 gchar *fileio_encode (const gchar  *text,

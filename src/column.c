@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "column.h"
+#include "fileio.h"
 
 ColumnRect
 column_rect_from_corners (gint line_a, gint col_a, gint line_b, gint col_b)
@@ -124,21 +125,21 @@ column_delete (GtkTextBuffer *buffer, ColumnRect *rect)
 }
 
 void
-column_paste (GtkTextBuffer *buffer, ColumnRect *rect, const gchar *text)
+column_paste (GtkTextBuffer *buffer, ColumnRect *rect, const gchar *text,
+              gboolean block)
 {
-  gchar **lines;
+  gchar  *plain = fileio_convert_line_endings (text, FILEIO_EOL_LF);
+  gchar **lines = g_strsplit (plain, "\n", -1);
   guint   n;
 
-  lines = g_strsplit (text, "\n", -1);
+  g_free (plain);
   n = g_strv_length (lines);
   /* Copied text often ends with a newline: no empty line for it. */
-  if (n > 1 && *lines[n - 1] == '\0')
+  if (!block && n > 1 && *lines[n - 1] == '\0')
     {
       g_free (lines[n - 1]);
       lines[n - 1] = NULL;
     }
-  for (guint i = 0; lines[i] != NULL; i++)
-    g_strdelimit (lines[i], "\r", ' ');
   replace_each (buffer, rect, lines, rect->start_col, rect->end_col);
   g_strfreev (lines);
 }

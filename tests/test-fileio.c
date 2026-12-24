@@ -88,20 +88,23 @@ test_utf16 (void)
   gsize       length = 0;
   gchar      *data, *back, *encoding = NULL;
 
-  assert_decodes (little, 8, "hiè", FILEIO_UTF16);
-  assert_decodes (big, 8, "hiè", FILEIO_UTF16);
+  assert_decodes (little, 8, "hiè", FILEIO_UTF16LE);
+  assert_decodes (big, 8, "hiè", FILEIO_UTF16BE);
 
-  /* The byte order written back is the machine's: check the round trip. */
-  data = fileio_encode ("hiè", FILEIO_UTF16, &length, &error);
+  /* Written back as they were, byte for byte, whatever the machine. */
+  data = fileio_encode ("hiè", FILEIO_UTF16LE, &length, &error);
   g_assert_no_error (error);
-  g_assert_cmpuint (length, ==, 8);
+  g_assert_cmpmem (data, length, little, 8);
   back = fileio_decode (data, length, &encoding, &error);
   g_assert_no_error (error);
   g_assert_cmpstr (back, ==, "hiè");
-  g_assert_cmpstr (encoding, ==, FILEIO_UTF16);
   g_free (data);
   g_free (back);
   g_free (encoding);
+  data = fileio_encode ("hiè", FILEIO_UTF16BE, &length, &error);
+  g_assert_no_error (error);
+  g_assert_cmpmem (data, length, big, 8);
+  g_free (data);
 }
 
 static void

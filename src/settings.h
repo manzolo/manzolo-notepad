@@ -52,6 +52,7 @@ typedef struct {
   gint     height;
   const gchar *look;      /* the id of one of looks[], never NULL */
   Palette  colors;        /* of the page */
+  guint    own_colors;    /* those chosen by hand: see look_change() */
 } Settings;
 
 /* The settings of the running application. */

@@ -59,6 +59,7 @@ settings_set_defaults (Settings *s)
   s->height = 600;
   s->look = looks[0].id;
   s->colors = look_palette (&looks[0]);
+  s->own_colors = 0;
 }
 
 gchar *
@@ -187,6 +188,20 @@ settings_load_from (Settings *s, const gchar *path)
         g_free (look);
       }
       read_colors (kf, &s->colors);
+      /* One that is not the look's was chosen by hand, and one that is may
+       * have been too: then it is in the list. */
+      s->own_colors = look_own_colors (&s->colors, look_find (s->look));
+      {
+        gchar **own = g_key_file_get_string_list (kf, GROUP_COLORS, "own",
+                                                  NULL, NULL);
+        guint   i;
+
+        for (i = 0; own != NULL && i < palette_n_entries; i++)
+          if (g_strv_contains ((const gchar *const *) own,
+                               palette_entries[i].key))
+            s->own_colors |= 1u << i;
+        g_strfreev (own);
+      }
       {
         gchar *family = g_key_file_get_string (kf, GROUP_VIEW, "font-family",
                                                NULL);
@@ -241,6 +256,16 @@ settings_save_to (const Settings *s, const gchar *path)
       g_key_file_set_string (kf, GROUP_COLORS, palette_entries[i].key, text);
       g_free (text);
     }
+  {
+    const gchar *own[32];
+    gsize        n = 0;
+
+    for (i = 0; i < palette_n_entries; i++)
+      if ((s->own_colors & 1u << i) != 0)
+        own[n++] = palette_entries[i].key;
+    if (n > 0)
+      g_key_file_set_string_list (kf, GROUP_COLORS, "own", own, n);
+  }
 
   g_mkdir_with_parents (dir, 0700);
   ok = g_key_file_save_to_file (kf, path, NULL);

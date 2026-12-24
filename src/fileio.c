@@ -29,11 +29,12 @@ fileio_decode (const gchar  *data,
 
   if (has_utf16_bom (data, length))
     {
-      gsize text_length = 0;
+      const gchar *order = (guchar) data[0] == 0xFF ? FILEIO_UTF16LE
+                                                    : FILEIO_UTF16BE;
+      gsize        text_length = 0;
 
-      /* The converter reads the byte order mark and drops it. */
-      text = g_convert (data, length, "UTF-8", "UTF-16", NULL, &text_length,
-                        error);
+      text = g_convert (data + 2, length - 2, "UTF-8", order, NULL,
+                        &text_length, error);
       /* A NUL character is valid UTF-16, but a text buffer would stop at
        * it and the rest would be lost at the next save. */
       if (text != NULL && memchr (text, '\0', text_length) != NULL)
@@ -44,7 +45,7 @@ fileio_decode (const gchar  *data,
           return NULL;
         }
       if (text != NULL && encoding != NULL)
-        *encoding = g_strdup (FILEIO_UTF16);
+        *encoding = g_strdup (order);
       return text;
     }
 
@@ -326,7 +327,24 @@ fileio_encode (const gchar  *text,
       return data;
     }
 
-  /* For UTF-16 the converter writes the byte order mark itself. */
+  if (is_utf16 (encoding))
+    {
+      gsize  n = 0;
+      gchar *units = g_convert (text, text_len, encoding, "UTF-8", NULL, &n,
+                                error);
+      gchar *data;
+
+      if (units == NULL)
+        return NULL;
+      data = g_malloc (n + 2);
+      memcpy (data, g_str_equal (encoding, FILEIO_UTF16LE) ? "\xFF\xFE"
+                                                           : "\xFE\xFF", 2);
+      memcpy (data + 2, units, n);
+      g_free (units);
+      *length = n + 2;
+      return data;
+    }
+
   return g_convert (text, text_len, encoding, "UTF-8", NULL, length, error);
 }
 

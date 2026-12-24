@@ -676,6 +676,10 @@ editor_column_active (Editor *e)
   return e->column_active;
 }
 
+/* The block copied last: pasted, it is as many lines as it was, the empty
+ * ones too. */
+static gchar *copied_block;
+
 gchar *
 editor_column_get_text (Editor *e)
 {
@@ -719,7 +723,8 @@ column_type (Editor *e, const gchar *text, gboolean paste)
     return;
   e->column_editing = TRUE;
   if (paste)
-    column_paste (e->buffer, &r, text);
+    column_paste (e->buffer, &r, text,
+                  g_strcmp0 (text, copied_block) == 0);
   else
     column_insert (e->buffer, &r, text);
   e->column_editing = FALSE;
@@ -956,7 +961,8 @@ on_column_copy (GtkTextView *view, gpointer user_data)
   gtk_clipboard_set_text (gtk_widget_get_clipboard (GTK_WIDGET (view),
                                                     GDK_SELECTION_CLIPBOARD),
                           text, -1);
-  g_free (text);
+  g_free (copied_block);
+  copied_block = text;
   g_signal_stop_emission_by_name (view, "copy-clipboard");
 }
 

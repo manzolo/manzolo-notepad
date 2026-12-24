@@ -42,7 +42,9 @@ guint search_replace_all (GtkTextBuffer *buffer,
 
 /* What a one-line box cannot hold, as signs: ↵ is a line break, ⇥ a tab,
  * ␍ a carriage return. search_unescape() reads the signs, search_escape()
- * writes them. Free with g_free(). */
+ * writes them. A sign that is in the text itself is written with a
+ * backslash before it, and backslashes just before a sign are doubled; any
+ * other backslash is only itself. Free with g_free(). */
 #define SEARCH_SIGN_LINE_BREAK "\u21b5"   /* ↵ */
 #define SEARCH_SIGN_TAB        "\u21e5"   /* ⇥ */
 #define SEARCH_SIGN_RETURN     "\u240d"   /* ␍ */
@@ -67,9 +69,9 @@ GtkWidget *search_bar_get_widget (SearchBar *bar);
 
 /* The editor to search in: the one of the tab now in front. */
 void search_bar_set_editor (SearchBar *bar, Editor *editor);
-/* Its replace buttons follow whether that editor can be changed: called
- * when that changes. */
-void search_bar_update (SearchBar *bar);
+/* Can the text of that editor be changed now? Its replace buttons follow:
+ * called when that changes. */
+void search_bar_update (SearchBar *bar, gboolean can_change);
 
 /* Shows the bar and puts the cursor in it; with `replace`, also the row
  * to replace what is found, otherwise without it. */

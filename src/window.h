@@ -26,6 +26,10 @@ gboolean notepad_window_try_close (GtkWidget *window);
  * The windows do it by themselves, a moment after each change. */
 void notepad_session_save_now (GtkApplication *app);
 
+/* The same before quitting. When it cannot be written and there is text not
+ * saved, says so and asks. TRUE to go on. */
+gboolean notepad_session_save_to_quit (GtkApplication *app);
+
 /* From now on nothing changes the session: the program is quitting, and
  * its windows going away must not empty it. */
 void notepad_session_freeze (void);

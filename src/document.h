@@ -27,6 +27,8 @@ typedef struct {
   /* A completed operation, never cursor movement or typing. */
   void (*activity) (Document *document, const gchar *event,
                     gpointer user_data);
+  /* The user asked, from the bar that says the file is gone, to save. */
+  void (*save_requested) (Document *document, gpointer user_data);
 } DocumentCallbacks;
 
 Document *document_new  (const DocumentCallbacks *callbacks);
@@ -48,6 +50,18 @@ gboolean document_load (Document *document, GFile *file, GError **error);
 /* Makes the document an empty one that will be saved as `file`, which does
  * not exist yet. */
 void document_start_new_file (Document *document, GFile *file);
+
+/* Puts back a text that was not saved in a document just loaded or started,
+ * as an edit of it. `etag` is the version of the file it was made from
+ * (document_get_etag()): if the file is another by now the bar says so, and
+ * saving stops and asks. NULL for what is not known. */
+void document_restore_text (Document *document, const gchar *text,
+                            const gchar *etag, const gchar *encoding,
+                            const gchar *line_ending);
+
+/* The version of the file the text comes from: "" for a document whose file
+ * was not there yet, NULL for one without a file. */
+const gchar *document_get_etag (Document *document);
 
 /* Writes the text to `file`, which becomes the document's file.
  *
@@ -78,6 +92,9 @@ gchar *document_get_name (Document *document);
 gchar *document_get_path (Document *document);
 
 gboolean document_is_modified (Document *document);
+/* The text would be lost with the document: it has changes, or its file is
+ * no longer on disk. Looks at the disk. */
+gboolean document_holds_only_copy (Document *document);
 /* A binary file: hexadecimal view only. */
 gboolean document_is_binary   (Document *document);
 /* Untouched, unnamed and empty: a file can be opened right into it. */

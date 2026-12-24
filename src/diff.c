@@ -12,16 +12,30 @@ typedef struct {
 static void
 lines_split (Lines *l, const gchar *text)
 {
-  gint i;
+  GPtrArray  *line = g_ptr_array_new ();
+  GArray     *hash = g_array_new (FALSE, FALSE, sizeof (guint));
 
-  l->line = g_strsplit (text != NULL ? text : "", "\n", -1);
-  l->n = (gint) g_strv_length (l->line);
-  /* "a\nb\n" splits into "a", "b", "": the last one is no line. */
-  if (l->n > 0 && l->line[l->n - 1][0] == '\0')
-    l->n--;
-  l->hash = g_new (guint, MAX (l->n, 1));
-  for (i = 0; i < l->n; i++)
-    l->hash[i] = g_str_hash (l->line[i]);
+  while (text != NULL && *text != '\0')
+    {
+      const gchar *end = text + strcspn (text, "\r\n");
+      gboolean     cr_alone;
+      gchar       *one;
+      guint        h;
+
+      if (end[0] == '\r' && end[1] == '\n')
+        end++;
+      cr_alone = *end == '\r';
+      one = g_strndup (text, end - text);
+      /* The way it ends is told by the lowest bit. */
+      h = g_str_hash (one) << 1 | (cr_alone ? 1 : 0);
+      g_ptr_array_add (line, one);
+      g_array_append_val (hash, h);
+      text = *end != '\0' ? end + 1 : end;
+    }
+  l->n = (gint) line->len;
+  g_ptr_array_add (line, NULL);
+  l->line = (gchar **) g_ptr_array_free (line, FALSE);
+  l->hash = (guint *) g_array_free (hash, FALSE);
 }
 
 static void
@@ -35,6 +49,39 @@ static gboolean
 same (const Lines *a, gint i, const Lines *b, gint j)
 {
   return a->hash[i] == b->hash[j] && strcmp (a->line[i], b->line[j]) == 0;
+}
+
+/* The lines of each side the other does not have: fewer changes than these
+ * cannot be. They are counted by their hash, so never too many. */
+static guint
+least_changes (const Lines *a, gint from_a, gint to_a,
+               const Lines *b, gint from_b, gint to_b)
+{
+  GHashTable    *count = g_hash_table_new (NULL, NULL);
+  GHashTableIter iter;
+  gpointer       value;
+  guint          least = 0;
+  gint           i;
+
+  for (i = from_a; i < to_a; i++)
+    {
+      gpointer key = GUINT_TO_POINTER (a->hash[i]);
+
+      g_hash_table_insert (count, key, GINT_TO_POINTER (GPOINTER_TO_INT (
+                                           g_hash_table_lookup (count, key)) + 1));
+    }
+  for (i = from_b; i < to_b; i++)
+    {
+      gpointer key = GUINT_TO_POINTER (b->hash[i]);
+
+      g_hash_table_insert (count, key, GINT_TO_POINTER (GPOINTER_TO_INT (
+                                           g_hash_table_lookup (count, key)) - 1));
+    }
+  g_hash_table_iter_init (&iter, count);
+  while (g_hash_table_iter_next (&iter, NULL, &value))
+    least += (guint) ABS (GPOINTER_TO_INT (value));
+  g_hash_table_unref (count);
+  return least;
 }
 
 typedef struct {
@@ -55,11 +102,17 @@ myers (const Lines *a, gint from_a, gint to_a,
   gint      *prev = NULL;
   gint       d, found = -1, x, y, i;
 
+  /* Too different: known before the long way, which would keep much. */
+  if ((guint) (n + m) > max && least_changes (a, from_a, to_a, b, from_b,
+                                              to_b) > max)
+    n = m = -1;
+
   /* For each number of changes d, the furthest x reached on each
-   * diagonal k = x - y; only the d's arrays are kept: d * d in all. */
-  for (d = 0; d <= n + m && (guint) d <= max && found < 0; d++)
+   * diagonal k = x - y. With d changes k is as odd as d: place (k + d) / 2,
+   * d + 1 numbers, all kept to come back along them: d * d / 2 in all. */
+  for (d = 0; n >= 0 && d <= n + m && (guint) d <= max && found < 0; d++)
     {
-      gint *v = g_new0 (gint, 2 * d + 1);
+      gint *v = g_new0 (gint, d + 1);
       gint  k;
 
       for (k = -d; k <= d; k += 2)
@@ -67,17 +120,17 @@ myers (const Lines *a, gint from_a, gint to_a,
           if (d == 0)
             x = 0;
           else if (k == -d ||
-                   (k != d && prev[k - 1 + d - 1] < prev[k + 1 + d - 1]))
-            x = prev[k + 1 + d - 1];          /* down: a line added */
+                   (k != d && prev[(k + d) / 2 - 1] < prev[(k + d) / 2]))
+            x = prev[(k + d) / 2];          /* down: a line added */
           else
-            x = prev[k - 1 + d - 1] + 1;      /* right: a line removed */
+            x = prev[(k + d) / 2 - 1] + 1;      /* right: a line removed */
           y = x - k;
           while (x < n && y < m && same (a, from_a + x, b, from_b + y))
             {
               x++;
               y++;
             }
-          v[k + d] = x;
+          v[(k + d) / 2] = x;
           if (x >= n && y >= m)
             {
               found = d;
@@ -103,11 +156,11 @@ myers (const Lines *a, gint from_a, gint to_a,
       gint        k = x - y, prev_k, prev_x, prev_y;
       Step        step;
 
-      if (k == -d || (k != d && p[k - 1 + d - 1] < p[k + 1 + d - 1]))
+      if (k == -d || (k != d && p[(k + d) / 2 - 1] < p[(k + d) / 2]))
         prev_k = k + 1;
       else
         prev_k = k - 1;
-      prev_x = p[prev_k + d - 1];
+      prev_x = p[(prev_k + d - 1) / 2];
       prev_y = prev_x - prev_k;
       while (x > prev_x && y > prev_y)
         {

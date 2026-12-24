@@ -264,10 +264,12 @@ quit_keeping_session (GtkApplication *app, gboolean ask)
    * waits for an answer. */
   if (ask && !notepad_window_confirm_unsaved (app))
     return;
+  if (!ask)
+    notepad_session_save_now (app);
+  else if (!notepad_session_save_to_quit (app))
+    return;
   /* Closing a window changes the application's list: walk a copy. */
   windows = g_list_copy (gtk_application_get_windows (app));
-
-  notepad_session_save_now (app);
   notepad_session_freeze ();
   for (l = windows; l != NULL; l = l->next)
     notepad_window_try_close (l->data);
@@ -357,6 +359,7 @@ on_color_set (GtkColorButton *button, gpointer user_data)
 
   gtk_color_chooser_get_rgba (GTK_COLOR_CHOOSER (button), &rgba);
   palette_set (&settings_get ()->colors, entry, color_of (&rgba));
+  settings_get ()->own_colors |= 1u << (entry - palette_entries);
   apply_settings_to_windows (user_data);
   save_settings_now ();
 }
@@ -393,6 +396,7 @@ on_colors_response (GtkDialog *dialog, gint response, gpointer user_data)
       return;
     }
   settings_get ()->colors = look_palette (look_find (settings_get ()->look));
+  settings_get ()->own_colors = 0;
   show_colors (g_object_get_data (G_OBJECT (dialog), "grid"));
   apply_settings_to_windows (user_data);
   save_settings_now ();
@@ -1100,7 +1104,7 @@ on_look_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
   Settings   *s = settings_get ();
   const Look *look = look_find (g_variant_get_string (state, NULL));
 
-  look_change (&s->colors, look_find (s->look), look);
+  look_change (&s->colors, look, s->own_colors);
   s->look = look->id;
   g_simple_action_set_state (action, g_variant_new_string (look->id));
   apply_look ();

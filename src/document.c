@@ -145,17 +145,24 @@ fill_hex_view (Document *d)
       gchar  *text = editor_get_text (d->editor);
       GError *error = NULL;
 
-      /* The bytes that saving would write. If the text does not fit the
-       * encoding, the bytes of the text as it is in memory. */
+      /* The bytes that saving would write. A text that does not fit the
+       * encoding has none: saving would stop too. */
       encoded = fileio_encode (text, d->encoding, &length, &error);
       if (encoded == NULL)
         {
+          gchar *note = g_strdup_printf (
+              "There are no bytes to show: this text has characters that\n"
+              "%s cannot hold (%s).\n",
+              d->encoding, error->message);
+
+          gtk_text_buffer_set_text (buffer, note, -1);
+          d->hex_shown = 0;
+          g_free (note);
           g_clear_error (&error);
-          encoded = text;
-          length = strlen (text);
+          g_free (text);
+          return;
         }
-      else
-        g_free (text);
+      g_free (text);
       data = (const guchar *) encoded;
     }
 
@@ -304,12 +311,10 @@ on_info_bar_response (GtkInfoBar *bar, gint response, gpointer user_data)
   gtk_widget_hide (d->info_bar);
   if (response == GTK_RESPONSE_APPLY)
     {
-      /* The window's own Save: the same checks and messages as Ctrl+S. */
-      GtkWidget *window = gtk_widget_get_toplevel (d->info_bar);
-
-      if (G_IS_ACTION_GROUP (window))
-        g_action_group_activate_action (G_ACTION_GROUP (window), "save",
-                                        NULL);
+      /* The window's own Save, of this document: in a comparison the one
+       * in front may be the other. */
+      if (d->callbacks.save_requested != NULL)
+        d->callbacks.save_requested (d, d->callbacks.user_data);
     }
   else if (d->info_gone)
     d->gone_dismissed = TRUE;
@@ -489,8 +494,7 @@ show_window (Document *d, guint64 offset, GError **error)
       set_string (&d->encoding, "Binary");
     }
   else
-    set_string (&d->encoding, fileio_unit_size (d->window_encoding) == 2
-                                  ? FILEIO_UTF16 : d->window_encoding);
+    set_string (&d->encoding, d->window_encoding);
   editor_set_text (d->editor, text);
   set_string (&d->line_ending, fileio_detect_line_ending (text));
   set_long_lines (d, text);
@@ -750,6 +754,42 @@ document_start_new_file (Document *d, GFile *file)
   document_set_hex_view (d, FALSE);
 }
 
+void
+document_restore_text (Document *d, const gchar *text, const gchar *etag,
+                       const gchar *encoding, const gchar *line_ending)
+{
+  gchar *loaded = editor_get_text (d->editor);
+
+  /* An edit, so undo goes back to what the file has. The same text (the
+   * file is back on disk) is none. */
+  if (!g_str_equal (loaded, text))
+    editor_replace_text (d->editor, text);
+  g_free (loaded);
+  if (encoding != NULL)
+    set_string (&d->encoding, encoding);
+  if (line_ending != NULL)
+    set_string (&d->line_ending, line_ending);
+
+  if (etag != NULL && d->file != NULL && !d->not_on_disk &&
+      g_strcmp0 (etag, d->etag) != 0)
+    {
+      g_clear_pointer (&d->etag, g_free);
+      if (*etag == '\0')
+        d->not_on_disk = TRUE;          /* made by another program since */
+      else
+        d->etag = g_strdup (etag);
+      show_info_bar (d, FALSE);
+    }
+  update_syntax (d);
+  notify_state (d);
+}
+
+const gchar *
+document_get_etag (Document *d)
+{
+  return d->not_on_disk ? "" : d->etag;
+}
+
 gboolean
 document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
 {
@@ -850,6 +890,15 @@ gboolean
 document_is_modified (Document *d)
 {
   return gtk_text_buffer_get_modified (editor_get_buffer (d->editor));
+}
+
+gboolean
+document_holds_only_copy (Document *d)
+{
+  if (document_is_modified (d))
+    return TRUE;
+  return d->file != NULL && !d->not_on_disk && !d->windowed &&
+         d->binary == NULL && !g_file_query_exists (d->file, NULL);
 }
 
 gboolean

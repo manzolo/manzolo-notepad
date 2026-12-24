@@ -314,14 +314,41 @@ test_looks (void)
       /* there with a colour of one's own, and back */
       mine = *palette_defaults ();
       mine.text = 0x123456;
-      look_change (&mine, &looks[0], look);
+      look_change (&mine, look, 1u << 1);
       g_assert_cmphex (mine.text, ==, 0x123456);
       g_assert_cmphex (mine.page, ==, p.page);
       g_assert_cmphex (mine.gutter_line, ==, p.gutter_line);
-      look_change (&mine, look, &looks[0]);
+      look_change (&mine, &looks[0], 1u << 1);
       g_assert_cmphex (mine.text, ==, 0x123456);
       g_assert_cmphex (mine.page, ==, palette_defaults ()->page);
     }
+  /* A colour chosen that is also another look's stays, through that look
+   * and through the settings file. */
+  {
+    const Look *ocean = look_find ("ocean"), *sage = look_find ("sage");
+    gchar      *path = temp_path ();
+    Settings    s, back;
+
+    settings_set_defaults (&s);
+    s.colors.page = look_palette (ocean).page;
+    s.own_colors = 1u << 0;
+    look_change (&s.colors, ocean, s.own_colors);
+    s.look = ocean->id;
+    g_assert_true (settings_save_to (&s, path));
+    settings_set_defaults (&back);
+    settings_load_from (&back, path);
+    g_assert_cmpuint (back.own_colors, ==, 1u << 0);
+    look_change (&back.colors, sage, back.own_colors);
+    g_assert_cmphex (back.colors.page, ==, look_palette (ocean).page);
+    g_assert_cmphex (back.colors.gutter, ==, look_palette (sage).gutter);
+    /* 0.18.0 did not write the list: what is not the look's is one's own. */
+    g_assert_true (g_file_set_contents (
+        path, "[view]\nlook=sage\n[colors]\ntext=#123456\n", -1, NULL));
+    settings_set_defaults (&back);
+    settings_load_from (&back, path);
+    g_assert_cmpuint (back.own_colors, ==, 1u << 1);
+    remove_temp (path);
+  }
   g_assert_true (look_find ("mauve") == &looks[0]);
   g_assert_true (look_find (NULL) == &looks[0]);
 }

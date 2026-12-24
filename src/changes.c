@@ -93,7 +93,7 @@ fill (GtkTextBuffer *buffer, const GPtrArray *lines)
 static gboolean
 ends_with_newline (const gchar *text)
 {
-  return text != NULL && *text != '\0' && g_str_has_suffix (text, "\n");
+  return text != NULL && *text != '\0' && (g_str_has_suffix (text, "\n") || g_str_has_suffix (text, "\r"));
 }
 
 GtkWidget *

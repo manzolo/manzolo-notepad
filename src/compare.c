@@ -10,6 +10,7 @@ struct _Compare {
   gint             active;      /* 0 or 1 */
   gboolean         syncing;     /* moving the other side: not to answer */
   gulong           focus[2];
+  gulong           inside[2];
   gulong           moved[2][2]; /* [side][vertical, sideways] */
   guint            first_sync;  /* idle: once both are laid out */
   CompareCallbacks callbacks;
@@ -122,12 +123,9 @@ show_active (Compare *c)
     }
 }
 
-static gboolean
-on_focus_in (GtkWidget *view, GdkEvent *event, gpointer user_data)
+static void
+make_active (Compare *c, gint side)
 {
-  Compare *c = user_data;
-  gint     side = view == GTK_WIDGET (view_of (c->side[0])) ? 0 : 1;
-
   if (side != c->active)
     {
       c->active = side;
@@ -135,7 +133,27 @@ on_focus_in (GtkWidget *view, GdkEvent *event, gpointer user_data)
       if (c->callbacks.active_changed != NULL)
         c->callbacks.active_changed (c, c->callbacks.user_data);
     }
+}
+
+static gboolean
+on_focus_in (GtkWidget *view, GdkEvent *event, gpointer user_data)
+{
+  Compare *c = user_data;
+
+  make_active (c, view == GTK_WIDGET (view_of (c->side[0])) ? 0 : 1);
   return FALSE;
+}
+
+/* The keyboard goes anywhere in a side: its hexadecimal view and the
+ * buttons of its bars too. */
+static void
+on_focus_child (GtkContainer *side, GtkWidget *child, gpointer user_data)
+{
+  Compare *c = user_data;
+
+  if (child != NULL)
+    make_active (c, GTK_WIDGET (side) == document_get_widget (c->side[0]) ? 0
+                                                                          : 1);
 }
 
 static void
@@ -220,6 +238,9 @@ compare_new (Document *left, Document *right,
 
       c->focus[i] = g_signal_connect (view_of (c->side[i]), "focus-in-event",
                                       G_CALLBACK (on_focus_in), c);
+      c->inside[i] = g_signal_connect (document_get_widget (c->side[i]),
+                                       "set-focus-child",
+                                       G_CALLBACK (on_focus_child), c);
       c->moved[i][0] = g_signal_connect (adjustment_of (c->side[i], TRUE),
                                          "value-changed",
                                          G_CALLBACK (on_scrolled), c);
@@ -259,6 +280,7 @@ compare_free (Compare *c)
       GtkWidget *widget = document_get_widget (c->side[i]);
 
       g_signal_handler_disconnect (view_of (c->side[i]), c->focus[i]);
+      g_signal_handler_disconnect (widget, c->inside[i]);
       g_signal_handler_disconnect (adjustment_of (c->side[i], TRUE),
                                    c->moved[i][0]);
       g_signal_handler_disconnect (adjustment_of (c->side[i], FALSE),

@@ -122,15 +122,43 @@ test_paste (void)
 
   /* As many lines as the rectangle: one each. The trailing newline of the
    * copied text adds no line. */
-  column_paste (buffer, &r, "1.\n2.\n3.\n4.\n");
+  column_paste (buffer, &r, "1.\n2.\n3.\n4.\n", FALSE);
   assert_text (buffer, "1.alpha one\n2.be\n3.gamma two\n4.delta six");
   g_assert_cmpint (r.start_col, ==, 2);
 
   /* Fewer lines: over again from the first. */
-  column_paste (buffer, &r, "a\nbb");
+  column_paste (buffer, &r, "a\nbb", FALSE);
   assert_text (buffer, "1.aalpha one\n2.bbbe\n3.agamma two\n4.bbdelta six");
   g_assert_cmpint (r.start_col, ==, 4);
   g_object_unref (buffer);
+}
+
+/* The line breaks of Windows are line breaks; the empty last line of a
+ * block is a line, that of any other text is not. */
+static void
+test_paste_line_ends (void)
+{
+  static const struct {
+    const gchar *text;
+    gboolean     block;
+    const gchar *expected;
+  } cases[] = {
+    { "A\r\nB", FALSE, "A1\nB2" },
+    { "A\r\nB\r\n", FALSE, "A1\nB2" },
+    { "A\n", FALSE, "A1\nA2" },
+    { "A\n", TRUE, "A1\n2" },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      GtkTextBuffer *buffer = new_buffer ("x1\nx2");
+      ColumnRect     r = column_rect_from_corners (0, 0, 1, 1);
+
+      column_paste (buffer, &r, cases[i].text, cases[i].block);
+      assert_text (buffer, cases[i].expected);
+      g_object_unref (buffer);
+    }
 }
 
 /* Copy then paste moves a column of text somewhere else unchanged. */
@@ -143,7 +171,7 @@ test_copy_paste_round_trip (void)
 
   column_delete (buffer, &r);
   r = column_rect_from_corners (0, 0, 1, 0);
-  column_paste (buffer, &r, copied);
+  column_paste (buffer, &r, copied, TRUE);
   assert_text (buffer, "12ab\n34cd\n");
   g_free (copied);
   g_object_unref (buffer);
@@ -212,6 +240,7 @@ main (int argc, char *argv[])
                    test_insert_pads_short_lines);
   g_test_add_func ("/column/insert-replaces", test_insert_replaces);
   g_test_add_func ("/column/paste", test_paste);
+  g_test_add_func ("/column/paste-line-ends", test_paste_line_ends);
   g_test_add_func ("/column/copy-paste-round-trip",
                    test_copy_paste_round_trip);
   g_test_add_func ("/column/backspace-and-delete", test_backspace_and_delete);

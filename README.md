@@ -87,7 +87,9 @@ log, the hexadecimal view, full screen (F11) and zoom.
   the close button or by the computer shutting down, open again at the next
   start, with their changes not saved and the documents never saved. Their
   text is kept aside (in `~/.local/share/manzolo-notepad/session/`) a
-  moment after each change, so even a crash loses a second at most; they
+  moment after each change (at least every five seconds while typing), so
+  even a crash loses a few seconds at most; a file that changed or went
+  meanwhile is told, never written over in silence; they
   stay documents to be saved, with their `*`. Only closing a tab, which asks
   first, lets one go. Starting with a file opens it next to them. Closing
   the window or quitting with unsaved changes says so first, naming them,
@@ -128,7 +130,8 @@ log, the hexadecimal view, full screen (F11) and zoom.
   Line breaks and tabs can be looked for and put in too: in the boxes they
   show as `↵` and `⇥` (and `␍` a carriage return), and are typed with
   Ctrl+Enter and Ctrl+Shift+Enter, or from the right button. Selected text
-  goes in the box with them already there. Esc closes the bar, from its
+  goes in the box with them already there. The signs themselves are looked
+  for with a backslash before them (`\↵`). Esc closes the bar, from its
   boxes or from the text
 - Searches remembered: the last 20 searched for and the last 20 replacements,
   most recent first. Up and Down in the boxes go through them and back to

@@ -231,6 +231,10 @@ test_escapes (void)
     { "⇥|␍↵", "\t|\r\n" },
     { "C:\\new", "C:\\new" },       /* a backslash is a backslash */
     { "→ ↳ stay", "→ ↳ stay" },     /* other arrows are text */
+    { "\\↵ \\⇥ \\␍", "↵ ⇥ ␍" },     /* the signs themselves */
+    { "end\\\\↵", "end\\\n" },      /* a backslash, then a line break */
+    { "\\\\\\↵", "\\↵" },         /* a backslash, then the sign */
+    { "\\\\x\\", "\\\\x\\" },
     { "", "" },
   };
   gsize i;

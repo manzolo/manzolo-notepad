@@ -10,6 +10,7 @@
 
 struct _SearchBar {
   Editor    *editor;
+  gboolean   can_change; /* said by the window: search_bar_update() */
   GtkWidget *bar;       /* GtkSearchBar */
   GtkWidget *entry;
   GtkWidget *status;
@@ -175,11 +176,12 @@ on_box_changed (GtkEditable *editable, gpointer user_data)
 }
 
 /* Can the text of the editor be changed? A large file is shown read-only,
- * and the replace row, open from another tab, must not change it. */
+ * the hexadecimal view hides the text, and the replace row, open from
+ * before, must not change it. */
 static gboolean
 can_replace (SearchBar *sb)
 {
-  return sb->editor != NULL &&
+  return sb->editor != NULL && sb->can_change &&
          gtk_text_view_get_editable (editor_get_view (sb->editor));
 }
 
@@ -193,44 +195,86 @@ show_status (SearchBar *sb, const gchar *message)
                                                                    : NULL);
 }
 
-static gchar *
-swap_all (const gchar *text, const gchar *const *from, const gchar *const *to)
+static const gchar *const signs[] = {
+  SEARCH_SIGN_LINE_BREAK, SEARCH_SIGN_TAB, SEARCH_SIGN_RETURN, NULL
+};
+static const gchar meanings[] = { '\n', '\t', '\r' };
+
+/* Which sign `text` starts with, or -1. */
+static gint
+sign_at (const gchar *text)
+{
+  gint i;
+
+  for (i = 0; signs[i] != NULL; i++)
+    if (g_str_has_prefix (text, signs[i]))
+      return i;
+  return -1;
+}
+
+static void
+append_backslashes (GString *out, gsize n)
+{
+  while (n-- > 0)
+    g_string_append_c (out, '\\');
+}
+
+gchar *
+search_unescape (const gchar *text)
 {
   GString *out = g_string_new (NULL);
 
   while (*text != '\0')
     {
-      gsize i;
-      gboolean swapped = FALSE;
+      gsize n = strspn (text, "\\");
+      gint  sign = sign_at (text + n);
 
-      for (i = 0; from[i] != NULL && !swapped; i++)
-        if (g_str_has_prefix (text, from[i]))
-          {
-            g_string_append (out, to[i]);
-            text += strlen (from[i]);
-            swapped = TRUE;
-          }
-      if (!swapped)
+      text += n;
+      append_backslashes (out, sign < 0 ? n : n / 2);
+      if (sign >= 0)
+        {
+          if (n % 2 == 1)
+            g_string_append (out, signs[sign]);
+          else
+            g_string_append_c (out, meanings[sign]);
+          text += strlen (signs[sign]);
+        }
+      else if (*text != '\0')
         g_string_append_c (out, *text++);
     }
   return g_string_free (out, FALSE);
 }
 
-static const gchar *const signs[] = {
-  SEARCH_SIGN_LINE_BREAK, SEARCH_SIGN_TAB, SEARCH_SIGN_RETURN, NULL
-};
-static const gchar *const meanings[] = { "\n", "\t", "\r", NULL };
-
-gchar *
-search_unescape (const gchar *text)
-{
-  return swap_all (text, signs, meanings);
-}
-
 gchar *
 search_escape (const gchar *text)
 {
-  return swap_all (text, meanings, signs);
+  GString *out = g_string_new (NULL);
+
+  while (*text != '\0')
+    {
+      gsize        n = strspn (text, "\\");
+      gint         sign = sign_at (text + n);
+      const gchar *meant;
+
+      text += n;
+      meant = *text != '\0' ? memchr (meanings, *text, sizeof meanings) : NULL;
+      append_backslashes (out, sign >= 0       ? 2 * n + 1
+                               : meant != NULL ? 2 * n
+                                               : n);
+      if (sign >= 0)
+        {
+          g_string_append (out, signs[sign]);
+          text += strlen (signs[sign]);
+        }
+      else if (meant != NULL)
+        {
+          g_string_append (out, signs[meant - meanings]);
+          text++;
+        }
+      else if (*text != '\0')
+        g_string_append_c (out, *text++);
+    }
+  return g_string_free (out, FALSE);
 }
 
 /* What a box of the bar asks for: its text, with the signs read. Free
@@ -551,7 +595,7 @@ on_replace (GtkWidget *widget, gpointer user_data)
 
   if (!can_replace (sb))
     {
-      set_status (sb, "This file is read-only", TRUE);
+      set_status (sb, "The text cannot be changed here", TRUE);
       return;
     }
   if (*gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
@@ -583,7 +627,7 @@ on_replace_all (GtkWidget *widget, gpointer user_data)
 
   if (!can_replace (sb))
     {
-      set_status (sb, "This file is read-only", TRUE);
+      set_status (sb, "The text cannot be changed here", TRUE);
       return;
     }
   if (*gtk_entry_get_text (GTK_ENTRY (sb->entry)) == '\0')
@@ -611,6 +655,7 @@ search_bar_new (Editor *editor)
 
   ensure_history ();
   sb->editor = editor;
+  sb->can_change = TRUE;
   sb->find_step = sb->replace_step = -1;
   sb->bar = gtk_search_bar_new ();
   sb->entry = gtk_search_entry_new ();
@@ -729,16 +774,17 @@ void
 search_bar_set_editor (SearchBar *sb, Editor *editor)
 {
   sb->editor = editor;
-  search_bar_update (sb);
+  search_bar_update (sb, sb->can_change);
 }
 
 void
-search_bar_update (SearchBar *sb)
+search_bar_update (SearchBar *sb, gboolean can_change)
 {
   gboolean allowed;
 
   if (sb == NULL)
     return;
+  sb->can_change = can_change;
   allowed = can_replace (sb);
   gtk_widget_set_sensitive (sb->replace_button, allowed);
   gtk_widget_set_sensitive (sb->replace_all_button, allowed);

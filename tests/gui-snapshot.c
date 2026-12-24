@@ -21,6 +21,7 @@
 #include "document.h"
 #include "positions.h"
 #include "editor.h"
+#include "fileio.h"
 #include "session.h"
 #include "settings.h"
 #include "shortcuts.h"
@@ -1309,6 +1310,222 @@ static gboolean
 question_was_about (const gchar *words)
 {
   return dialog_question != NULL && strstr (dialog_question, words) != NULL;
+}
+
+/* ---- nothing typed is lost ---------------------------------------------- */
+
+static Document *
+front_of (GtkWidget *a_window)
+{
+  return notepad_window_get_current_document (a_window);
+}
+
+static gchar *
+text_of (Document *d)
+{
+  return editor_get_text (document_get_editor (d));
+}
+
+static gboolean
+bar_shown (Document *d)
+{
+  return gtk_widget_get_visible (find_descendant (document_get_widget (d),
+                                                  GTK_TYPE_INFO_BAR));
+}
+
+/* A window on a session of one tab: `text` not saved, made from `etag` of
+ * the file `path`. */
+static GtkWidget *
+restored_window (const gchar *path, const gchar *text, const gchar *etag,
+                 gint expected)
+{
+  gchar      *dir = session_default_dir ();
+  Session    *session = session_new ();
+  SessionTab *tab = session_add (session, path, text, 0);
+  GtkWidget  *again = notepad_window_new (app);
+
+  tab->etag = g_strdup (etag);
+  tab->encoding = g_strdup ("UTF-8 BOM");
+  tab->line_ending = g_strdup ("CRLF");
+  CHECK (session_save (session, dir, NULL));
+  session_free (session);
+  g_free (dir);
+  CHECK (notepad_window_restore_session (again) == expected);
+  return again;
+}
+
+static gboolean
+type_a_letter (gpointer user_data)
+{
+  GtkTextBuffer *b = user_data;
+  GtkTextIter    end;
+
+  gtk_text_buffer_get_end_iter (b, &end);
+  gtk_text_buffer_insert (b, &end, "x", 1);
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+check_nothing_is_lost (void)
+{
+  gchar     *path = g_build_filename (g_get_tmp_dir (), "notepad-kept.txt",
+                                      NULL);
+  gchar     *dir = session_default_dir (), *etag, *t, *raw;
+  GFile     *file = g_file_new_for_path (path);
+  GError    *error = NULL;
+  GtkWidget *again;
+  Document  *d;
+  Session   *session;
+
+  /* The file did not change: no bar, saved without a question; encoding and
+   * line ends are those of the text kept. */
+  write_as_another_program (path, "on disk\n");
+  etag = fileio_query_etag (file);
+  again = restored_window (path, "mine\r\n", etag, 1);
+  d = front_of (again);
+  CHECK (!bar_shown (d) && document_is_modified (d));
+  CHECK (g_strcmp0 (document_get_encoding (d), "UTF-8 BOM") == 0);
+  CHECK (g_strcmp0 (document_get_line_ending (d), "CRLF") == 0);
+  CHECK (document_save (d, file, TRUE, NULL));
+  CHECK (g_file_get_contents (path, &raw, NULL, NULL) &&
+         g_str_equal (raw, "\xEF\xBB\xBFmine\r\n"));
+  g_free (raw);
+  gtk_widget_destroy (again);
+
+  /* It changed meanwhile: the bar says so, and saving stops. */
+  write_as_another_program (path, "of another program\n");
+  again = restored_window (path, "mine\n", etag, 1);
+  d = front_of (again);
+  t = text_of (d);
+  CHECK (g_str_equal (t, "mine\n") && bar_shown (d));
+  g_free (t);
+  CHECK (!document_save (d, file, TRUE, &error));
+  CHECK (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG));
+  g_clear_error (&error);
+  gtk_widget_destroy (again);
+  /* The same when there was no file, and now there is. */
+  again = restored_window (path, "mine\n", "", 1);
+  CHECK (bar_shown (front_of (again)));
+  CHECK (!document_save (front_of (again), file, TRUE, &error));
+  g_clear_error (&error);
+  gtk_widget_destroy (again);
+  g_free (etag);
+
+  /* It is not text any more, or cannot be read: the text kept comes back
+   * without a name. */
+  CHECK (g_file_set_contents (path, "a\0b", 3, NULL));
+  again = restored_window (path, "mine\n", NULL, 1);
+  CHECK (notepad_window_get_n_documents (again) == 2);
+  d = front_of (again);
+  t = text_of (d);
+  CHECK (g_str_equal (t, "mine\n") && document_get_file (d) == NULL);
+  g_free (t);
+  gtk_widget_destroy (again);
+  CHECK (g_file_set_contents (path, "secret", -1, NULL));
+  CHECK (g_chmod (path, 0) == 0);
+  again = restored_window (path, "mine\n", NULL, 1);
+  d = front_of (again);
+  t = text_of (d);
+  CHECK (g_str_equal (t, "mine\n") && document_get_file (d) == NULL);
+  g_free (t);
+  gtk_widget_destroy (again);
+  CHECK (g_chmod (path, 0600) == 0);
+
+  /* A file read and never changed, gone from disk: its text is only here.
+   * Kept with the session, and closing asks. */
+  write_as_another_program (path, "only copy\n");
+  again = notepad_window_new (app);
+  CHECK (notepad_window_open_file (again, file));
+  d = front_of (again);
+  CHECK (!document_holds_only_copy (d));
+  CHECK (g_unlink (path) == 0);
+  CHECK (!document_is_modified (d) && document_holds_only_copy (d));
+  notepad_session_save_now (app);
+  session = session_load (dir);
+  {
+    gboolean found = FALSE;
+    guint    i;
+
+    for (i = 0; i < session->tabs->len; i++)
+      found = found || g_strcmp0 (((SessionTab *) g_ptr_array_index (
+                                      session->tabs, i))->text,
+                                  "only copy\n") == 0;
+    CHECK (found);
+  }
+  session_free (session);
+  click_later ("_Cancel");
+  CHECK (!notepad_window_try_close (again));
+  CHECK (question_was_about ("no longer on disk"));
+
+  /* The session cannot be written: quitting says so, and can be stopped. */
+  CHECK (g_chmod (dir, 0500) == 0);
+  click_later ("_Cancel");
+  CHECK (!notepad_session_save_to_quit (app));
+  CHECK (question_was_about ("could not be kept"));
+  click_later ("Close _without Saving");
+  CHECK (notepad_session_save_to_quit (app));
+  CHECK (g_chmod (dir, 0700) == 0);
+  CHECK (notepad_session_save_to_quit (app));
+
+  /* Typing without ever stopping is written all the same. */
+  {
+    guint typing = g_timeout_add (
+        200, type_a_letter, editor_get_buffer (document_get_editor (d)));
+    gboolean found = FALSE;
+    guint    i;
+
+    wait_ms (6500);
+    g_source_remove (typing);
+    session = session_load (dir);
+    for (i = 0; i < session->tabs->len; i++)
+      {
+        const gchar *kept = ((SessionTab *) g_ptr_array_index (session->tabs,
+                                                               i))->text;
+
+        found = found || (kept != NULL &&
+                          g_str_has_prefix (kept, "only copy\nxxx"));
+      }
+    CHECK (found);
+    session_free (session);
+  }
+  gtk_widget_destroy (again);
+  notepad_session_save_now (app);
+  g_free (dir);
+  g_object_unref (file);
+  g_free (path);
+}
+
+/* What cannot be done while the text is hidden, or cannot be written. */
+static void
+check_hex_leaves_the_text (void)
+{
+  Document  *d = document_new (NULL);
+  SearchBar *bar = search_bar_new (document_get_editor (d));
+  GtkWidget *hex;
+  gchar     *shown;
+  GtkTextIter a, b;
+  GtkTextBuffer *dump;
+
+  editor_set_text (document_get_editor (d), "one €😀");
+  document_set_encoding (d, "WINDOWS-1252");
+  document_set_hex_view (d, TRUE);
+  hex = gtk_stack_get_visible_child (GTK_STACK (
+      find_descendant (document_get_widget (d), GTK_TYPE_STACK)));
+  dump = gtk_text_view_get_buffer (
+      GTK_TEXT_VIEW (find_descendant (hex, GTK_TYPE_TEXT_VIEW)));
+  gtk_text_buffer_get_bounds (dump, &a, &b);
+  shown = gtk_text_buffer_get_text (dump, &a, &b, TRUE);
+  CHECK (strstr (shown, "WINDOWS-1252 cannot hold") != NULL);
+  g_free (shown);
+  gtk_text_buffer_select_range (dump, &a, &b);
+  document_set_encoding (d, "UTF-8");
+  document_set_hex_view (d, TRUE);
+  gtk_text_buffer_get_bounds (dump, &a, &b);
+  shown = gtk_text_buffer_get_text (dump, &a, &b, TRUE);
+  CHECK (g_str_has_prefix (shown, "00000000  6f 6e 65"));
+  g_free (shown);
+  search_bar_free (bar);
+  document_free (d);
 }
 
 /* ---- the steps ---------------------------------------------------------- */
@@ -2635,6 +2852,8 @@ next_step (gpointer user_data)
       break;
 
     case 14:     /* a second file opens in a tab; this one is from Windows */
+      check_nothing_is_lost ();
+      check_hex_leaves_the_text ();
       app_toggle ("line-endings", TRUE);
       open_file (windows_path);
       CHECK (notepad_window_get_n_documents (window ()) == 2);
@@ -2683,6 +2902,9 @@ next_step (gpointer user_data)
       CHECK (!win_action_enabled ("find"));
       CHECK (win_action_enabled ("copy"));
       CHECK (window_says ("Hexadecimal, read-only"));
+      /* A replace bar open from before must not change the hidden text. */
+      CHECK (!gtk_widget_get_sensitive (
+          find_widget (window (), is_button_labelled, "Replace _All")));
       /* "riga" selected among the characters: bytes 6 to 9. Their digits
        * are marked, and only theirs. */
       select_in_shown (0, 67, 0, 71);
@@ -2897,8 +3119,20 @@ next_step (gpointer user_data)
         CHECK (g_strcmp0 (g_getenv ("LANGUAGE"), "en") == 0);
         /* Italian on an Italian system without it. */
         CHECK (g_strcmp0 (g_dgettext ("gtk30", "_Cancel"), "_Cancel") == 0);
-        /* F1, through the window as the key comes. */
+        /* F1, through the window as the key comes: what the shortcuts say. */
         gtk_widget_grab_focus (find_descendant (page (), GTK_TYPE_TEXT_VIEW));
+        {
+          gboolean wrap = app_state ("wrap");
+
+          shortcuts_set ("app.wrap", "F1");
+          send_window_key (GDK_KEY_F1);
+          CHECK (app_state ("wrap") == !wrap);
+          app_toggle ("wrap", wrap);
+          shortcuts_reset ("app.wrap");
+          send_window_key (GDK_KEY_F1);         /* nothing has it */
+          CHECK (app_state ("wrap") == wrap);
+          shortcuts_reset ("app.shortcuts");
+        }
         send_window_key (GDK_KEY_F1);
         tops = gtk_window_list_toplevels ();
         for (l = tops; l != NULL; l = l->next)
@@ -3402,11 +3636,11 @@ next_step (gpointer user_data)
          * a character; lines of 20 bytes after the 2 of the mark. */
         open_file (utf16_path);
         d = notepad_window_get_current_document (window ());
-        CHECK (g_strcmp0 (document_get_encoding (d), "UTF-16") == 0 &&
+        CHECK (g_strcmp0 (document_get_encoding (d), "UTF-16LE") == 0 &&
                g_str_has_prefix (text (), "line 0000\n"));
         document_seek (d, 10001);
         document_get_window (d, &start, &end, &total);
-        CHECK (g_strcmp0 (document_get_encoding (d), "UTF-16") == 0);
+        CHECK (g_strcmp0 (document_get_encoding (d), "UTF-16LE") == 0);
         CHECK (start == 10002 && g_str_has_prefix (text (), "line 0500\n") &&
                g_str_has_suffix (text (), "\n") && end % 2 == 0);
         document_seek (d, total);
@@ -3716,6 +3950,19 @@ next_step (gpointer user_data)
           CHECK (compare_top_line (right) == 250);
           wait_ms (300);
           take_snapshot ("39-compare.png");
+
+          /* The hexadecimal view of a side is that side. */
+          document_set_hex_view (right, TRUE);
+          gtk_widget_grab_focus (GTK_WIDGET (lv));
+          wait_ms (100);
+          CHECK (compare_get_active (c) == left);
+          document_grab_focus (right);
+          wait_ms (100);
+          CHECK (compare_get_active (c) == right);
+          document_set_hex_view (right, FALSE);
+          gtk_widget_grab_focus (GTK_WIDGET (lv));
+          wait_ms (100);
+          CHECK (compare_get_active (c) == left);
 
           /* Into the right one: it is now the one the window works on. */
           gtk_widget_grab_focus (GTK_WIDGET (rv));
