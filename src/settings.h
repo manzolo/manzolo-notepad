@@ -4,6 +4,7 @@
 
 #include <glib.h>
 
+#include "looks.h"
 #include "palette.h"
 
 #define SETTINGS_FONT_SIZE_MIN      6
@@ -49,6 +50,7 @@ typedef struct {
   gchar    font_family[SETTINGS_FONT_FAMILY_MAX];
   gint     width;         /* window size, pixels */
   gint     height;
+  const gchar *look;      /* the id of one of looks[], never NULL */
   Palette  colors;        /* of the page */
 } Settings;
 

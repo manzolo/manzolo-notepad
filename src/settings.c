@@ -57,7 +57,8 @@ settings_set_defaults (Settings *s)
   s->font_family[0] = '\0';
   s->width = 800;
   s->height = 600;
-  s->colors = *palette_defaults ();
+  s->look = looks[0].id;
+  s->colors = look_palette (&looks[0]);
 }
 
 gchar *
@@ -177,6 +178,14 @@ settings_load_from (Settings *s, const gchar *path)
                                300, 10000);
       s->height = read_integer (kf, GROUP_WINDOW, "height", s->height,
                                 200, 10000);
+      {
+        gchar *look = g_key_file_get_string (kf, GROUP_VIEW, "look", NULL);
+
+        if (look != NULL)
+          s->look = look_find (look)->id;
+        s->colors = look_palette (look_find (s->look));
+        g_free (look);
+      }
       read_colors (kf, &s->colors);
       {
         gchar *family = g_key_file_get_string (kf, GROUP_VIEW, "font-family",
@@ -204,6 +213,7 @@ settings_save_to (const Settings *s, const gchar *path)
   g_key_file_set_boolean (kf, GROUP_VIEW, "syntax-highlighting",
                           s->syntax_highlighting);
   g_key_file_set_string (kf, GROUP_VIEW, "syntax-scheme", s->syntax_scheme);
+  g_key_file_set_string (kf, GROUP_VIEW, "look", s->look);
   g_key_file_set_boolean (kf, GROUP_VIEW, "line-endings", s->line_endings);
   g_key_file_set_boolean (kf, GROUP_VIEW, "toolbar", s->toolbar);
   g_key_file_set_boolean (kf, GROUP_VIEW, "activity-log", s->activity_log);

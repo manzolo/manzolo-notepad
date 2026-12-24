@@ -153,6 +153,28 @@ apply_settings_to_windows (GtkApplication *app)
     notepad_window_apply_settings (l->data);
 }
 
+/* The colours of the window; the desktop's own when the look has none. */
+static void
+apply_look (void)
+{
+  static GtkCssProvider *provider;
+  GdkScreen             *screen = gdk_screen_get_default ();
+  gchar                 *css = look_css (look_find (settings_get ()->look));
+
+  if (provider != NULL)
+    gtk_style_context_remove_provider_for_screen (
+        screen, GTK_STYLE_PROVIDER (provider));
+  g_clear_object (&provider);
+  if (css == NULL)
+    return;
+  provider = gtk_css_provider_new ();
+  gtk_css_provider_load_from_data (provider, css, -1, NULL);
+  gtk_style_context_add_provider_for_screen (
+      screen, GTK_STYLE_PROVIDER (provider),
+      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_free (css);
+}
+
 /* The setting behind each check item of the "View" menu. */
 static gboolean *
 toggle_setting (const gchar *action_name)
@@ -370,7 +392,7 @@ on_colors_response (GtkDialog *dialog, gint response, gpointer user_data)
       gtk_widget_destroy (GTK_WIDGET (dialog));
       return;
     }
-  settings_get ()->colors = *palette_defaults ();
+  settings_get ()->colors = look_palette (look_find (settings_get ()->look));
   show_colors (g_object_get_data (G_OBJECT (dialog), "grid"));
   apply_settings_to_windows (user_data);
   save_settings_now ();
@@ -1071,6 +1093,21 @@ on_clear_recent (GSimpleAction *action, GVariant *parameter,
   recent_changed (G_APPLICATION (user_data));
 }
 
+/* A look chosen: the window and the page take it, and it is kept at once. */
+static void
+on_look_changed (GSimpleAction *action, GVariant *state, gpointer user_data)
+{
+  Settings   *s = settings_get ();
+  const Look *look = look_find (g_variant_get_string (state, NULL));
+
+  look_change (&s->colors, look_find (s->look), look);
+  s->look = look->id;
+  g_simple_action_set_state (action, g_variant_new_string (look->id));
+  apply_look ();
+  apply_settings_to_windows (user_data);
+  save_settings_now ();
+}
+
 static const GActionEntry app_actions[] = {
   { "clear-recent", on_clear_recent },
   { "font", on_font },
@@ -1093,6 +1130,7 @@ static const GActionEntry app_actions[] = {
   { "activity-log", NULL, NULL, "false", on_toggle_changed },
   { "dark-theme", NULL, NULL, "false", on_toggle_changed },
   { "manzolo-icons", NULL, NULL, "false", on_toggle_changed },
+  { "look", NULL, "s", "'cream'", on_look_changed },
 };
 
 /* ---- menu bar and shortcuts -------------------------------------------- */
@@ -1133,6 +1171,24 @@ append_submenu (GMenu *bar, const gchar *label, const MenuItem *items,
 
   g_menu_append_submenu (bar, label, G_MENU_MODEL (menu));
   g_object_unref (menu);
+}
+
+/* The looks; each colour of the page has its own window (Preferences). */
+static GMenuModel *
+looks_menu (void)
+{
+  GMenu *menu = g_menu_new ();
+  guint  i;
+
+  for (i = 0; i < n_looks; i++)
+    {
+      GMenuItem *item = g_menu_item_new (looks[i].label, NULL);
+
+      g_menu_item_set_action_and_target (item, "app.look", "s", looks[i].id);
+      g_menu_append_item (menu, item);
+      g_object_unref (item);
+    }
+  return G_MENU_MODEL (menu);
 }
 
 static void
@@ -1221,7 +1277,18 @@ setup_menubar (GtkApplication *app)
   g_object_unref (file_menu);
   append_submenu (bar, "_Edit", edit_items, G_N_ELEMENTS (edit_items));
   append_submenu (bar, "_Search", search_items, G_N_ELEMENTS (search_items));
-  append_submenu (bar, "_View", view_items, G_N_ELEMENTS (view_items));
+  {
+    GMenu      *view = build_menu (view_items, G_N_ELEMENTS (view_items));
+    GMenu      *section = g_menu_new ();
+    GMenuModel *colours = looks_menu ();
+
+    g_menu_append_submenu (section, "Color_s", colours);
+    g_menu_insert_section (view, 1, NULL, G_MENU_MODEL (section));
+    g_menu_append_submenu (bar, "_View", G_MENU_MODEL (view));
+    g_object_unref (colours);
+    g_object_unref (section);
+    g_object_unref (view);
+  }
   {
     /* Tools: Format, a submenu (laid out, or compact), then the line
      * endings. */
@@ -1415,6 +1482,10 @@ on_startup (GApplication *app, gpointer user_data)
 
   gtk_window_set_default_icon_name (APP_ID);
   load_chrome_style ();
+  g_simple_action_set_state (
+      G_SIMPLE_ACTION (g_action_map_lookup_action (G_ACTION_MAP (app), "look")),
+      g_variant_new_string (settings_get ()->look));
+  apply_look ();
   apply_dark_theme ();
   setup_menubar (GTK_APPLICATION (app));
   path = recent_default_store ();

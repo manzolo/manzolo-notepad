@@ -1,5 +1,5 @@
 project('manzolo-notepad', 'c',
-  version: '0.17.0',
+  version: '0.18.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -42,6 +42,7 @@ core = static_library('notepad-core',
   'src/fileio.c',
   'src/format.c',
   'src/history.c',
+  'src/looks.c',
   'src/palette.c',
   'src/positions.c',
   'src/recent.c',
@@ -87,7 +88,8 @@ foreach name : ['undo', 'fileio', 'search', 'settings', 'column', 'session',
                'positions', 'diff', 'activity', 'history', 'syntax', 'format', 'recent']
   test(name,
     executable('test-' + name, 'tests' / 'test-' + name + '.c',
-      dependencies: core_dep,
+      dependencies: [core_dep,
+                     meson.get_compiler('c').find_library('m', required: false)],
     ),
   )
 endforeach

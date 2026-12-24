@@ -2646,6 +2646,26 @@ on_tool_icon_scale (GObject *image, GParamSpec *pspec, gpointer user_data)
   paint_tool_icon (GTK_WIDGET (image));
 }
 
+/* Another look can change only the accent, which is not in the style of the
+ * images: GTK does not say "style-updated" for it. */
+static void
+paint_tool_icons (GtkWidget *toolbar)
+{
+  gint i, n = gtk_toolbar_get_n_items (GTK_TOOLBAR (toolbar));
+
+  for (i = 0; i < n; i++)
+    {
+      GtkToolItem *item = gtk_toolbar_get_nth_item (GTK_TOOLBAR (toolbar), i);
+      GtkWidget   *image = GTK_IS_TOOL_BUTTON (item)
+                               ? gtk_tool_button_get_icon_widget (
+                                     GTK_TOOL_BUTTON (item))
+                               : NULL;
+
+      if (image != NULL)
+        paint_tool_icon (image);
+    }
+}
+
 /* What the button does and the keys that do the same, those of now. */
 static gboolean
 on_tool_tooltip (GtkWidget *button, gint x, gint y, gboolean keyboard,
@@ -2833,6 +2853,8 @@ notepad_window_new (GtkApplication *app)
 
   w->activity = activity_new ();
   w->window = gtk_application_window_new (app);
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->window),
+                               "notepad-window");
   g_object_set_data_full (G_OBJECT (w->window), WINDOW_DATA_KEY, w,
                           notepad_window_free);
   gtk_window_set_default_size (GTK_WINDOW (w->window), settings->width,
@@ -3078,6 +3100,7 @@ notepad_window_apply_settings (GtkWidget *window)
   apply_tab_palette (w);
   apply_activity_setting (w);
   gtk_widget_set_visible (w->toolbar, settings_get ()->toolbar);
+  paint_tool_icons (w->toolbar);
   for (i = 0; i < w->documents->len; i++)
     document_apply_settings (g_ptr_array_index (w->documents, i));
   update_position (w);

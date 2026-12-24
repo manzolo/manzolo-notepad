@@ -184,6 +184,11 @@ log, the hexadecimal view, full screen (F11) and zoom.
   column block in a colour of its own. Every colour can be changed in
   *Colors* in *Edit › Preferences…*, and *Restore Defaults* brings these back; they are
   kept in the `[colors]` group of the settings file
+- *View › Colors* changes the whole look in one go: seven quiet colours
+  (indigo, ocean, sage, honey, terracotta, rose, slate, the same as Manzolo
+  Commander's) for the menus, the bars, the icons and a page tinted to
+  match, or the cream page in a window with the desktop's colours. A colour
+  of the page chosen by hand stays
 - Line numbers, word wrap and text size in the *View* menu; the dark theme
   and the highlight of the current line in *Edit › Preferences…*; all
   remembered between runs. The theme is

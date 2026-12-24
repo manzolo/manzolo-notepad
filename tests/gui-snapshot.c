@@ -976,6 +976,75 @@ take_snapshot (const gchar *name)
   cairo_surface_destroy (surface);
 }
 
+/* The colour the window has under `name` now. */
+static guint32
+window_colour (const gchar *name)
+{
+  GdkRGBA c = { 0 };
+
+  CHECK (gtk_style_context_lookup_color (
+      gtk_widget_get_style_context (window ()), name, &c));
+  return (guint32) (c.red * 255 + 0.5) << 16 |
+         (guint32) (c.green * 255 + 0.5) << 8 | (guint32) (c.blue * 255 + 0.5);
+}
+
+/* The first icon of the toolbar was painted with `colour`. */
+static gboolean
+icons_wear (guint32 colour)
+{
+  GtkToolItem *item = gtk_toolbar_get_nth_item (
+      GTK_TOOLBAR (find_descendant (window (), GTK_TYPE_TOOLBAR)), 0);
+  const gchar *painted = g_object_get_data (
+      G_OBJECT (gtk_tool_button_get_icon_widget (GTK_TOOL_BUTTON (item))),
+      "notepad-painted");
+  gchar       *hex = palette_format (colour);
+  gboolean     found = painted != NULL && strstr (painted, hex) != NULL;
+
+  g_free (hex);
+  return found;
+}
+
+/* View > Colors: the window and the page change at once, and it is kept. */
+static void
+check_looks (void)
+{
+  guint32  theirs = window_colour ("theme_selected_bg_color");
+  gboolean dark = settings_get ()->dark_theme;
+  gchar   *path = settings_default_path ();
+  guint    i;
+
+  for (i = 0; i <= n_looks; i++)
+    {
+      const Look *look = &looks[i % n_looks];
+      gchar      *name = g_strdup_printf ("35-look-%s.png", look->id);
+      gchar      *ini = NULL, *line = g_strdup_printf ("look=%s\n", look->id);
+
+      g_action_group_activate_action (G_ACTION_GROUP (app), "look",
+                                      g_variant_new_string (look->id));
+      g_action_group_change_action_state (
+          G_ACTION_GROUP (app), "dark-theme",
+          g_variant_new_boolean (i == n_looks ? dark
+                                              : g_str_equal (look->id, "sage")));
+      wait_ms (200);
+      CHECK (page_has_its_colour ());
+      CHECK (editor_palette ()->page == look_palette (look).page);
+      /* on a dark window the icons have a lighter shade of it */
+      if (look->accent != 0 && !g_str_equal (look->id, "sage"))
+        CHECK (icons_wear (look->accent));
+      /* the theme's own is another in its light version */
+      if (i != 0)
+        CHECK (window_colour ("theme_selected_bg_color") ==
+               (look->accent != 0 ? look->accent : theirs));
+      CHECK (g_file_get_contents (path, &ini, NULL, NULL) &&
+             strstr (ini, line) != NULL);
+      take_snapshot (name);
+      g_free (ini);
+      g_free (line);
+      g_free (name);
+    }
+  g_free (path);
+}
+
 /* Another window of the program than the one of the documents. */
 static void
 snapshot_of (GtkWidget *win, const gchar *name)
@@ -3863,6 +3932,7 @@ next_step (gpointer user_data)
 
     case 45:    /* Enabling the feature exposes only its status button. */
       CHECK (page_has_its_colour ());
+      check_looks ();
       app_toggle ("activity-log", TRUE);
       CHECK (gtk_widget_get_visible (activity_widget ("activity-button")));
       CHECK (!gtk_revealer_get_reveal_child (

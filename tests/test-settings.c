@@ -2,6 +2,9 @@
  * falls back to something sane. */
 #include <glib/gstdio.h>
 
+#include <math.h>
+#include <string.h>
+
 #include "settings.h"
 
 static gchar *
@@ -86,6 +89,7 @@ test_round_trip (void)
   saved.height = 700;
   g_strlcpy (saved.font_family, "DejaVu Sans Mono",
              sizeof saved.font_family);
+  saved.look = look_find ("sage")->id;
   saved.colors.page = 0x102030;
   saved.colors.column_text = 0xabcdef;
   g_assert_true (settings_save_to (&saved, path));
@@ -122,6 +126,7 @@ test_round_trip (void)
   g_assert_cmpint (loaded.width, ==, 1024);
   g_assert_cmpint (loaded.height, ==, 700);
   g_assert_cmpstr (loaded.font_family, ==, "DejaVu Sans Mono");
+  g_assert_cmpstr (loaded.look, ==, "sage");
   g_assert_cmphex (loaded.colors.page, ==, 0x102030);
   g_assert_cmphex (loaded.colors.column_text, ==, 0xabcdef);
   /* The ones not changed come back as they were. */
@@ -253,6 +258,74 @@ test_unwritable_path (void)
   g_free (file);
 }
 
+/* Each look is easy to read, and leaves alone what was chosen by hand. */
+static gdouble
+luminance (guint32 colour)
+{
+  static const gdouble weight[] = { 0.0722, 0.7152, 0.2126 };
+  gdouble              sum = 0;
+  gint                 i;
+
+  for (i = 0; i < 3; i++)
+    {
+      gdouble c = (colour >> (8 * i) & 0xff) / 255.0;
+
+      sum += weight[i] *
+             (c <= 0.03928 ? c / 12.92 : pow ((c + 0.055) / 1.055, 2.4));
+    }
+  return sum;
+}
+
+static gdouble
+contrast (guint32 a, guint32 b)
+{
+  gdouble la = luminance (a), lb = luminance (b);
+
+  return (MAX (la, lb) + 0.05) / (MIN (la, lb) + 0.05);
+}
+
+static void
+test_looks (void)
+{
+  guint i;
+
+  g_assert_cmpint (memcmp (&(Palette) PALETTE_DEFAULTS, palette_defaults (),
+                           sizeof (Palette)), ==, 0);
+  for (i = 0; i < n_looks; i++)
+    {
+      const Look *look = &looks[i];
+      Palette     p = look_palette (look), mine;
+      gchar      *css = look_css (look);
+
+      g_test_message ("%s", look->id);
+      g_assert_true (look_find (look->id) == look);
+      g_assert_true ((css == NULL) == (look->accent == 0));
+      g_free (css);
+      if (look->accent != 0)
+        g_assert_cmpfloat (contrast (look->accent, 0xffffff), >=, 4.5);
+      g_assert_cmpfloat (contrast (p.page, p.text), >=, 7.0);
+      g_assert_cmpfloat (contrast (p.current_line, p.text), >=, 7.0);
+      g_assert_cmpfloat (contrast (p.selection, p.selection_text), >=, 7.0);
+      g_assert_cmpfloat (contrast (p.column, p.column_text), >=, 7.0);
+      g_assert_cmpfloat (contrast (p.gutter, p.gutter_text), >=, 4.0);
+      g_assert_cmphex (p.page, !=, p.current_line);
+      g_assert_cmphex (p.column, !=, p.selection);
+
+      /* there with a colour of one's own, and back */
+      mine = *palette_defaults ();
+      mine.text = 0x123456;
+      look_change (&mine, &looks[0], look);
+      g_assert_cmphex (mine.text, ==, 0x123456);
+      g_assert_cmphex (mine.page, ==, p.page);
+      g_assert_cmphex (mine.gutter_line, ==, p.gutter_line);
+      look_change (&mine, look, &looks[0]);
+      g_assert_cmphex (mine.text, ==, 0x123456);
+      g_assert_cmphex (mine.page, ==, palette_defaults ()->page);
+    }
+  g_assert_true (look_find ("mauve") == &looks[0]);
+  g_assert_true (look_find (NULL) == &looks[0]);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -265,6 +338,7 @@ main (int argc, char **argv)
   g_test_add_func ("/settings/bad-values", test_bad_values);
   g_test_add_func ("/settings/unwritable-path", test_unwritable_path);
   g_test_add_func ("/settings/palette-entries", test_palette_entries);
+  g_test_add_func ("/settings/looks", test_looks);
 
   return g_test_run ();
 }
