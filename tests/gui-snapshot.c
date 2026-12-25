@@ -2768,6 +2768,10 @@ next_step (gpointer user_data)
   switch (++step)
     {
     case 1:     /* a file just opened: one document, no tab bar */
+      /* The program comes with the light page also in a dark window: the
+       * steps below are about the dark page, and ask for it. */
+      CHECK (settings_get ()->light_page);
+      app_toggle ("light-page", FALSE);
       CHECK (!settings_get ()->activity_log);
       check_activity_off ();
       CHECK (toolbar_icons_found ());

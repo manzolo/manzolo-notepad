@@ -48,7 +48,7 @@ settings_set_defaults (Settings *s)
   s->toolbar = TRUE;
   s->activity_log = FALSE;
   s->dark_theme = FALSE;
-  s->light_page = FALSE;
+  s->light_page = TRUE;       /* a dark window, a page to read */
   s->manzolo_icons = FALSE;
   s->reopen_where_left = TRUE;
   s->warn_unsaved = TRUE;

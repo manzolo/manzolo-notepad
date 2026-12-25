@@ -47,7 +47,7 @@ test_defaults (void)
   g_assert_cmpstr (s.syntax_scheme, ==, "kate");
   g_assert_false (s.line_endings);
   g_assert_false (s.dark_theme);
-  g_assert_false (s.light_page);
+  g_assert_true (s.light_page);
   g_assert_false (s.activity_log);
   g_assert_false (s.manzolo_icons);     /* the desktop's icons */
   g_assert_true (s.reopen_where_left);
@@ -350,6 +350,7 @@ test_looks (void)
     Settings    s, back;
 
     settings_set_defaults (&s);
+    s.light_page = FALSE;       /* the dark page is what this is about */
     settings_page (&s)->text = 0x111111;
     *settings_own_colors (&s) |= 1u << 1;
     s.dark_theme = TRUE;
@@ -381,13 +382,23 @@ test_looks (void)
                      look_palette (sage, FALSE).page);
     g_assert_cmphex (settings_page (&back)->text, ==, 0x111111);
     g_assert_true (g_file_set_contents (
-        path, "[view]\ndark-theme=true\nlook=sage\n[colors]\npage=#ffffff\n",
+        path, "[view]\ndark-theme=true\nlight-page=false\nlook=sage\n"
+              "[colors]\npage=#ffffff\n",
         -1, NULL));
     settings_set_defaults (&back);
     settings_load_from (&back, path);
     g_assert_cmphex (settings_page (&back)->page, ==,
                      look_palette (sage, TRUE).page);
     g_assert_cmpuint (back.own_dark_colors, ==, 0);
+    /* A file that says "dark" and nothing of the page (one written by
+     * hand, or before there was the choice): the window dark, the page light. */
+    g_assert_true (g_file_set_contents (path, "[view]\ndark-theme=true\n", -1,
+                                        NULL));
+    settings_set_defaults (&back);
+    settings_load_from (&back, path);
+    g_assert_true (back.dark_theme);
+    g_assert_true (back.light_page);
+    g_assert_false (settings_page_is_dark (&back));
     remove_temp (path);
   }
   /* A colour chosen that is also another look's stays, through that look

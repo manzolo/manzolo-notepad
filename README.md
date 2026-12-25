@@ -230,11 +230,12 @@ with the hexadecimal view, full screen (F11) and zoom.
   saved as, sixteen a line with the text beside them. Selecting bytes on
   one side marks them on the other: the digits of the characters selected,
   the characters of the digits
-- The dark theme darkens the page too, and *Show Changes* with it. The dark
-  page has colours of its own, a set for each look: those chosen by hand
-  while it is on are kept apart from the light page's (`[colors-dark]`).
-  *View › Colors › Light Page with the Dark Theme* darkens the window only:
-  the page stays cream, or in the light tint of the look
+- The dark theme darkens the window, and the page stays light: cream, or
+  the light tint of the look (*View › Colors › Light Page with the Dark
+  Theme*, on unless you turn it off). Without it the page is dark too, and
+  *Show Changes* with it: the dark page has colours of its own, a set for
+  each look, and those chosen by hand while it is on are kept apart from the
+  light page's (`[colors-dark]`)
 - A file changed by another program is noticed when the window comes back
   to the front: a bar offers to read it again. And saving never writes over
   such a change without asking: overwrite, reload from disk, or cancel.
