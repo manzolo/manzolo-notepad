@@ -37,6 +37,11 @@ trap 'kill "$server" 2>/dev/null; rm -rf "$config"' EXIT
 # default for its kinds of files, in this config only.
 mkdir -p "$config/data/applications"
 cp "$root/data/it.manzolo.Notepad.desktop" "$config/data/applications/"
+# A terminal to be found where none is installed (the containers); the test
+# records what would run, and never starts it.
+mkdir -p "$config/bin"
+printf '#!/bin/sh\nexit 1\n' >"$config/bin/xdg-terminal-exec"
+chmod +x "$config/bin/xdg-terminal-exec"
 sleep 1
 
 # A GTK critical is a bug: it stops the run.
@@ -44,7 +49,8 @@ sleep 1
 # GIO only if the program it runs is found, and it must be this one, not
 # one installed on the computer.
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
-  XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data PATH="$build:$PATH" \
+  XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
+  PATH="$build:$config/bin:$PATH" \
   "$build/gui-snapshot" "$out"
 
 # The driver opens JSON and C with colours, then disables them through View.

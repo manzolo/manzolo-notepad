@@ -1316,6 +1316,11 @@ setup_menubar (GtkApplication *app)
     { "_Reset Zoom", "app.zoom-reset" },
   };
   static const MenuItem tools_items[] = {
+    { "_Open Selection", "win.open-selection" },
+#ifdef G_OS_UNIX
+    { "_Run Selection in Terminal…", "win.run-selection" },
+#endif
+    { NULL },
     { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },
     { "Convert Line Endings to C_RLF (Windows)", "win.convert-crlf" },
   };
@@ -1357,8 +1362,8 @@ setup_menubar (GtkApplication *app)
     g_object_unref (view);
   }
   {
-    /* Tools: Format, a submenu (laid out, or compact), then the line
-     * endings. */
+    /* Tools: Format, a submenu (laid out, or compact), then what is
+     * done with the selection and the line endings. */
     static const MenuItem format_items[] = {
       { "_Format Document", "win.format" },
       { "_Compact JSON", "win.compact" },

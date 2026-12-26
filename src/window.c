@@ -9,6 +9,7 @@
 #include "document.h"
 #include "fileio.h"
 #include "format.h"
+#include "launch.h"
 #include "search.h"
 #include "session.h"
 #include "settings.h"
@@ -28,7 +29,8 @@ enum {
   RESPONSE_RELOAD,
   RESPONSE_OVERWRITE,
   RESPONSE_CLOSE,
-  RESPONSE_SHOW_CHANGES
+  RESPONSE_SHOW_CHANGES,
+  RESPONSE_RUN
 };
 
 typedef struct {
@@ -293,6 +295,10 @@ set_action_enabled (NotepadWindow *w, const gchar *name, gboolean enabled)
 
 static gboolean can_save_all (NotepadWindow *w);
 
+#ifdef G_OS_UNIX
+static gboolean command_selected (Document *d);
+#endif
+
 static void
 update_position (NotepadWindow *w)
 {
@@ -323,6 +329,9 @@ update_position (NotepadWindow *w)
         g_snprintf (text, sizeof text, "Ln %d, Col %d", line, column);
     }
   gtk_label_set_text (GTK_LABEL (w->position_label), text);
+#ifdef G_OS_UNIX
+  set_action_enabled (w, "run-selected", command_selected (d));
+#endif
 }
 
 /* ---- the session -------------------------------------------------------- */
@@ -637,6 +646,10 @@ update_window (NotepadWindow *w)
   search_bar_update (w->search, text_shown && !document_is_read_only (d));
   set_action_enabled (w, "find-next", text_shown);
   set_action_enabled (w, "go-to-line", text_shown);
+  set_action_enabled (w, "open-selection", text_shown);
+#ifdef G_OS_UNIX
+  set_action_enabled (w, "run-selection", text_shown);
+#endif
   set_action_enabled (w, "save-all", can_save_all (w));
   set_action_enabled (w, "encoding", text_shown &&
                                           !document_is_read_only (d));
@@ -1643,6 +1656,12 @@ on_document_save_requested (Document *d, gpointer user_data)
   save (user_data, d);
 }
 
+static gboolean on_view_button_press (GtkWidget *widget,
+                                      GdkEventButton *event,
+                                      gpointer user_data);
+static void on_view_popup (GtkTextView *view, GtkWidget *popup,
+                           gpointer user_data);
+
 /* A new tab with an empty document, brought to the front. */
 static Document *
 add_document (NotepadWindow *w)
@@ -1663,6 +1682,11 @@ add_document (NotepadWindow *w)
                     G_CALLBACK (on_text_changed), NULL);
   g_signal_connect (editor_get_view (document_get_editor (d)), "scroll-event",
                     G_CALLBACK (on_view_scroll), w);
+  g_signal_connect (editor_get_view (document_get_editor (d)),
+                    "button-press-event",
+                    G_CALLBACK (on_view_button_press), w);
+  g_signal_connect (editor_get_view (document_get_editor (d)),
+                    "populate-popup", G_CALLBACK (on_view_popup), w);
   accept_files_on_view (w, GTK_WIDGET (editor_get_view (document_get_editor (d))));
   page = insert_page (w, child, d, -1);
   gtk_notebook_set_current_page (GTK_NOTEBOOK (w->notebook), page);
@@ -2485,6 +2509,341 @@ on_compact (GSimpleAction *action, GVariant *parameter, gpointer user_data)
   g_free (text);
 }
 
+/* ---- Tools > Open Selection, Run Selection -------------------------------- */
+
+static NotepadCommandRunner command_runner;
+
+void
+notepad_window_set_command_runner (NotepadCommandRunner runner)
+{
+  command_runner = runner;
+}
+
+/* The folder of the document, or NULL. */
+static gchar *
+document_folder (Document *d)
+{
+  GFile *file = document_get_file (d);
+  gchar *path = file != NULL ? g_file_get_path (file) : NULL;
+  gchar *folder = path != NULL ? g_path_get_dirname (path) : NULL;
+
+  g_free (path);
+  return folder;
+}
+
+/* What is selected, a column block too; NULL if nothing is. */
+static gchar *
+selected_text (Document *d)
+{
+  Editor        *editor = document_get_editor (d);
+  GtkTextBuffer *buffer = editor_get_buffer (editor);
+  GtkTextIter    start, end;
+
+  if (editor_column_active (editor))
+    return editor_column_get_text (editor);
+  if (!gtk_text_buffer_get_selection_bounds (buffer, &start, &end))
+    return NULL;
+  return gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+}
+
+#ifdef G_OS_UNIX
+/* Is something selected that could be run? Looked at while selecting too:
+ * a text too long to be an address or a name is not read. */
+static gboolean
+command_selected (Document *d)
+{
+  gint     chars, lines;
+  gchar   *text, *folder;
+  gboolean yes;
+
+  if (document_get_hex_view (d))
+    return FALSE;
+  editor_get_selection_size (document_get_editor (d), &chars, &lines);
+  if (lines == 0 || chars > 4096)
+    return lines > 0;
+  text = selected_text (d);
+  folder = document_folder (d);
+  yes = launch_is_command (text, folder);
+  g_free (folder);
+  g_free (text);
+  return yes;
+}
+#endif
+
+/* The line of the cursor, and where in it the cursor is. */
+static gchar *
+cursor_line (Document *d, gint *offset)
+{
+  GtkTextBuffer *buffer = editor_get_buffer (document_get_editor (d));
+  GtkTextIter    start, end;
+
+  gtk_text_buffer_get_iter_at_mark (buffer, &start,
+                                    gtk_text_buffer_get_insert (buffer));
+  *offset = gtk_text_iter_get_line_offset (&start);
+  gtk_text_iter_set_line_offset (&start, 0);
+  end = start;
+  if (!gtk_text_iter_ends_line (&end))
+    gtk_text_iter_forward_to_line_end (&end);
+  return gtk_text_buffer_get_text (buffer, &start, &end, TRUE);
+}
+
+/* What the selection leads to; with none, the word at the cursor. */
+static void
+target_at_cursor (Document *d, LaunchTarget *target)
+{
+  gchar *text = selected_text (d);
+  gchar *folder = document_folder (d);
+
+  if (text == NULL)
+    {
+      gint   offset;
+      gchar *line = cursor_line (d, &offset);
+
+      text = launch_word_at (line, offset);
+      g_free (line);
+    }
+  launch_target_parse (text, folder, target);
+  g_free (folder);
+  g_free (text);
+}
+
+/* Pictures, sound, video and PDF are for the desktop's programs; anything
+ * else opens here, so that no program or script is ever started. */
+static gboolean
+is_for_the_desktop (const gchar *path)
+{
+  gchar   *type = g_content_type_guess (path, NULL, 0, NULL);
+  gchar   *mime = g_content_type_get_mime_type (type);
+  gboolean yes = mime != NULL && !g_content_type_is_a (type, "text/plain") &&
+                 (g_str_has_prefix (mime, "image/") ||
+                  g_str_has_prefix (mime, "audio/") ||
+                  g_str_has_prefix (mime, "video/") ||
+                  g_str_equal (mime, "application/pdf"));
+
+  g_free (mime);
+  g_free (type);
+  return yes;
+}
+
+static void
+on_open_selection (GSimpleAction *action, GVariant *parameter,
+                   gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  LaunchTarget   target;
+  GError        *error = NULL;
+  gchar         *uri = NULL;
+
+  target_at_cursor (current_document (w), &target);
+  if (target.kind == LAUNCH_NOTHING)
+    {
+      g_set_error (&error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                   "Select a web or e-mail address, or the name of a file or "
+                   "folder that exists; or put the cursor on it.");
+      show_error (w, "There is nothing to open here", error);
+      g_error_free (error);
+      return;
+    }
+  if (target.kind == LAUNCH_FILE && !is_for_the_desktop (target.target))
+    {
+      GFile *file = g_file_new_for_path (target.target);
+
+      if (notepad_window_open_file (w->window, file) && target.line > 0)
+        {
+          Document *d = current_document (w);
+
+          if (!document_get_hex_view (d))
+            {
+              editor_set_cursor (document_get_editor (d), target.line,
+                                 target.column);
+              editor_scroll_to_cursor (document_get_editor (d));
+            }
+        }
+      g_object_unref (file);
+      launch_target_clear (&target);
+      return;
+    }
+
+  uri = target.kind == LAUNCH_URI
+            ? g_strdup (target.target)
+            : g_filename_to_uri (target.target, NULL, &error);
+  if (uri != NULL && (folder_opener != NULL
+                          ? folder_opener (uri, &error)
+                          : open_folder_for_real (uri, &error)))
+    {
+      gchar *message = g_strdup_printf ("Opened %s", target.target);
+
+      log_activity (w, message);
+      g_free (message);
+    }
+  else
+    {
+      show_error (w, "The selection was not opened", error);
+      g_clear_error (&error);
+    }
+  g_free (uri);
+  launch_target_clear (&target);
+}
+
+#ifdef G_OS_UNIX
+static gboolean
+run_for_real (gchar **argv, GError **error)
+{
+  GAppLaunchContext *context = notepad_app_launch_context ();
+  gchar            **env = g_app_launch_context_get_environment (context);
+  gboolean           ok = g_spawn_async (NULL, argv, env, G_SPAWN_DEFAULT,
+                                         NULL, NULL, NULL, error);
+
+  g_strfreev (env);
+  g_object_unref (context);
+  return ok;
+}
+
+static gchar *
+find_terminal (const gchar *program)
+{
+  return g_find_program_in_path (program);
+}
+
+/* The selection, or the line of the cursor, in a terminal: always shown
+ * first, for a text can come from anyone. */
+static void
+on_run_selection (GSimpleAction *action, GVariant *parameter,
+                  gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  const gchar   *shell = g_getenv ("SHELL");
+  gchar         *text = selected_text (d);
+  gchar         *folder = document_folder (d);
+  gchar         *command, *preview, *shell_name, *question;
+  gchar        **argv = NULL;
+  GError        *error = NULL;
+  gint           offset;
+
+  if (text == NULL)
+    text = cursor_line (d, &offset);
+  command = launch_command_clean (text, &error);
+  if (command != NULL && !launch_is_command (command, folder))
+    {
+      g_clear_pointer (&command, g_free);
+      g_set_error (&error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                   "This is an address, a folder or a file, not a command: "
+                   "use Open Selection.");
+    }
+  g_free (text);
+  if (command == NULL)
+    {
+      show_error (w, "There is nothing to run here", error);
+      g_error_free (error);
+      g_free (folder);
+      return;
+    }
+  if (shell == NULL || !g_path_is_absolute (shell))
+    shell = "/bin/sh";
+  if (folder == NULL || !g_file_test (folder, G_FILE_TEST_IS_DIR))
+    {
+      g_free (folder);
+      folder = g_strdup (g_get_home_dir ());
+    }
+
+  preview = launch_command_preview (command);
+  shell_name = g_path_get_basename (shell);
+  question = g_strdup_printf ("Run this with %s in %s?", shell_name, folder);
+  if (ask (w, question, preview, "_Cancel", GTK_RESPONSE_CANCEL, "_Run",
+           RESPONSE_RUN, NULL) == RESPONSE_RUN)
+    {
+      argv = launch_terminal_argv (command, shell, folder, find_terminal);
+      if (argv == NULL)
+        g_set_error (&error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                     "No terminal was found: install xdg-terminal-exec, or "
+                     "one such as gnome-terminal or xterm.");
+      if (argv != NULL && (command_runner != NULL
+                               ? command_runner (argv, &error)
+                               : run_for_real (argv, &error)))
+        log_activity (w, "Ran the selection in a terminal");
+      else
+        show_error (w, "The command was not run", error);
+      g_clear_error (&error);
+      g_strfreev (argv);
+    }
+  g_free (question);
+  g_free (shell_name);
+  g_free (preview);
+  g_free (command);
+  g_free (folder);
+}
+#endif
+
+/* The right button with nothing selected puts the cursor where it is: its
+ * menu is about what is under the pointer. */
+static gboolean
+on_view_button_press (GtkWidget *widget, GdkEventButton *event,
+                      gpointer user_data)
+{
+  GtkTextView   *view = GTK_TEXT_VIEW (widget);
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (view);
+  GtkTextIter    iter;
+  gint           x, y;
+
+  if (event->type != GDK_BUTTON_PRESS ||
+      event->button != GDK_BUTTON_SECONDARY ||
+      event->window != gtk_text_view_get_window (view, GTK_TEXT_WINDOW_TEXT) ||
+      gtk_text_buffer_get_has_selection (buffer))
+    return FALSE;
+  gtk_text_view_window_to_buffer_coords (view, GTK_TEXT_WINDOW_TEXT, event->x,
+                                         event->y, &x, &y);
+  gtk_text_view_get_iter_at_location (view, &iter, x, y);
+  gtk_text_buffer_place_cursor (buffer, &iter);
+  return FALSE;
+}
+
+static void
+prepend_to_popup (GtkWidget *popup, GtkWidget *item, const gchar *action)
+{
+  if (action != NULL)
+    gtk_actionable_set_action_name (GTK_ACTIONABLE (item), action);
+  gtk_widget_show (item);
+  gtk_menu_shell_prepend (GTK_MENU_SHELL (popup), item);
+}
+
+/* GTK's menu on the text, with ours on top when there is something for
+ * them. Bottom up: each goes first. */
+static void
+on_view_popup (GtkTextView *view, GtkWidget *popup, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  LaunchTarget   target;
+  gboolean       can_run = FALSE;
+
+  if (!GTK_IS_MENU_SHELL (popup) || d == NULL ||
+      view != editor_get_view (document_get_editor (d)))
+    return;
+#ifdef G_OS_UNIX
+  can_run = command_selected (d);
+#endif
+  target_at_cursor (d, &target);
+  if (can_run || target.kind != LAUNCH_NOTHING)
+    prepend_to_popup (popup, gtk_separator_menu_item_new (), NULL);
+  if (can_run)
+    prepend_to_popup (popup, gtk_menu_item_new_with_label (
+                                 "Run Selection in Terminal…"),
+                      "win.run-selection");
+  if (target.kind != LAUNCH_NOTHING)
+    {
+      gchar     *label = g_strdup_printf ("Open %s", target.target);
+      GtkWidget *item = gtk_menu_item_new_with_label (label);
+      GtkWidget *text = gtk_bin_get_child (GTK_BIN (item));
+
+      gtk_label_set_ellipsize (GTK_LABEL (text), PANGO_ELLIPSIZE_MIDDLE);
+      gtk_label_set_max_width_chars (GTK_LABEL (text), 50);
+      prepend_to_popup (popup, item, "win.open-selection");
+      g_free (label);
+    }
+  launch_target_clear (&target);
+}
+
 static void
 switch_tab (NotepadWindow *w, gint step)
 {
@@ -2672,6 +3031,13 @@ static const GActionEntry window_actions[] = {
   { "convert-crlf", on_convert_crlf },
   { "format", on_format },
   { "compact", on_compact },
+  { "open-selection", on_open_selection },
+#ifdef G_OS_UNIX
+  { "run-selection", on_run_selection },
+  /* The button's: the same, but lit only with a command selected. The
+   * keys and the menu take the line of the cursor too. */
+  { "run-selected", on_run_selection },
+#endif
   { "open-recent", on_open_recent, "s" },
   { "reopen-closed", on_reopen_closed },
   { "next-tab", on_next_tab },
@@ -2910,6 +3276,10 @@ build_toolbar (void)
     { NULL },
     { "column", "Column selection (also Alt+drag)",
       "win.column-mode", TRUE },
+#ifdef G_OS_UNIX
+    { NULL },
+    { "run", "Run the selection in a terminal", "win.run-selected" },
+#endif
   };
   GtkWidget *toolbar = gtk_toolbar_new ();
   gsize      i;
@@ -2942,7 +3312,10 @@ build_toolbar (void)
           paint_tool_icon (image);
           gtk_widget_set_has_tooltip (gtk_bin_get_child (GTK_BIN (item)), TRUE);
           g_object_set_data (G_OBJECT (item), "notepad-action",
-                             (gpointer) items[i].action);
+                             /* The keys are those of the menu's. */
+                             g_str_equal (items[i].action, "win.run-selected")
+                                 ? (gpointer) "win.run-selection"
+                                 : (gpointer) items[i].action);
           g_signal_connect (gtk_bin_get_child (GTK_BIN (item)),
                             "query-tooltip", G_CALLBACK (on_tool_tooltip),
                             item);

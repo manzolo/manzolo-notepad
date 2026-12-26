@@ -31,6 +31,8 @@ static const struct {
   { "win.show-changes", { "<Primary><Shift>d" } },
   { "win.format", { "<Primary><Shift>l" } },
   { "win.compact", { "<Primary><Shift><Alt>l" } },
+  { "win.open-selection", { "<Primary><Shift>o" } },
+  { "win.run-selection", { "<Primary><Shift>r" } },
   { "win.reopen-closed", { "<Primary><Shift>t" } },
   { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
   { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",
@@ -65,6 +67,7 @@ static const struct {
   { "Ctrl+Enter", "A line break (↵) in a search box" },
   { "Ctrl+Shift+Enter", "A tab (⇥) in a search box" },
   { "Right click", "On a tab: copy its path, close the others…" },
+  { "Right click", "On an address or a file name: open it" },
 };
 
 static GtkApplication *the_app;

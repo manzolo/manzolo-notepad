@@ -124,6 +124,20 @@ with the hexadecimal view, full screen (F11) and zoom.
   between the values taken out, to make the file smaller. After either, the
   colours are checked again: a long line laid out gets them back *Tools* also
   converts the line endings to LF (Unix) or CRLF (Windows)
+- *Tools › Open Selection* (Ctrl+Shift+O): the web or e-mail address
+  selected opens in the desktop's program; a file opens in a tab, at its line
+  if written as `main.c:12:5`; a folder in the file manager; pictures, sound,
+  video and PDF in their programs. Relative names start from the folder of
+  the document. With nothing selected it takes the word at the cursor. No
+  program is ever started this way
+- *Tools › Run Selection in Terminal…* (Ctrl+Shift+R, not on Windows): the
+  command selected, or the line of the cursor, runs with your shell in a
+  terminal, in the folder of the document. It is always shown first, hidden
+  characters too, and runs only after *Run*. The `$ ` of a copied prompt is
+  left out; the terminal waits for Enter before closing. Its button, last in the
+  toolbar, lights up when a command is selected (not an address, a folder or a
+  file that cannot be run). Both commands are also in
+  the menu of the right button on the text
 - Files dragged onto the window open in tabs, wherever they are dropped
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
@@ -272,6 +286,8 @@ with the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+Shift+T | Open the tab closed last again |
 | Ctrl+Shift+L | Indent the document (Format) |
 | Ctrl+Shift+Alt+L | Compact a JSON document |
+| Ctrl+Shift+O | Open the address, file or folder selected |
+| Ctrl+Shift+R | Run the selected command in a terminal |
 | F5 | Read the file again from disk |
 | Ctrl+W or Ctrl+F4 / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |

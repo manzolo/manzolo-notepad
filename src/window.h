@@ -45,10 +45,15 @@ void notepad_window_apply_settings (GtkWidget *window);
  * the front. */
 void notepad_window_check_disk (GtkWidget *window);
 
-/* How "Open Containing Folder" opens a folder; the tests put a recorder
+/* How "Open Containing Folder" opens a folder, and "Open Selection" an
+ * address or what is not text; the tests put a recorder
  * here, NULL puts back the real one (the desktop's file manager). */
 typedef gboolean (*NotepadFolderOpener) (const gchar *uri, GError **error);
 void notepad_window_set_folder_opener (NotepadFolderOpener opener);
+
+/* How "Run Selection in Terminal" starts the terminal; as above. */
+typedef gboolean (*NotepadCommandRunner) (gchar **argv, GError **error);
+void notepad_window_set_command_runner (NotepadCommandRunner runner);
 
 /* The document in front and `file` side by side in one tab, scrolling
  * together (see compare.h); `file` is opened if it is not open yet.

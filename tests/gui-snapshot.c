@@ -1314,6 +1314,113 @@ question_was_about (const gchar *words)
   return dialog_question != NULL && strstr (dialog_question, words) != NULL;
 }
 
+/* ---- Open Selection, Run Selection -------------------------------------- */
+
+static gchar **ran;
+
+static gboolean
+record_command (gchar **argv, GError **error)
+{
+  g_strfreev (ran);
+  ran = g_strdupv (argv);
+  return TRUE;
+}
+
+/* The first item of the menu GTK would show on the text. */
+static gchar *
+first_popup_item (void)
+{
+  GtkWidget *view = find_descendant (page (), GTK_TYPE_TEXT_VIEW);
+  GtkWidget *menu = gtk_menu_new ();
+  GList     *items;
+  gchar     *label;
+
+  g_object_ref_sink (menu);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu),
+                         gtk_menu_item_new_with_label ("GTK's"));
+  g_signal_emit_by_name (view, "populate-popup", menu);
+  items = gtk_container_get_children (GTK_CONTAINER (menu));
+  label = g_strdup (gtk_menu_item_get_label (items->data));
+  g_list_free (items);
+  gtk_widget_destroy (menu);
+  g_object_unref (menu);
+  return label;
+}
+
+static void
+check_launch (void)
+{
+  gint   tabs = notepad_window_get_n_documents (window ());
+  gchar *text = g_strdup_printf ("see https://example.org/a, now\n"
+                                 "%s:3:2\necho \"$HOME\"\nwords\n",
+                                 large_path);
+  gchar *item;
+
+  CHECK (has_accel ("win.open-selection", "<Primary><Shift>o"));
+  CHECK (has_accel ("win.run-selection", "<Primary><Shift>r"));
+  notepad_window_set_folder_opener (record_folder);
+  notepad_window_set_command_runner (record_command);
+  win_action ("new");
+  gtk_text_buffer_set_text (buffer (), text, -1);
+  g_free (text);
+
+  select_in_shown (0, 8, 0, 8);         /* no selection: the word */
+  item = first_popup_item ();
+  CHECK (g_strcmp0 (item, "Open https://example.org/a") == 0);
+  g_free (item);
+  win_action ("open-selection");
+  CHECK (g_strcmp0 (opened_folder, "https://example.org/a") == 0);
+
+  select_in_shown (3, 0, 3, 5);         /* words lead nowhere */
+  item = first_popup_item ();
+  CHECK (g_strcmp0 (item, "Run Selection in Terminal…") == 0);
+  g_free (item);
+  click_later ("_Close");
+  win_action ("open-selection");
+  CHECK (question_was_about ("nothing to open"));
+
+  /* The button is lit only with something selected; the keys always. */
+  select_in_shown (2, 3, 2, 3);
+  CHECK (!win_action_enabled ("run-selected"));
+  CHECK (win_action_enabled ("run-selection"));
+  select_in_shown (0, 4, 0, 25);        /* an address is not a command */
+  CHECK (!win_action_enabled ("run-selected"));
+  click_later ("_Close");
+  win_action ("run-selection");
+  CHECK (question_was_about ("nothing to run"));
+  CHECK (ran == NULL);
+  select_in_shown (2, 0, 2, 12);        /* asked first, then run */
+  CHECK (win_action_enabled ("run-selected"));
+  take_snapshot ("57-run-button.png");
+  click_later ("_Cancel");
+  win_action ("run-selection");
+  CHECK (question_was_about ("Run this with"));
+  CHECK (ran == NULL);
+  click_later ("_Run");
+  win_action ("run-selected");
+  /* The script puts a terminal on the PATH, for where there is none. */
+  CHECK (ran != NULL &&
+         g_strcmp0 (ran[g_strv_length (ran) - 1], "echo \"$HOME\"") == 0);
+
+  select_in_shown (1, 1, 1, 1);         /* a file, at its line */
+  win_action ("open-selection");
+  CHECK (notepad_window_get_n_documents (window ()) == tabs + 2);
+  {
+    gint line, column;
+
+    editor_get_cursor (editor (), &line, &column);
+    CHECK (line == 3 && column == 2);
+  }
+  close_tab_of (large_path);
+  gtk_text_buffer_set_text (buffer (), "", -1);
+  gtk_text_buffer_set_modified (buffer (), FALSE);
+  win_action ("close-tab");
+  CHECK (notepad_window_get_n_documents (window ()) == tabs);
+  notepad_window_set_folder_opener (NULL);
+  notepad_window_set_command_runner (NULL);
+  g_clear_pointer (&ran, g_strfreev);
+}
+
 /* Show Changes wears the colours of the page. */
 static void
 check_changes_on_the_page (void)
@@ -1854,7 +1961,7 @@ toolbar_icons_found (void)
           all = FALSE;
         }
     }
-  return all && buttons == 11;
+  return all && buttons == 12;
 }
 
 /* ---- the Preferences window ------------------------------------------- */
@@ -2873,7 +2980,7 @@ next_step (gpointer user_data)
 
         /* The bar of icons is there, and its Replace runs the action. */
         CHECK (bar != NULL && gtk_widget_get_mapped (bar));
-        CHECK (gtk_toolbar_get_n_items (GTK_TOOLBAR (bar)) == 15);
+        CHECK (gtk_toolbar_get_n_items (GTK_TOOLBAR (bar)) == 17);
         CHECK (g_strcmp0 (gtk_actionable_get_action_name (GTK_ACTIONABLE (
                    gtk_toolbar_get_nth_item (GTK_TOOLBAR (bar), 12))),
                    "win.replace") == 0);
@@ -5124,6 +5231,7 @@ next_step (gpointer user_data)
       test_syntax_changes ();
       close_tab_of (json_path);
       close_tab_of (c_path);
+      check_launch ();
       open_file (windows_path);
       editor_set_cursor (editor (), 2, 5);
       break;
