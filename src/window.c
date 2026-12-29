@@ -40,8 +40,12 @@ typedef struct {
   GtkCssProvider *tabs_css;
   GtkWidget *toolbar;
   SearchBar *search;
-  GtkWidget *path_label;
+  GtkWidget *summary_label;
   GtkWidget *position_label, *position_button;
+  GtkWidget *char_label;      /* the character, or the byte, at the cursor */
+  GtkWidget *overwrite_label, *indent_label;
+  GtkWidget *caps_label, *num_label;
+  guint      summary_timer;   /* the words are counted a moment later */
   GtkWidget *go_to, *go_to_entry, *go_to_hint;   /* NULL until asked for */
   GtkWidget *line_ending_label;
   GtkWidget *encoding_label;
@@ -71,6 +75,8 @@ notepad_window_free (gpointer data)
 
   if (w->activity_timer != 0)
     g_source_remove (w->activity_timer);
+  if (w->summary_timer != 0)
+    g_source_remove (w->summary_timer);
   if (w->formatting != NULL)
     {
       g_cancellable_cancel (w->formatting);
@@ -93,7 +99,7 @@ clear_activity_message (gpointer user_data)
   NotepadWindow *w = user_data;
 
   w->activity_timer = 0;
-  gtk_stack_set_visible_child (GTK_STACK (w->status_stack), w->path_label);
+  gtk_stack_set_visible_child (GTK_STACK (w->status_stack), w->summary_label);
   return G_SOURCE_REMOVE;
 }
 
@@ -119,6 +125,22 @@ refresh_activity (NotepadWindow *w)
   g_string_free (text, TRUE);
 }
 
+/* Said at once on the left of the status bar, for a few seconds: something
+ * the user tried was not done. Not in the log, and whatever its setting. */
+static void
+show_notice (NotepadWindow *w, const gchar *text)
+{
+  if (w->closing)
+    return;
+  gtk_label_set_text (GTK_LABEL (w->activity_message), text);
+  gtk_widget_set_tooltip_text (w->activity_message, text);
+  gtk_stack_set_visible_child (GTK_STACK (w->status_stack),
+                               w->activity_message);
+  if (w->activity_timer != 0)
+    g_source_remove (w->activity_timer);
+  w->activity_timer = g_timeout_add (4000, clear_activity_message, w);
+}
+
 static void
 log_activity (NotepadWindow *w, const gchar *message)
 {
@@ -135,6 +157,17 @@ log_activity (NotepadWindow *w, const gchar *message)
   if (w->activity_timer != 0)
     g_source_remove (w->activity_timer);
   w->activity_timer = g_timeout_add (4000, clear_activity_message, w);
+}
+
+static Document *current_document (NotepadWindow *w);
+
+static void
+on_document_notice (Document *d, const gchar *text, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  if (d == current_document (w))
+    show_notice (w, text);
 }
 
 static void
@@ -299,12 +332,250 @@ static gboolean can_save_all (NotepadWindow *w);
 static gboolean command_selected (Document *d);
 #endif
 
+/* The left of the status bar says how much text there is: where the file
+ * is, the tab says already (and the tooltip here). */
+static guint
+count_words (const gchar *text)
+{
+  guint    words = 0;
+  gboolean inside = FALSE;
+
+  for (; *text != '\0'; text = g_utf8_next_char (text))
+    {
+      gboolean space = g_unichar_isspace (g_utf8_get_char (text));
+
+      if (!space && !inside)
+        words++;
+      inside = !space;
+    }
+  return words;
+}
+
+/* The same words again are not a change: nothing to lay out anew. */
+static void
+set_label (GtkWidget *label, const gchar *text)
+{
+  if (!g_str_equal (gtk_label_get_text (GTK_LABEL (label)), text))
+    gtk_label_set_text (GTK_LABEL (label), text);
+}
+
+static void
+append_count (GString *text, gint n, const gchar *one, const gchar *many)
+{
+  if (text->len > 0)
+    g_string_append (text, "  ·  ");
+  g_string_append_printf (text, "%d %s", n, n == 1 ? one : many);
+}
+
+/* Beyond this many characters the words are not counted: it would be felt
+ * while typing. */
+#define SUMMARY_WORDS_LIMIT 5000000
+
+static void
+update_summary (NotepadWindow *w)
+{
+  Document        *d = current_document (w);
+  GtkStyleContext *context;
+  gchar           *path;
+
+  if (d == NULL)
+    return;
+  context = gtk_widget_get_style_context (w->summary_label);
+  if (document_get_file (d) == NULL && document_is_pristine (d))
+    {
+      /* An empty page: what can be done with it, quietly. */
+      set_label (w->summary_label,
+                 "Start typing, or open a file with Ctrl+O");
+      gtk_style_context_add_class (context, "dim-label");
+      gtk_widget_set_tooltip_text (w->summary_label, NULL);
+      return;
+    }
+  gtk_style_context_remove_class (context, "dim-label");
+  path = document_get_path (d);
+  if (document_is_binary (d) || document_is_windowed (d))
+    {
+      /* Not a text, or only a part of it is here: its size. */
+      gchar *size = g_strdup_printf ("%" G_GUINT64_FORMAT " bytes",
+                                     document_get_size (d));
+
+      set_label (w->summary_label, size);
+      g_free (size);
+    }
+  else
+    {
+      GtkTextBuffer *buffer = editor_get_buffer (document_get_editor (d));
+      GString       *text = g_string_new (NULL);
+      gint           chars = gtk_text_buffer_get_char_count (buffer);
+
+      append_count (text, gtk_text_buffer_get_line_count (buffer), "line",
+                    "lines");
+      if (chars <= SUMMARY_WORDS_LIMIT)
+        {
+          GtkTextIter start, end;
+          gchar      *all;
+
+          gtk_text_buffer_get_bounds (buffer, &start, &end);
+          all = gtk_text_buffer_get_text (buffer, &start, &end, FALSE);
+          append_count (text, (gint) count_words (all), "word", "words");
+          g_free (all);
+        }
+      append_count (text, chars, "character", "characters");
+      set_label (w->summary_label, text->str);
+      g_string_free (text, TRUE);
+    }
+  gtk_widget_set_tooltip_text (w->summary_label, path);
+  g_free (path);
+}
+
+static gboolean
+on_summary_timer (gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  w->summary_timer = 0;
+  if (!w->closing)
+    update_summary (w);
+  return G_SOURCE_REMOVE;
+}
+
+/* While typing: once, a moment after the last key. */
+static void
+schedule_summary (NotepadWindow *w)
+{
+  if (w->closing)
+    return;
+  if (w->summary_timer != 0)
+    g_source_remove (w->summary_timer);
+  w->summary_timer = g_timeout_add (300, on_summary_timer, w);
+}
+
+static void
+set_lit (GtkWidget *label, gboolean lit)
+{
+  GtkStyleContext *context = gtk_widget_get_style_context (label);
+
+  if (lit)
+    gtk_style_context_add_class (context, "on");
+  else
+    gtk_style_context_remove_class (context, "on");
+}
+
+/* The keys that change what typing does: Insert, Caps Lock, Num Lock; and
+ * what the Tab key writes. */
+static void
+update_indicators (NotepadWindow *w)
+{
+  Document  *d = current_document (w);
+  Settings  *settings = settings_get ();
+  GdkKeymap *keymap = gdk_keymap_get_for_display (
+      gtk_widget_get_display (w->window));
+  gchar      indent[32];
+
+  if (d == NULL || w->closing)
+    return;
+  /* The hexadecimal view only writes over. */
+  set_label (
+      w->overwrite_label,
+      document_get_hex_view (d) ||
+              gtk_text_view_get_overwrite (
+                  editor_get_view (document_get_editor (d)))
+          ? "OVR" : "INS");
+  g_snprintf (indent, sizeof indent, "%s: %d",
+              settings->tab_spaces ? "Spaces" : "Tab", settings->tab_width);
+  set_label (w->indent_label, indent);
+  set_lit (w->caps_label, gdk_keymap_get_caps_lock_state (keymap));
+  set_lit (w->num_label, gdk_keymap_get_num_lock_state (keymap));
+}
+
+static void
+on_keymap_changed (GdkKeymap *keymap, gpointer window)
+{
+  NotepadWindow *w = get_data (window);
+
+  if (w != NULL)
+    update_indicators (w);
+}
+
+/* Insert is the text view's own key: looked at after it. */
+static gboolean
+on_key_released (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+  update_indicators (user_data);
+  return FALSE;
+}
+
+static void
+on_overwrite_clicked (GtkButton *button, gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  Document      *d = current_document (w);
+  GtkTextView   *view;
+
+  if (d == NULL || document_get_hex_view (d))
+    return;
+  view = editor_get_view (document_get_editor (d));
+  gtk_text_view_set_overwrite (view, !gtk_text_view_get_overwrite (view));
+  update_indicators (w);
+}
+
+/* The character under the cursor and its code point; the names of those
+ * that are not seen. */
+static void
+describe_character (Editor *editor, gchar *text, gsize size)
+{
+  GtkTextBuffer *buffer = editor_get_buffer (editor);
+  GtkTextIter    at;
+  gunichar       c;
+  const gchar   *name = NULL;
+  gchar          shown[8] = "";
+
+  gtk_text_buffer_get_iter_at_mark (buffer, &at,
+                                    gtk_text_buffer_get_insert (buffer));
+  c = gtk_text_iter_get_char (&at);
+  if (c == 0 || c == 0xfffc)
+    {
+      text[0] = '\0';          /* the end of the text */
+      return;
+    }
+  switch (c)
+    {
+    case '\n': name = "LF"; break;
+    case '\r': name = "CR"; break;
+    case '\t': name = "Tab"; break;
+    case ' ': name = "Space"; break;
+    case 0xa0: name = "No-break space"; break;
+    case 0xfeff: name = "BOM"; break;
+    default:
+      if (g_unichar_isprint (c) && !g_unichar_isspace (c))
+        shown[g_unichar_to_utf8 (c, shown)] = '\0';
+      else
+        name = g_unichar_isspace (c) ? "Space" : "Control";
+    }
+  g_snprintf (text, size, "%s  U+%04X", name != NULL ? name : shown, c);
+}
+
+/* The byte under the cursor of the hexadecimal view: where it is, and what
+ * it is worth in decimal. */
+static void
+describe_byte (Document *d, gchar *text, gsize size)
+{
+  guint64 offset;
+  guchar  value;
+
+  if (document_hex_get_cursor (d, &offset, &value))
+    g_snprintf (text, size,
+                "Offset %" G_GUINT64_FORMAT "  ·  0x%02x  ·  %u", offset,
+                value, value);
+  else
+    text[0] = '\0';
+}
+
 static void
 update_position (NotepadWindow *w)
 {
   Document *d = current_document (w);
   gint      line, column;
-  gchar     text[96];
+  gchar     text[96], at_cursor[64];
 
   if (d == NULL)
     return;
@@ -312,10 +583,18 @@ update_position (NotepadWindow *w)
                       syntax_label (editor_get_buffer (
                           document_get_editor (d))));
   if (document_get_hex_view (d))
-    g_strlcpy (text, "Hexadecimal, read-only", sizeof text);
+    {
+      g_strlcpy (text, document_hex_is_editable (d)
+                           ? "Hexadecimal"
+                           : "Hexadecimal, read-only", sizeof text);
+      describe_byte (d, at_cursor, sizeof at_cursor);
+    }
   else
     {
       gint chars, lines;
+
+      describe_character (document_get_editor (d), at_cursor,
+                          sizeof at_cursor);
 
       editor_get_cursor (document_get_editor (d), &line, &column);
       editor_get_selection_size (document_get_editor (d), &chars, &lines);
@@ -329,6 +608,9 @@ update_position (NotepadWindow *w)
         g_snprintf (text, sizeof text, "Ln %d, Col %d", line, column);
     }
   gtk_label_set_text (GTK_LABEL (w->position_label), text);
+  set_label (w->char_label, at_cursor);
+  schedule_summary (w);
+  update_indicators (w);
 #ifdef G_OS_UNIX
   set_action_enabled (w, "run-selected", command_selected (d));
 #endif
@@ -367,7 +649,10 @@ session_collect (NotepadWindow *w, Session *session, gboolean in_front)
           g_free (path);
           continue;
         }
-      if (path == NULL || document_holds_only_copy (d))
+      /* The bytes written over in a binary file are not kept: they are
+       * asked about before closing (confirm_binary_changes). */
+      if (!document_is_binary (d) &&
+          (path == NULL || document_holds_only_copy (d)))
         text = editor_get_text (e);
       if (in_front && d == front)
         session->current = session->tabs->len;
@@ -591,23 +876,7 @@ update_window (NotepadWindow *w)
   title = g_strdup_printf ("%s%s — %s", document_is_modified (d) ? "*" : "",
                            name, APP_TITLE);
   gtk_window_set_title (GTK_WINDOW (w->window), title);
-  if (document_get_file (d) == NULL && document_is_pristine (d))
-    {
-      /* An empty page: what can be done with it, quietly. */
-      gtk_label_set_text (GTK_LABEL (w->path_label),
-                          "Start typing, or open a file with Ctrl+O");
-      gtk_style_context_add_class (
-          gtk_widget_get_style_context (w->path_label), "dim-label");
-      gtk_widget_set_tooltip_text (w->path_label, NULL);
-    }
-  else
-    {
-      gtk_label_set_text (GTK_LABEL (w->path_label), path);
-      gtk_style_context_remove_class (
-          gtk_widget_get_style_context (w->path_label), "dim-label");
-      /* All of it, when the bar is too narrow to show it. */
-      gtk_widget_set_tooltip_text (w->path_label, path);
-    }
+  update_summary (w);
   gtk_label_set_text (GTK_LABEL (w->line_ending_label),
                       document_get_line_ending (d));
   gtk_label_set_text (GTK_LABEL (w->encoding_label),
@@ -633,11 +902,12 @@ update_window (NotepadWindow *w)
           gtk_notebook_get_n_pages (GTK_NOTEBOOK (w->notebook)) - 1);
   /* A large file opened read-only can be saved elsewhere; one read a part
    * at a time cannot. */
-  set_action_enabled (w, "save-as", !document_is_binary (d) &&
-                                        !document_is_windowed (d));
+  set_action_enabled (w, "save-as", !document_is_windowed (d));
   set_action_enabled (w, "reload", document_get_file (d) != NULL);
-  set_action_enabled (w, "undo", text_shown && editor_can_undo (editor));
-  set_action_enabled (w, "redo", text_shown && editor_can_redo (editor));
+  set_action_enabled (w, "undo", text_shown ? editor_can_undo (editor)
+                                            : document_hex_can_undo (d));
+  set_action_enabled (w, "redo", text_shown ? editor_can_redo (editor)
+                                            : document_hex_can_redo (d));
   set_action_enabled (w, "cut", text_shown && !document_is_read_only (d));
   set_action_enabled (w, "paste", text_shown && !document_is_read_only (d));
   set_action_enabled (w, "find", text_shown);
@@ -704,6 +974,11 @@ on_document_cursor_moved (Document *d, gpointer user_data)
     {
       set_action_enabled (w, "undo", editor_can_undo (editor));
       set_action_enabled (w, "redo", editor_can_redo (editor));
+    }
+  else
+    {
+      set_action_enabled (w, "undo", document_hex_can_undo (d));
+      set_action_enabled (w, "redo", document_hex_can_redo (d));
     }
 }
 
@@ -1192,6 +1467,11 @@ destroy_window (NotepadWindow *w)
       g_source_remove (w->activity_timer);
       w->activity_timer = 0;
     }
+  if (w->summary_timer != 0)
+    {
+      g_source_remove (w->summary_timer);
+      w->summary_timer = 0;
+    }
   w->closing = TRUE;
   for (i = 0; i < w->documents->len; i++)
     {
@@ -1669,7 +1949,7 @@ add_document (NotepadWindow *w)
   DocumentCallbacks callbacks = {
     on_document_state_changed, on_document_cursor_moved,
     on_document_reload_requested, w, on_document_activity,
-    on_document_save_requested
+    on_document_save_requested, on_document_notice
   };
   Document  *d = document_new (&callbacks);
   GtkWidget *child = document_get_widget (d);
@@ -2096,6 +2376,12 @@ on_undo (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
 
+  /* In the hexadecimal view: the byte written last. */
+  if (document_get_hex_view (current_document (w)))
+    {
+      document_hex_undo (current_document (w));
+      return;
+    }
   /* Ctrl+Z typed in the search box is not meant for the document. */
   if (focused_entry (w) == NULL)
     editor_undo (document_get_editor (current_document (w)));
@@ -2109,6 +2395,11 @@ on_redo (GSimpleAction *action, GVariant *parameter, gpointer user_data)
 {
   NotepadWindow *w = user_data;
 
+  if (document_get_hex_view (current_document (w)))
+    {
+      document_hex_redo (current_document (w));
+      return;
+    }
   if (focused_entry (w) == NULL)
     editor_redo (document_get_editor (current_document (w)));
   document_update_line_ending (current_document (w));
@@ -3162,16 +3453,27 @@ paint_tool_icon (GtkWidget *image)
   if (!gtk_style_context_lookup_color (context, "theme_selected_bg_color",
                                        &colours[2]))
     gdk_rgba_parse (&colours[2], drawn[2]);
-  /* On a dark theme the selection's colour is too deep for a thin line. */
+  /* On a dark theme the selection's colour is too deep for a thin line,
+   * and the base is darker than the toolbar: paper of that colour would be
+   * a hole in it. The paper is a sheet a little lighter than the ground,
+   * so the drawings have a body as they have on a light theme. */
   if (colours[0].red + colours[0].green + colours[0].blue > 1.5)
     {
-      colours[2].red += (1 - colours[2].red) * 0.45;
-      colours[2].green += (1 - colours[2].green) * 0.45;
-      colours[2].blue += (1 - colours[2].blue) * 0.45;
+      GdkRGBA ground;
+
+      colours[2].red += (1 - colours[2].red) * 0.38;
+      colours[2].green += (1 - colours[2].green) * 0.38;
+      colours[2].blue += (1 - colours[2].blue) * 0.38;
+      if (!gtk_style_context_lookup_color (context, "theme_bg_color",
+                                           &ground))
+        ground = colours[1];
+      colours[1].red = ground.red + (colours[0].red - ground.red) * 0.20;
+      colours[1].green = ground.green + (colours[0].green - ground.green) * 0.20;
+      colours[1].blue = ground.blue + (colours[0].blue - ground.blue) * 0.20;
       /* Pure white lines look thicker than they are. */
-      colours[0].red += (colours[1].red - colours[0].red) * 0.18;
-      colours[0].green += (colours[1].green - colours[0].green) * 0.18;
-      colours[0].blue += (colours[1].blue - colours[0].blue) * 0.18;
+      colours[0].red += (ground.red - colours[0].red) * 0.08;
+      colours[0].green += (ground.green - colours[0].green) * 0.08;
+      colours[0].blue += (ground.blue - colours[0].blue) * 0.08;
     }
   for (i = 0; i < 3; i++)
     hex[i] = hex_colour (&colours[i]);
@@ -3393,7 +3695,7 @@ build_statusbar (NotepadWindow *w)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
 
-  w->path_label = gtk_label_new ("");
+  w->summary_label = gtk_label_new ("");
   w->position_label = gtk_label_new ("");
   w->line_ending_label = gtk_label_new ("");
   w->encoding_label = gtk_label_new ("");
@@ -3401,18 +3703,20 @@ build_statusbar (NotepadWindow *w)
   gtk_widget_set_name (w->language_label, "syntax-language");
   gtk_widget_set_tooltip_text (w->language_label, "Detected language");
 
-  gtk_label_set_xalign (GTK_LABEL (w->path_label), 0.0);
-  gtk_label_set_ellipsize (GTK_LABEL (w->path_label),
-                           PANGO_ELLIPSIZE_START);
+  gtk_label_set_xalign (GTK_LABEL (w->summary_label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (w->summary_label),
+                           PANGO_ELLIPSIZE_END);
 
-  g_object_set (box, "margin-start", 10, "margin-end", 10, "margin-top", 5,
-                "margin-bottom", 5, NULL);
+  g_object_set (box, "margin-start", 12, "margin-end", 8, "margin-top", 4,
+                "margin-bottom", 4, NULL);
+  gtk_style_context_add_class (gtk_widget_get_style_context (box),
+                               "notepad-status");
   w->status_stack = gtk_stack_new ();
   w->activity_message = gtk_label_new ("");
   gtk_widget_set_name (w->activity_message, "activity-message");
   gtk_label_set_xalign (GTK_LABEL (w->activity_message), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (w->activity_message), PANGO_ELLIPSIZE_END);
-  gtk_stack_add_named (GTK_STACK (w->status_stack), w->path_label, "path");
+  gtk_stack_add_named (GTK_STACK (w->status_stack), w->summary_label, "summary");
   gtk_stack_add_named (GTK_STACK (w->status_stack), w->activity_message,
                        "activity");
   w->position_button = status_button (gtk_button_new (), w->position_label,
@@ -3421,6 +3725,36 @@ build_statusbar (NotepadWindow *w)
                                   "win.go-to-line");
   gtk_box_pack_start (GTK_BOX (box), w->status_stack, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->position_button, FALSE, FALSE, 0);
+  w->char_label = gtk_label_new ("");
+  gtk_widget_set_name (w->char_label, "at-cursor");
+  gtk_widget_set_tooltip_text (
+      w->char_label,
+      "What is under the cursor: the character and its Unicode code "
+      "point; in the hexadecimal view, the byte, where it is in the file "
+      "and its value in decimal");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->char_label),
+                               "notepad-status-field");
+  gtk_box_pack_start (GTK_BOX (box), w->char_label, FALSE, FALSE, 0);
+  {
+    GtkWidget *button;
+
+    w->overwrite_label = gtk_label_new ("INS");
+    button = status_button (gtk_button_new (), w->overwrite_label,
+                            "Typing inserts (INS) or writes over what is "
+                            "there (OVR): the Insert key");
+    gtk_widget_set_name (button, "overwrite-button");
+    g_signal_connect (button, "clicked", G_CALLBACK (on_overwrite_clicked),
+                      w);
+    gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
+
+    w->indent_label = gtk_label_new ("");
+    button = status_button (gtk_button_new (), w->indent_label,
+                            "What the Tab key writes, and how wide a tab "
+                            "is: in Preferences");
+    gtk_actionable_set_action_name (GTK_ACTIONABLE (button),
+                                    "app.preferences");
+    gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
+  }
   gtk_box_pack_start (GTK_BOX (box),
                       status_menu (w->line_ending_label,
                                    "How the lines of the file end",
@@ -3433,6 +3767,21 @@ build_statusbar (NotepadWindow *w)
   gtk_style_context_add_class (gtk_widget_get_style_context (w->language_label),
                                "notepad-status-field");
   gtk_box_pack_start (GTK_BOX (box), w->language_label, FALSE, FALSE, 0);
+  /* Lit when the key is on. */
+  w->caps_label = gtk_label_new ("CAPS");
+  gtk_widget_set_name (w->caps_label, "caps-lock");
+  gtk_widget_set_tooltip_text (w->caps_label, "Caps Lock");
+  w->num_label = gtk_label_new ("NUM");
+  gtk_widget_set_name (w->num_label, "num-lock");
+  gtk_widget_set_tooltip_text (w->num_label, "Num Lock");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->caps_label),
+                               "notepad-lock");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->num_label),
+                               "notepad-lock");
+  gtk_widget_set_valign (w->caps_label, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (w->num_label, GTK_ALIGN_CENTER);
+  gtk_box_pack_start (GTK_BOX (box), w->caps_label, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), w->num_label, FALSE, FALSE, 0);
   w->activity_button = gtk_toggle_button_new_with_label ("Activity");
   gtk_widget_set_name (w->activity_button, "activity-button");
   gtk_widget_set_tooltip_text (w->activity_button, "Show or hide the activity log");
@@ -3475,6 +3824,11 @@ on_window_destroyed (GtkWidget *widget, gpointer user_data)
     {
       g_source_remove (w->activity_timer);
       w->activity_timer = 0;
+    }
+  if (w->summary_timer != 0)
+    {
+      g_source_remove (w->summary_timer);
+      w->summary_timer = 0;
     }
   w->closing = TRUE;
 }
@@ -3521,9 +3875,13 @@ notepad_window_new (GtkApplication *app)
                       FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), w->notebook, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_activity_strip (w), FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box),
-                      gtk_separator_new (GTK_ORIENTATION_HORIZONTAL),
-                      FALSE, FALSE, 0);
+  {
+    GtkWidget *line = gtk_separator_new (GTK_ORIENTATION_HORIZONTAL);
+
+    gtk_style_context_add_class (gtk_widget_get_style_context (line),
+                                 "notepad-status-line");
+    gtk_box_pack_start (GTK_BOX (box), line, FALSE, FALSE, 0);
+  }
   gtk_box_pack_start (GTK_BOX (box), build_statusbar (w), FALSE, FALSE, 0);
   gtk_container_add (GTK_CONTAINER (w->window), box);
   gtk_widget_show_all (box);
@@ -3549,6 +3907,11 @@ notepad_window_new (GtkApplication *app)
                     G_CALLBACK (on_delete_event), w);
   g_signal_connect (w->window, "focus-in-event", G_CALLBACK (on_focus_in),
                     w);
+  g_signal_connect_after (w->window, "key-release-event",
+                          G_CALLBACK (on_key_released), w);
+  g_signal_connect_object (
+      gdk_keymap_get_for_display (gtk_widget_get_display (w->window)),
+      "state-changed", G_CALLBACK (on_keymap_changed), w->window, 0);
   gtk_drag_dest_set (w->window, GTK_DEST_DEFAULT_ALL, NULL, 0,
                      GDK_ACTION_COPY);
   gtk_drag_dest_add_uri_targets (w->window);
@@ -3823,6 +4186,25 @@ notepad_window_confirm_unsaved (GtkApplication *app)
   guint          i;
   gint           response;
 
+  /* The bytes written over in a binary file are not kept for the next
+   * start, as a text is: saved or given up now, whatever the preferences
+   * say about asking. */
+  for (l = gtk_application_get_windows (app); l != NULL; l = l->next)
+    {
+      NotepadWindow *w = get_data (l->data);
+
+      for (i = 0; w != NULL && i < w->documents->len; i++)
+        {
+          Document *d = g_ptr_array_index (w->documents, i);
+
+          if (document_is_binary (d) && document_is_modified (d) &&
+              !confirm_discard (w, d))
+            {
+              g_ptr_array_unref (names);
+              return FALSE;
+            }
+        }
+    }
   if (!settings_get ()->warn_unsaved)
     {
       g_ptr_array_unref (names);
@@ -3838,7 +4220,8 @@ notepad_window_confirm_unsaved (GtkApplication *app)
       if (front == NULL)
         front = w;
       for (i = 0; i < w->documents->len; i++)
-        if (document_holds_only_copy (g_ptr_array_index (w->documents, i)))
+        if (!document_is_binary (g_ptr_array_index (w->documents, i)) &&
+            document_holds_only_copy (g_ptr_array_index (w->documents, i)))
           g_ptr_array_add (names, document_get_name (
                                       g_ptr_array_index (w->documents, i)));
     }

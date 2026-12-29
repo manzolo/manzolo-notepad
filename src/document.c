@@ -38,6 +38,17 @@ struct _Document {
   GtkTextView    *hex_view;
   GtkTextTag     *twin_tag;   /* the other side of the selected bytes */
   gsize           hex_shown;  /* how many bytes the dump shows */
+  /* Typing in the dump writes over a byte. */
+  GByteArray     *hex_bytes;  /* a text in this view: the bytes shown */
+  gboolean        hex_applying;   /* a byte written is changing the text */
+  /* A binary file has no text, and so no history of its own: this one. A
+   * text keeps the bytes written in the history of its editor. */
+  GArray         *hex_undo;   /* HexEdit: the bytes written, in order */
+  guint           hex_undo_pos;   /* how many of them are not undone */
+  gint            hex_saved_pos;  /* where the file is in them; -1: nowhere */
+  gssize          hex_pending;    /* the byte with one digit typed; -1 */
+  guchar          hex_pending_value;
+  gboolean        hex_busy;   /* the dump is being changed by us */
   GtkCssProvider *hex_css;
   Editor         *editor;
 
@@ -128,6 +139,60 @@ set_string (gchar **target, const gchar *value)
 
 /* ---- the hexadecimal view ----------------------------------------------- */
 
+typedef struct {
+  gsize  index;
+  guchar old, new;
+} HexEdit;
+
+/* The bytes the dump shows: those of a binary file, or those a text would
+ * be saved as. */
+static const guchar *
+hex_bytes_of (Document *d, gsize *length)
+{
+  if (d->binary != NULL)
+    return g_bytes_get_data (d->binary, length);
+  *length = d->hex_bytes != NULL ? d->hex_bytes->len : 0;
+  return d->hex_bytes != NULL ? d->hex_bytes->data : NULL;
+}
+
+/* Can a byte be written over: all of the bytes are shown, and the document
+ * is not one to be looked at only. */
+static gboolean
+hex_can_edit (Document *d)
+{
+  gsize length = 0;
+
+  if (!d->hex || d->windowed || d->read_only || d->hex_shown == 0)
+    return FALSE;
+  hex_bytes_of (d, &length);
+  return length == d->hex_shown;
+}
+
+/* The view is editable for its cursor to be seen; what GTK would write or
+ * delete by itself is stopped (on_hex_insert, on_hex_delete). */
+static void
+hex_update_editable (Document *d)
+{
+  gtk_text_view_set_editable (d->hex_view, hex_can_edit (d));
+}
+
+static void
+hex_reset_history (Document *d)
+{
+  g_array_set_size (d->hex_undo, 0);
+  d->hex_undo_pos = 0;
+  d->hex_saved_pos = 0;
+  d->hex_pending = -1;
+}
+
+static void
+hex_set_text (Document *d, const gchar *text)
+{
+  d->hex_busy = TRUE;
+  gtk_text_buffer_set_text (gtk_text_view_get_buffer (d->hex_view), text, -1);
+  d->hex_busy = FALSE;
+}
+
 static void
 fill_hex_view (Document *d)
 {
@@ -138,12 +203,15 @@ fill_hex_view (Document *d)
   gsize          length = 0;
   gchar         *dump;
 
+  d->hex_pending = -1;
+  g_clear_pointer (&d->hex_bytes, g_byte_array_unref);
   if (d->binary != NULL)
     data = g_bytes_get_data (d->binary, &length);
   else
     {
       gchar  *text = editor_get_text (d->editor);
       GError *error = NULL;
+
 
       /* The bytes that saving would write. A text that does not fit the
        * encoding has none: saving would stop too. */
@@ -155,20 +223,22 @@ fill_hex_view (Document *d)
               "%s cannot hold (%s).\n",
               d->encoding, error->message);
 
-          gtk_text_buffer_set_text (buffer, note, -1);
+          hex_set_text (d, note);
           d->hex_shown = 0;
           g_free (note);
           g_clear_error (&error);
           g_free (text);
+          hex_update_editable (d);
           return;
         }
       g_free (text);
-      data = (const guchar *) encoded;
+      d->hex_bytes = g_byte_array_new_take ((guint8 *) encoded, length);
+      data = d->hex_bytes->data;
     }
 
   d->hex_shown = MIN (length, HEX_VIEW_MAX_BYTES);
   dump = fileio_hexdump (data, d->hex_shown);
-  gtk_text_buffer_set_text (buffer, dump, -1);
+  hex_set_text (d, dump);
   g_free (dump);
 
   if (length > HEX_VIEW_MAX_BYTES)
@@ -180,7 +250,9 @@ fill_hex_view (Document *d)
                                           shown, total);
 
       gtk_text_buffer_get_end_iter (buffer, &end);
+      d->hex_busy = TRUE;
       gtk_text_buffer_insert (buffer, &end, note, -1);
+      d->hex_busy = FALSE;
       g_free (note);
       g_free (total);
       g_free (shown);
@@ -188,7 +260,7 @@ fill_hex_view (Document *d)
 
   gtk_text_buffer_get_start_iter (buffer, &start);
   gtk_text_buffer_place_cursor (buffer, &start);
-  g_free (encoded);
+  hex_update_editable (d);
 }
 
 /* Beyond this many lines of selection the other side is not marked: it
@@ -248,13 +320,507 @@ update_twin (Document *d)
     }
 }
 
+static gboolean hex_cursor (Document *d, gsize *index, gint *part);
+static void     hex_cancel_pending (Document *d);
+
 static void
 on_hex_mark_set (GtkTextBuffer *buffer, GtkTextIter *location,
                  GtkTextMark *mark, gpointer user_data)
 {
-  if (mark == gtk_text_buffer_get_insert (buffer) ||
-      mark == gtk_text_buffer_get_selection_bound (buffer))
-    update_twin (user_data);
+  Document *d = user_data;
+
+  if (mark != gtk_text_buffer_get_insert (buffer) &&
+      mark != gtk_text_buffer_get_selection_bound (buffer))
+    return;
+  update_twin (d);
+  if (d->hex_busy)
+    return;
+  /* The cursor left a byte with one digit typed: it is as it was. */
+  if (d->hex_pending >= 0 && mark == gtk_text_buffer_get_insert (buffer))
+    {
+      gsize index;
+      gint  part;
+
+      if (!hex_cursor (d, &index, &part) || part != 1 ||
+          index != (gsize) d->hex_pending)
+        hex_cancel_pending (d);
+    }
+  if (d->hex && mark == gtk_text_buffer_get_insert (buffer) &&
+      d->callbacks.cursor_moved != NULL)
+    d->callbacks.cursor_moved (d, d->callbacks.user_data);
+}
+
+/* ---- writing over the bytes ---------------------------------------------- */
+
+static void
+hex_place (Document *d, gint line, gint column)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (d->hex_view);
+  GtkTextIter    at;
+
+  gtk_text_buffer_get_iter_at_line_offset (buffer, &at, line, column);
+  d->hex_busy = TRUE;
+  gtk_text_buffer_place_cursor (buffer, &at);
+  d->hex_busy = FALSE;
+  gtk_text_view_scroll_mark_onscreen (d->hex_view,
+                                      gtk_text_buffer_get_insert (buffer));
+}
+
+static void
+hex_replace (GtkTextBuffer *buffer, gint line, gint column, gint count,
+             const gchar *with)
+{
+  GtkTextIter start, end;
+
+  gtk_text_buffer_get_iter_at_line_offset (buffer, &start, line, column);
+  end = start;
+  gtk_text_iter_forward_chars (&end, count);
+  gtk_text_buffer_delete (buffer, &start, &end);
+  gtk_text_buffer_insert (buffer, &start, with, count);
+}
+
+/* Writes `value` in the dump where byte `index` is, digits and character;
+ * the cursor stays where it was. */
+static void
+hex_show_byte (Document *d, gsize index, guchar value)
+{
+  static const gchar digits[] = "0123456789abcdef";
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (d->hex_view);
+  GtkTextIter    cursor;
+  gint           line, hex, text, cursor_line, cursor_column;
+  gchar          two[3] = { digits[value >> 4], digits[value & 0x0f], 0 };
+  gchar          one[2] = { value >= 0x20 && value < 0x7f ? value : '.', 0 };
+
+  gtk_text_buffer_get_iter_at_mark (buffer, &cursor,
+                                    gtk_text_buffer_get_insert (buffer));
+  cursor_line = gtk_text_iter_get_line (&cursor);
+  cursor_column = gtk_text_iter_get_line_offset (&cursor);
+  fileio_hexdump_locate (index, &line, &hex, &text);
+  d->hex_busy = TRUE;
+  hex_replace (buffer, line, hex, 2, two);
+  hex_replace (buffer, line, text, 1, one);
+  d->hex_busy = FALSE;
+  hex_place (d, cursor_line, cursor_column);
+}
+
+/* The text the bytes of a text document are, in its encoding: NULL when
+ * they are not, or when saving it would not give these very bytes back. */
+static gchar *
+hex_text_of_bytes (Document *d)
+{
+  const gchar *data = (const gchar *) d->hex_bytes->data;
+  gsize        length = d->hex_bytes->len;
+  gint         attempt;
+
+  for (attempt = 0; attempt < 2; attempt++)
+    {
+      gchar *encoding = NULL, *again = NULL;
+      gsize  again_length = 0;
+      /* As the file's encoding reads them; or as a file just opened would
+       * be read, which knows about the byte order marks. */
+      gchar *text = attempt == 0
+                        ? fileio_decode_as (data, length, d->encoding, NULL)
+                        : fileio_decode (data, length, &encoding, NULL);
+
+      g_free (encoding);
+      if (text == NULL)
+        continue;
+      again = fileio_encode (text, d->encoding, &again_length, NULL);
+      if (again != NULL && again_length == length &&
+          memcmp (again, data, length) == 0)
+        {
+          g_free (again);
+          return text;
+        }
+      g_free (again);
+      g_free (text);
+    }
+  return NULL;
+}
+
+/* Byte `index` becomes `value`, in the document and in the dump. FALSE,
+ * and nothing changed, when a text would no longer be one. */
+static gboolean
+hex_set_byte (Document *d, gsize index, guchar value)
+{
+  if (d->binary != NULL)
+    {
+      gsize   length;
+      guchar *data = g_bytes_unref_to_data (d->binary, &length);
+
+      data[index] = value;
+      d->binary = g_bytes_new_take (data, length);
+    }
+  else
+    {
+      guchar old = d->hex_bytes->data[index];
+      gchar *text;
+
+      d->hex_bytes->data[index] = value;
+      text = hex_text_of_bytes (d);
+      if (text == NULL)
+        {
+          d->hex_bytes->data[index] = old;
+          return FALSE;
+        }
+      /* An edit of the text as any other, in its history: only the
+       * characters that differ are replaced, not the whole text. */
+      {
+        gchar *before = editor_get_text (d->editor);
+        gsize  old_length = strlen (before), new_length = strlen (text);
+        gsize  head = 0, tail = 0;
+
+        while (head < old_length && head < new_length &&
+               before[head] == text[head])
+          head++;
+        /* Back to where a character starts: the same place in both. */
+        while (head > 0 && (text[head] & 0xc0) == 0x80)
+          head--;
+        while (tail < old_length - head && tail < new_length - head &&
+               before[old_length - 1 - tail] == text[new_length - 1 - tail])
+          tail++;
+        while (tail > 0 && ((before[old_length - tail] & 0xc0) == 0x80 ||
+                            (text[new_length - tail] & 0xc0) == 0x80))
+          tail--;
+        if (old_length != new_length || head + tail < old_length)
+          {
+            glong start = g_utf8_strlen (before, (gssize) head);
+            glong count = g_utf8_strlen (before + head,
+                                         (gssize) (old_length - tail - head));
+
+            d->hex_applying = TRUE;
+            editor_replace_range (d->editor, (gint) start,
+                                  (gint) (start + count), text + head,
+                                  (gint) (new_length - tail - head));
+            d->hex_applying = FALSE;
+          }
+        g_free (before);
+      }
+      set_string (&d->line_ending, fileio_detect_line_ending (text));
+      g_free (text);
+    }
+  hex_show_byte (d, index, value);
+  return TRUE;
+}
+
+static void
+hex_notice (Document *d, const gchar *text)
+{
+  gtk_widget_error_bell (GTK_WIDGET (d->hex_view));
+  if (d->callbacks.notice != NULL)
+    d->callbacks.notice (d, text, d->callbacks.user_data);
+}
+
+/* The same, as a step that can be undone. */
+static gboolean
+hex_edit (Document *d, gsize index, guchar value)
+{
+  gsize         length;
+  const guchar *data = hex_bytes_of (d, &length);
+  HexEdit       edit = { index, data[index], value };
+
+  if (edit.old == value)
+    return TRUE;
+  if (!hex_set_byte (d, index, value))
+    {
+      gchar *text = g_strdup_printf (
+          "Not written: with this byte the text would no longer be %s",
+          d->encoding);
+
+      hex_notice (d, text);
+      g_free (text);
+      return FALSE;
+    }
+  if (d->binary != NULL)
+    {
+      /* What was undone is gone; and the file with it, if it was there. */
+      if (d->hex_saved_pos > (gint) d->hex_undo_pos)
+        d->hex_saved_pos = -1;
+      g_array_set_size (d->hex_undo, d->hex_undo_pos);
+      g_array_append_val (d->hex_undo, edit);
+      d->hex_undo_pos++;
+    }
+  notify_state (d);
+  return TRUE;
+}
+
+/* A first digit typed and not followed by the second: the byte is shown
+ * again as it is. */
+static void
+hex_cancel_pending (Document *d)
+{
+  gsize         length, index;
+  const guchar *data;
+
+  if (d->hex_pending < 0)
+    return;
+  index = (gsize) d->hex_pending;
+  d->hex_pending = -1;
+  data = hex_bytes_of (d, &length);
+  if (index < length)
+    hex_show_byte (d, index, data[index]);
+}
+
+/* The byte the cursor is on, and whether on its digits (0, 1) or on its
+ * character (2); FALSE when it is on none. */
+static gboolean
+hex_cursor (Document *d, gsize *index, gint *part)
+{
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (d->hex_view);
+  GtkTextIter    at;
+  gint           line, column, byte_line, hex, text;
+
+  if (d->hex_shown == 0)
+    return FALSE;
+  gtk_text_buffer_get_iter_at_mark (buffer, &at,
+                                    gtk_text_buffer_get_insert (buffer));
+  line = gtk_text_iter_get_line (&at);
+  column = gtk_text_iter_get_line_offset (&at);
+  if ((gsize) line > (d->hex_shown - 1) / 16)
+    return FALSE;
+  *index = fileio_hexdump_byte_at (line, column);
+  if (*index >= d->hex_shown)
+    return FALSE;
+  fileio_hexdump_locate (*index, &byte_line, &hex, &text);
+  if (byte_line != line)
+    return FALSE;
+  if (column == hex || column == hex + 1)
+    *part = column - hex;
+  else if (column == text)
+    *part = 2;
+  else
+    return FALSE;
+  return TRUE;
+}
+
+/* To byte `index`, on its digits or on its character. */
+static void
+hex_go_to (Document *d, gsize index, gboolean character)
+{
+  gint line, hex, text;
+
+  fileio_hexdump_locate (index, &line, &hex, &text);
+  hex_place (d, line, character ? text : hex);
+}
+
+/* A key in the dump writes over the byte under the cursor: two digits on
+ * the left, a character on the right. The length never changes. */
+static gboolean
+on_hex_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+  Document *d = user_data;
+  gunichar  typed;
+  gsize     index, length;
+  gint      part;
+
+  if (!hex_can_edit (d) ||
+      (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK |
+                       GDK_META_MASK)) != 0)
+    return FALSE;
+  typed = gdk_keyval_to_unicode (event->keyval);
+  if (typed < 0x20 || typed > 0x7e)
+    return FALSE;                 /* arrows, Tab, and what is not ASCII */
+  if (!hex_cursor (d, &index, &part))
+    return TRUE;                  /* between the bytes: nothing to write */
+
+  if (part == 2)
+    {
+      hex_cancel_pending (d);
+      if (hex_edit (d, index, (guchar) typed) && index + 1 < d->hex_shown)
+        hex_go_to (d, index + 1, TRUE);
+    }
+  else
+    {
+      gint digit = g_unichar_xdigit_value (typed);
+
+      if (digit < 0)
+        return TRUE;
+      if (part == 0)
+        {
+          const guchar *data;
+
+          /* Written with the second digit: half a byte may be no text. */
+          hex_cancel_pending (d);
+          data = hex_bytes_of (d, &length);
+          d->hex_pending_value = (guchar) (digit << 4 | (data[index] & 0x0f));
+          d->hex_pending = (gssize) index;
+          hex_show_byte (d, index, d->hex_pending_value);
+          {
+            gint line, hex, text;
+
+            fileio_hexdump_locate (index, &line, &hex, &text);
+            hex_place (d, line, hex + 1);
+          }
+        }
+      else
+        {
+          const guchar *data = hex_bytes_of (d, &length);
+          guchar        base = d->hex_pending == (gssize) index
+                                   ? d->hex_pending_value
+                                   : data[index];
+          guchar        value = (guchar) ((base & 0xf0) | digit);
+
+          d->hex_pending = -1;
+          if (!hex_edit (d, index, value))
+            {
+              /* As it is: the first digit was only shown. */
+              data = hex_bytes_of (d, &length);
+              hex_show_byte (d, index, data[index]);
+            }
+          else
+            {
+              /* The same value as before changes nothing, but the first
+               * digit may be on show. */
+              data = hex_bytes_of (d, &length);
+              hex_show_byte (d, index, data[index]);
+              if (index + 1 < d->hex_shown)
+                hex_go_to (d, index + 1, FALSE);
+            }
+        }
+    }
+  if (d->callbacks.cursor_moved != NULL)
+    d->callbacks.cursor_moved (d, d->callbacks.user_data);
+  return TRUE;
+}
+
+/* What GTK would write in the dump by itself (a paste, a drop, an input
+ * method) or delete from it (Backspace, Delete, a cut) is stopped: only
+ * the bytes change, one over another. */
+static void
+on_hex_insert (GtkTextBuffer *buffer, GtkTextIter *location, gchar *text,
+               gint length, gpointer user_data)
+{
+  Document *d = user_data;
+
+  if (!d->hex_busy)
+    g_signal_stop_emission_by_name (buffer, "insert-text");
+}
+
+static void
+on_hex_delete (GtkTextBuffer *buffer, GtkTextIter *start, GtkTextIter *end,
+               gpointer user_data)
+{
+  Document *d = user_data;
+
+  if (!d->hex_busy)
+    g_signal_stop_emission_by_name (buffer, "delete-range");
+}
+
+gboolean
+document_hex_is_editable (Document *d)
+{
+  return hex_can_edit (d);
+}
+
+gboolean
+document_hex_can_undo (Document *d)
+{
+  if (!hex_can_edit (d))
+    return FALSE;
+  return d->binary != NULL ? d->hex_undo_pos > 0
+                           : editor_can_undo (d->editor);
+}
+
+gboolean
+document_hex_can_redo (Document *d)
+{
+  if (!hex_can_edit (d))
+    return FALSE;
+  return d->binary != NULL ? d->hex_undo_pos < d->hex_undo->len
+                           : editor_can_redo (d->editor);
+}
+
+static void
+hex_step (Document *d, gboolean redo)
+{
+  HexEdit edit;
+
+  hex_cancel_pending (d);
+  if (redo ? !document_hex_can_redo (d) : !document_hex_can_undo (d))
+    return;
+  if (d->binary == NULL)
+    {
+      /* A text: the step of its own history, whatever made it; the dump
+       * follows the text (on_text_changed_under_hex). */
+      if (redo)
+        editor_redo (d->editor);
+      else
+        editor_undo (d->editor);
+      document_update_line_ending (d);
+      return;
+    }
+  edit = g_array_index (d->hex_undo, HexEdit,
+                        redo ? d->hex_undo_pos : d->hex_undo_pos - 1);
+  if (!hex_set_byte (d, edit.index, redo ? edit.new : edit.old))
+    {
+      return;       /* a binary file takes any byte: not reached */
+    }
+  d->hex_undo_pos += redo ? 1 : -1;
+  hex_go_to (d, edit.index, FALSE);
+  notify_state (d);
+  if (d->callbacks.cursor_moved != NULL)
+    d->callbacks.cursor_moved (d, d->callbacks.user_data);
+}
+
+void
+document_hex_undo (Document *d)
+{
+  hex_step (d, FALSE);
+}
+
+void
+document_hex_redo (Document *d)
+{
+  hex_step (d, TRUE);
+}
+
+gboolean
+document_hex_get_cursor (Document *d, guint64 *offset, guchar *value)
+{
+  gsize         index, length;
+  gint          part;
+  const guchar *data;
+
+  if (!d->hex || !hex_cursor (d, &index, &part))
+    return FALSE;
+  data = hex_bytes_of (d, &length);
+  if (data == NULL || index >= length)
+    return FALSE;
+  *offset = index;
+  *value = d->hex_pending == (gssize) index ? d->hex_pending_value
+                                            : data[index];
+  return TRUE;
+}
+
+/* The dump made again from the bytes as they are now, the cursor where it
+ * was. */
+static void
+hex_refill (Document *d)
+{
+  GtkTextBuffer *dump = gtk_text_view_get_buffer (d->hex_view);
+  GtkTextIter    at;
+  gint           offset;
+
+  gtk_text_buffer_get_iter_at_mark (dump, &at,
+                                    gtk_text_buffer_get_insert (dump));
+  offset = gtk_text_iter_get_offset (&at);
+  fill_hex_view (d);
+  gtk_text_buffer_get_iter_at_offset (dump, &at, offset);
+  d->hex_busy = TRUE;
+  gtk_text_buffer_place_cursor (dump, &at);
+  d->hex_busy = FALSE;
+}
+
+/* The text changed while its bytes are on show, and not by a byte written
+ * here: an undo, a formatter that ended, a conversion. The dump is made
+ * again, or the next byte written would bring the old text back. */
+static void
+on_text_changed_under_hex (GtkTextBuffer *buffer, gpointer user_data)
+{
+  Document *d = user_data;
+
+  if (d->hex && d->binary == NULL && !d->hex_applying)
+    hex_refill (d);
 }
 
 void
@@ -263,12 +829,17 @@ document_set_hex_view (Document *d, gboolean hex)
   /* A binary file has no other view. */
   hex = hex || d->binary != NULL;
 
+  /* Called when a file is read too: the bytes written over are no more. */
+  hex_reset_history (d);
+  d->hex = hex;
   if (hex)
     fill_hex_view (d);
   else
-    gtk_text_buffer_set_text (gtk_text_view_get_buffer (d->hex_view), "", -1);
-
-  d->hex = hex;
+    {
+      hex_set_text (d, "");
+      g_clear_pointer (&d->hex_bytes, g_byte_array_unref);
+      hex_update_editable (d);
+    }
   gtk_stack_set_visible_child_name (GTK_STACK (d->stack),
                                     hex ? PAGE_HEX : PAGE_TEXT);
   document_grab_focus (d);
@@ -380,6 +951,7 @@ apply_read_only (Document *d)
   gtk_text_view_set_editable (editor_get_view (d->editor),
                               !d->read_only && !d->windowed &&
                                   d->binary == NULL);
+  hex_update_editable (d);
 }
 
 /* What the bar says, and whether it shows at all. */
@@ -798,9 +1370,24 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
 
   if (d->binary != NULL)
     {
-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                           "A binary file can only be viewed");
-      return FALSE;
+      /* Its bytes as they are, with those written over in the dump. */
+      gsize         length;
+      gconstpointer data = g_bytes_get_data (d->binary, &length);
+
+      hex_cancel_pending (d);
+      if (!fileio_save_bytes (file, data, length,
+                              check_disk && same_file ? d->etag : NULL,
+                              &etag, error))
+        return FALSE;
+      d->total = length;
+      g_set_object (&d->file, file);
+      d->not_on_disk = FALSE;
+      forget_disk_state (d, etag);
+      d->hex_saved_pos = (gint) d->hex_undo_pos;
+      update_syntax (d);
+      notify_activity (d, "Saved");
+      notify_state (d);
+      return TRUE;
     }
   if (d->windowed)
     {
@@ -839,7 +1426,7 @@ document_save (Document *d, GFile *file, gboolean check_disk, GError **error)
   update_syntax (d);
   notify_activity (d, "Saved");
   if (d->hex)
-    fill_hex_view (d);
+    hex_refill (d);
   notify_state (d);
   return TRUE;
 }
@@ -886,9 +1473,18 @@ document_get_path (Document *d)
                          : g_strdup ("New document");
 }
 
+guint64
+document_get_size (Document *d)
+{
+  return d->total;
+}
+
 gboolean
 document_is_modified (Document *d)
 {
+  /* A binary file has no text: its bytes were written over in the dump. */
+  if (d->binary != NULL)
+    return d->hex_saved_pos != (gint) d->hex_undo_pos;
   return gtk_text_buffer_get_modified (editor_get_buffer (d->editor));
 }
 
@@ -910,7 +1506,7 @@ document_is_binary (Document *d)
 gboolean
 document_is_read_only (Document *d)
 {
-  return d->binary != NULL || d->read_only || d->windowed;
+  return d->read_only || d->windowed;
 }
 
 gboolean
@@ -1080,10 +1676,21 @@ document_new (const DocumentCallbacks *callbacks)
   gtk_widget_show (label);
   gtk_widget_set_no_show_all (d->info_bar, TRUE);
 
-  /* The hexadecimal view: a plain text view that cannot be typed in. */
+  /* The hexadecimal view: a plain text view, where a key writes over the
+   * byte under the cursor and nothing else changes the text. */
+  d->hex_undo = g_array_new (FALSE, FALSE, sizeof (HexEdit));
+  d->hex_pending = -1;
   d->hex_view = GTK_TEXT_VIEW (gtk_text_view_new ());
   g_object_ref_sink (d->hex_view);
   gtk_text_view_set_editable (d->hex_view, FALSE);
+  gtk_text_view_set_overwrite (d->hex_view, TRUE);
+  gtk_text_view_set_accepts_tab (d->hex_view, FALSE);
+  g_signal_connect (d->hex_view, "key-press-event",
+                    G_CALLBACK (on_hex_key_press), d);
+  g_signal_connect (gtk_text_view_get_buffer (d->hex_view), "insert-text",
+                    G_CALLBACK (on_hex_insert), d);
+  g_signal_connect (gtk_text_view_get_buffer (d->hex_view), "delete-range",
+                    G_CALLBACK (on_hex_delete), d);
   d->twin_tag = gtk_text_buffer_create_tag (
       gtk_text_view_get_buffer (d->hex_view), "twin",
       "background", "#f8e45c", "foreground", "#1e1e1e", NULL);
@@ -1121,6 +1728,8 @@ document_new (const DocumentCallbacks *callbacks)
   g_signal_connect (buffer, "modified-changed",
                     G_CALLBACK (on_modified_changed), d);
   g_signal_connect (buffer, "changed", G_CALLBACK (on_buffer_changed), d);
+  g_signal_connect (buffer, "changed",
+                    G_CALLBACK (on_text_changed_under_hex), d);
   g_signal_connect (buffer, "mark-set", G_CALLBACK (on_mark_set), d);
   editor_on_selection_changed (d->editor, on_selection_changed, d);
   g_signal_connect (d->info_bar, "response",
@@ -1148,8 +1757,11 @@ document_free (Document *d)
   g_object_unref (d->large_bar);
   g_signal_handlers_disconnect_by_data (
       gtk_text_view_get_buffer (d->hex_view), d);
+  g_signal_handlers_disconnect_by_data (d->hex_view, d);
   g_object_unref (d->hex_view);
   g_object_unref (d->hex_css);
+  g_clear_pointer (&d->hex_bytes, g_byte_array_unref);
+  g_array_unref (d->hex_undo);
   g_object_unref (d->box);
   editor_free (d->editor);
 

@@ -42,6 +42,12 @@ const Palette *editor_palette (void);
 void editor_set_palette (const Palette *palette);
 void editor_refresh_colors (Editor *e);
 
+/* Replaces the characters from `start` to `end` (offsets in the text) with
+ * `length` bytes of `text`, as an edit: one step that can be undone. The
+ * cursor is left alone. */
+void   editor_replace_range (Editor *editor, gint start, gint end,
+                             const gchar *text, gint length);
+
 /* The text is now what is on disk: clears the "modified" flag. */
 void editor_mark_saved (Editor *editor);
 

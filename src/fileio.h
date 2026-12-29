@@ -84,6 +84,14 @@ gboolean fileio_save (GFile        *file,
                       gchar       **new_etag,
                       GError      **error);
 
+/* The same for bytes that are not text: written as they are. */
+gboolean fileio_save_bytes (GFile         *file,
+                            gconstpointer  data,
+                            gsize          length,
+                            const gchar   *expected_etag,
+                            gchar        **new_etag,
+                            GError       **error);
+
 /* The mark of the version now on disk, or NULL if the file cannot be
  * reached. Free with g_free(). */
 gchar *fileio_query_etag (GFile *file);

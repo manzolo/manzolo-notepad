@@ -15,9 +15,11 @@ interface is in English.
 **Tabs, a light page, syntax colours.** Every file in its own tab, line
 numbers, the current line marked; the page is light even on a dark
 desktop, until the dark theme is chosen. Code is coloured by its language (here C, with the Kate scheme).
-The status bar has the file's path, the position, the line endings, the
-encoding and the language: a click on the position goes to a line, one on
-the line endings or the encoding changes them.
+The status bar counts the lines, the words and the characters of the text,
+and has the position, the character under the cursor, insert or overwrite, what the Tab key writes, the
+line endings, the encoding, the language, Caps Lock and Num Lock: a click
+on the position goes to a line, one on the line endings or the encoding
+changes them. The file's path is in the tooltip of its tab.
 
 ![The find and replace bar over the text](docs/screenshots/find-replace.png)
 
@@ -240,10 +242,16 @@ with the hexadecimal view, full screen (F11) and zoom.
   Unix line feed, `CR` before it for the carriage return of Windows files. The status bar says which kind the file has (LF, CRLF, CR
   or mixed), and *Edit* converts them all to one kind, as an edit that
   can be undone
-- A hexadecimal view (Ctrl+Shift+X), read-only: the bytes the document would be
+- A hexadecimal view (Ctrl+Shift+X): the bytes the document would be
   saved as, sixteen a line with the text beside them. Selecting bytes on
   one side marks them on the other: the digits of the characters selected,
-  the characters of the digits
+  the characters of the digits. A key writes over the byte under the
+  cursor: two hexadecimal digits on the left, a character on the right.
+  Bytes are never added or removed, so the file keeps its length; Ctrl+Z
+  and Ctrl+Y undo and redo a byte at a time. In a text, each byte written
+  is an edit of the text, and one that would make it no longer a text in
+  its encoding (half a UTF-8 character) is not written: the status bar
+  says so
 - The dark theme darkens the window, and the page stays light: cream, or
   the light tint of the look (*View › Colors › Light Page with the Dark
   Theme*, on unless you turn it off). Without it the page is dark too, and
@@ -255,12 +263,17 @@ with the hexadecimal view, full screen (F11) and zoom.
   such a change without asking: overwrite, reload from disk, or cancel.
   The same for a file that did not exist when its document was started and
   that another program has created since
-- A status bar with separate inset fields for the path of the file, line
-  and column, how many characters and lines are selected (in a column
-  block too), the kind of line endings, the encoding and the detected language
+- A status bar with how much text there is (lines, words, characters; the
+  path of the file is its tooltip, and the tab's), line and column, how
+  many characters and lines are selected (in a column block too), the
+  character under the cursor with its Unicode code point (`è  U+00E8`; in
+  the hexadecimal view the byte: where it is, in hexadecimal and in
+  decimal), insert or overwrite (INS, OVR: the Insert key, or a click), what the Tab key
+  writes (a click opens Preferences), the kind of line endings, the
+  encoding, the detected language, and Caps Lock and Num Lock, lit when on
 - *View › Activity Log* enables an optional activity history (off by
   default). The small **Activity** button in the status bar slides the
-  strip open and closed; new messages appear briefly in the path field.
+  strip open and closed; new messages appear briefly on the left of the bar.
   Each entry has a local time and records a completed action: opening,
   saving, reloading (including changes on disk), closing a tab, restoring
   a session, changing encoding or line endings, or discarding edits.
@@ -272,7 +285,9 @@ with the hexadecimal view, full screen (F11) and zoom.
 - Reads UTF-8 (with or without a byte order mark), UTF-16 with a byte order
   mark, WINDOWS-1252 and ISO-8859-15, and saves a file back in the encoding it
   had. A binary file is not shown as garbage: it opens in the hexadecimal
-  view, and cannot be edited or saved
+  view, where its bytes can be written over and saved. Unlike a text, the
+  bytes written over and not saved are not kept for the next start:
+  closing asks to save them
 - `manzolo-notepad notes.txt` opens the file, or starts it if it is not there.
   Starting the program again, while it runs, brings its window to the front;
   with a file, adds a tab to it
@@ -456,8 +471,10 @@ undo, line numbers, current-line highlight and bracket matching are disabled.
   a tab is chosen and when saving: not while the window just sits there.
   What tells one version of a file from another is the time of its last
   change, as the file system records it.
-- The hexadecimal view shows the first 8 MB of a file, and only shows:
-  there is no editing of bytes.
+- The hexadecimal view shows the first 8 MB of a file; a larger one is
+  shown only, and so is a file opened read-only or a part at a time. Bytes
+  are written over, never inserted or deleted. When the computer shuts
+  down, the bytes written over in a binary file and not saved are lost.
 - Typing Enter always adds a Unix line feed, even in a Windows file: the
   status bar will say "Mixed" at the next save, and *Edit* converts.
 - An empty last line is not highlighted as the current line.

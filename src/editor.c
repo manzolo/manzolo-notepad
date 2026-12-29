@@ -1428,6 +1428,20 @@ editor_replace_text (Editor *e, const gchar *text)
   editor_scroll_to_cursor (e);
 }
 
+void
+editor_replace_range (Editor *e, gint start, gint end, const gchar *text,
+                      gint length)
+{
+  GtkTextIter from, to;
+
+  gtk_text_buffer_get_iter_at_offset (e->buffer, &from, start);
+  gtk_text_buffer_get_iter_at_offset (e->buffer, &to, end);
+  gtk_text_buffer_begin_user_action (e->buffer);
+  gtk_text_buffer_delete (e->buffer, &from, &to);
+  gtk_text_buffer_insert (e->buffer, &from, text, length);
+  gtk_text_buffer_end_user_action (e->buffer);
+}
+
 gchar *
 editor_get_text (Editor *e)
 {

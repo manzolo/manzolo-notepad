@@ -1,7 +1,7 @@
 /* document.h - one open document: what a tab of the window holds.
  *
  * The text in its editor, the file it came from with its encoding and line
- * endings, the read-only hexadecimal view of its bytes, and the watch on
+ * endings, the hexadecimal view of its bytes, and the watch on
  * the file changing on disk behind the editor's back.
  */
 #ifndef MANZOLO_NOTEPAD_DOCUMENT_H
@@ -29,6 +29,8 @@ typedef struct {
                     gpointer user_data);
   /* The user asked, from the bar that says the file is gone, to save. */
   void (*save_requested) (Document *document, gpointer user_data);
+  /* Something the user tried was not done, and why: to be said at once. */
+  void (*notice) (Document *document, const gchar *text, gpointer user_data);
 } DocumentCallbacks;
 
 Document *document_new  (const DocumentCallbacks *callbacks);
@@ -44,7 +46,8 @@ Editor    *document_get_editor (Document *document);
 /* ---- the file ----------------------------------------------------------- */
 
 /* Reads `file` into the document. A binary file is not refused: it is
- * shown in the hexadecimal view only, and cannot be edited or saved. */
+ * shown in the hexadecimal view only, where its bytes can be written
+ * over. */
 gboolean document_load (Document *document, GFile *file, GError **error);
 
 /* Makes the document an empty one that will be saved as `file`, which does
@@ -91,6 +94,9 @@ const gchar *document_get_line_ending (Document *document);
 gchar *document_get_name (Document *document);
 gchar *document_get_path (Document *document);
 
+/* How many bytes the file had when read or written last. */
+guint64 document_get_size (Document *document);
+
 gboolean document_is_modified (Document *document);
 /* The text would be lost with the document: it has changes, or its file is
  * no longer on disk. Looks at the disk. */
@@ -102,9 +108,8 @@ gboolean document_is_pristine (Document *document);
 
 /* ---- views -------------------------------------------------------------- */
 
-/* The hexadecimal view shows, read-only, the bytes the document would be
- * saved as. */
-/* Not to be typed in: binary, or large (see document_set_large_limits()). */
+/* The hexadecimal view shows the bytes the document would be saved as. */
+/* Not to be typed in: large (see document_set_large_limits()). */
 gboolean document_is_read_only (Document *document);
 /* Only a part of the file is read, the part document_seek() asks for. */
 gboolean document_is_windowed  (Document *document);
@@ -123,6 +128,24 @@ void     document_set_large_limits (guint64 read_only, guint64 windowed,
 
 void     document_set_hex_view (Document *document, gboolean hex);
 gboolean document_get_hex_view (Document *document);
+
+/* In the hexadecimal view a key writes over the byte under the cursor: two
+ * digits on its left side, a character on its right. Bytes are never added
+ * or removed. In a text, a byte that would make it no longer a text in its
+ * encoding is not written (the `notice` callback says so). Not in a file
+ * shown a part at a time or opened read-only, nor past the bytes shown. */
+gboolean document_hex_is_editable (Document *document);
+/* A step back and forth. In a text each byte written is an edit of the
+ * text, in its history with the others: the same steps as in the text
+ * view. A binary file has a history of the bytes written. */
+gboolean document_hex_can_undo (Document *document);
+gboolean document_hex_can_redo (Document *document);
+void     document_hex_undo     (Document *document);
+void     document_hex_redo     (Document *document);
+/* The byte under the cursor of the hexadecimal view and where it is;
+ * FALSE when the cursor is on none. */
+gboolean document_hex_get_cursor (Document *document, guint64 *offset,
+                                  guchar *value);
 
 /* Turns every line ending of the text into LF or CRLF, as one step that
  * can be undone. */

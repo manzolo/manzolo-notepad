@@ -391,6 +391,19 @@ fileio_save (GFile        *file,
   return ok;
 }
 
+gboolean
+fileio_save_bytes (GFile         *file,
+                   gconstpointer  data,
+                   gsize          length,
+                   const gchar   *expected_etag,
+                   gchar        **new_etag,
+                   GError       **error)
+{
+  /* As fileio_save(): a temporary file, renamed. */
+  return g_file_replace_contents (file, data, length, expected_etag, FALSE,
+                                  G_FILE_CREATE_NONE, new_etag, NULL, error);
+}
+
 gchar *
 fileio_query_etag (GFile *file)
 {

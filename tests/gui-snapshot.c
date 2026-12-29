@@ -258,6 +258,29 @@ shown_buffer (void)
   return gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
 }
 
+static GtkWidget *
+shown_view (void)
+{
+  GtkWidget *stack = find_descendant (page (), GTK_TYPE_STACK);
+
+  return find_descendant (gtk_stack_get_visible_child (GTK_STACK (stack)),
+                          GTK_TYPE_TEXT_VIEW);
+}
+
+/* The first byte of a file, or -1. */
+static gint
+first_byte_of (const gchar *path)
+{
+  gchar *contents = NULL;
+  gsize  length = 0;
+  gint   byte = -1;
+
+  if (g_file_get_contents (path, &contents, &length, NULL) && length > 0)
+    byte = (guchar) contents[0];
+  g_free (contents);
+  return byte;
+}
+
 /* Selects, in what the tab shows, from (line, column) to (line, column). */
 static void
 select_in_shown (gint line, gint column, gint end_line, gint end_column)
@@ -1062,7 +1085,9 @@ snapshot_of (GtkWidget *win, const gchar *name)
   height = gtk_widget_get_allocated_height (win);
   surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, width, height);
   cr = cairo_create (surface);
-  gtk_widget_draw (win, cr);
+  /* Settled first: the status bar counts the text a moment after a change,
+   * and that moment may be this one. */
+  draw_settled (win, cr);
   CHECK (cairo_surface_write_to_png (surface, path) == CAIRO_STATUS_SUCCESS);
   g_free (path);
   cairo_destroy (cr);
@@ -2906,6 +2931,21 @@ next_step (gpointer user_data)
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       CHECK (window_says ("LF"));
       CHECK (window_says ("UTF-8"));
+      /* The left of the status bar counts the text; the keys that change
+       * what typing does are there too. */
+      {
+        gchar *summary = g_strdup_printf (
+            "13 lines  ·  64 words  ·  %ld characters",
+            g_utf8_strlen (SAMPLE, -1));
+
+        CHECK (window_says (summary));
+        g_free (summary);
+      }
+      CHECK (window_says ("INS"));
+      /* The character under the cursor, and its code point. */
+      CHECK (window_says ("M  U+004D"));
+      CHECK (window_says ("Tab: 8"));
+      CHECK (window_says ("CAPS") && window_says ("NUM"));
       snapshot ("01-opened.png");
       break;
 
@@ -3353,17 +3393,112 @@ next_step (gpointer user_data)
       CHECK (window_says ("CRLF"));
       break;
 
-    case 16:     /* the hexadecimal view: the bytes, and nothing to type in */
+    case 16:     /* the hexadecimal view: the bytes, written over one by one */
       win_toggle ("hex-view", TRUE);
       CHECK (shown_text_starts_with (
           "00000000  70 72 69 6d 61 20 72 69  67 61 0d 0a 73 65 63 6f  "
           "|prima riga..seco|\n"));
-      CHECK (!win_action_enabled ("redo"));
       CHECK (!win_action_enabled ("cut"));
       CHECK (!win_action_enabled ("paste"));
       CHECK (!win_action_enabled ("find"));
       CHECK (win_action_enabled ("copy"));
-      CHECK (window_says ("Hexadecimal, read-only"));
+      CHECK (window_says ("Hexadecimal"));
+      CHECK (window_says ("OVR"));
+      /* Two digits on a byte write it: "p" (70) becomes "P" (50), in the
+       * dump and in the text, and the cursor is on the next byte. The
+       * first digit alone writes nothing. */
+      select_in_shown (0, 10, 0, 10);
+      CHECK (window_says ("Offset 0  ·  0x70  ·  112"));
+      CHECK (!win_action_enabled ("undo"));
+      send_key (shown_view (), GDK_KEY_5, 0);
+      CHECK (shown_text_starts_with ("00000000  50 72 "));
+      CHECK (text_is (WINDOWS));
+      send_key (shown_view (), GDK_KEY_0, 0);
+      CHECK (shown_text_starts_with (
+          "00000000  50 72 69 6d 61 20 72 69  67 61 0d 0a 73 65 63 6f  "
+          "|Prima riga..seco|\n"));
+      CHECK (g_str_has_prefix (buffer_text_static (), "Prima riga\r\n"));
+      CHECK (gtk_text_buffer_get_modified (buffer ()));
+      CHECK (window_says ("Offset 1  ·  0x72  ·  114"));
+      CHECK (win_action_enabled ("undo"));
+      /* A first digit left there is forgotten when the cursor goes. */
+      send_key (shown_view (), GDK_KEY_4, 0);
+      CHECK (shown_text_starts_with ("00000000  50 42 "));
+      select_in_shown (0, 13, 0, 13);
+      CHECK (shown_text_starts_with ("00000000  50 72 "));
+      /* On the right a character writes its byte. */
+      select_in_shown (0, 62, 0, 62);
+      send_key (shown_view (), GDK_KEY_R, GDK_SHIFT_MASK);
+      CHECK (shown_text_starts_with ("00000000  50 52 69 "));
+      CHECK (g_str_has_prefix (buffer_text_static (), "PRima riga\r\n"));
+      /* A byte that would make the text no longer UTF-8 is not written,
+       * and the window says so. */
+      select_in_shown (0, 16, 0, 16);
+      send_key (shown_view (), GDK_KEY_f, 0);
+      send_key (shown_view (), GDK_KEY_f, 0);
+      CHECK (shown_text_starts_with ("00000000  50 52 69 "));
+      CHECK (g_str_has_prefix (buffer_text_static (), "PRima riga\r\n"));
+      CHECK (window_says ("Not written: with this byte the text would no "
+                          "longer be UTF-8"));
+      /* Nothing is added or removed: Backspace, Delete, a paste. */
+      send_key (shown_view (), GDK_KEY_BackSpace, 0);
+      send_key (shown_view (), GDK_KEY_Delete, 0);
+      gtk_text_buffer_insert_at_cursor (shown_buffer (), "zz", -1);
+      CHECK (shown_text_starts_with ("00000000  50 52 69 6d 61 20 72 69  "));
+      /* Undo and redo, a byte at a time. */
+      win_action ("undo");
+      CHECK (shown_text_starts_with ("00000000  50 72 69 "));
+      CHECK (win_action_enabled ("redo"));
+      win_action ("redo");
+      CHECK (shown_text_starts_with ("00000000  50 52 69 "));
+      win_action ("undo");
+      win_action ("undo");
+      CHECK (!win_action_enabled ("undo"));
+      CHECK (shown_text_starts_with (
+          "00000000  70 72 69 6d 61 20 72 69  67 61 0d 0a 73 65 63 6f  "
+          "|prima riga..seco|\n"));
+      CHECK (text_is (WINDOWS));
+      /* Undone, the text is the file again: nothing to save. */
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      /* Saving keeps the steps: a byte written and saved can be undone,
+       * and then the text differs from the file. */
+      select_in_shown (0, 10, 0, 10);
+      send_key (shown_view (), GDK_KEY_5, 0);
+      send_key (shown_view (), GDK_KEY_0, 0);
+      win_action ("save");
+      CHECK (first_byte_of (windows_path) == 0x50);
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      CHECK (shown_text_starts_with ("00000000  50 72 69 "));
+      CHECK (win_action_enabled ("undo"));
+      win_action ("undo");
+      CHECK (gtk_text_buffer_get_modified (buffer ()));
+      CHECK (win_action_enabled ("redo"));
+      win_action ("save");
+      CHECK (file_contains (windows_path, WINDOWS));
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      /* The text changes behind the dump (a formatter that ends late): the
+       * dump follows, and a byte written after does not bring the old
+       * text back. */
+      {
+        GtkTextIter at;
+
+        gtk_text_buffer_get_start_iter (buffer (), &at);
+        gtk_text_buffer_begin_user_action (buffer ());
+        gtk_text_buffer_insert (buffer (), &at, "XY", -1);
+        gtk_text_buffer_end_user_action (buffer ());
+        CHECK (shown_text_starts_with ("00000000  58 59 70 72 69 "));
+        select_in_shown (0, 10, 0, 10);
+        send_key (shown_view (), GDK_KEY_7, 0);
+        send_key (shown_view (), GDK_KEY_8, 0);
+        CHECK (shown_text_starts_with ("00000000  78 59 70 72 69 "));
+        CHECK (g_str_has_prefix (buffer_text_static (), "xYprima riga\r\n"));
+        win_action ("undo");
+        CHECK (g_str_has_prefix (buffer_text_static (), "XYprima riga\r\n"));
+        win_action ("undo");
+        CHECK (text_is (WINDOWS));
+        CHECK (shown_text_starts_with ("00000000  70 72 69 6d "));
+        CHECK (!gtk_text_buffer_get_modified (buffer ()));
+      }
       /* A replace bar open from before must not change the hidden text. */
       CHECK (!gtk_widget_get_sensitive (
           find_widget (window (), is_button_labelled, "Replace _All")));
@@ -3386,6 +3521,11 @@ next_step (gpointer user_data)
     case 17:     /* back to the text; a file already open is not opened twice */
       win_toggle ("hex-view", FALSE);
       CHECK (shown_text_starts_with ("prima riga\r\n"));
+      /* The bytes written over were steps of the text's own history, and
+       * were undone there: the text is the file, with nothing to undo. */
+      CHECK (!win_action_enabled ("undo"));
+      CHECK (text_is (WINDOWS));
+      CHECK (!gtk_text_buffer_get_modified (buffer ()));
       CHECK (win_action_enabled ("redo"));
       CHECK (win_action_enabled ("cut"));
       open_file (sample_path);
@@ -3505,14 +3645,53 @@ next_step (gpointer user_data)
       CHECK (notepad_window_get_n_documents (window ()) == 2);
       break;
 
-    case 26:    /* a binary file: hexadecimal only, and no saving */
+    case 26:    /* a binary file: hexadecimal only, its bytes written over */
       open_file (binary_path);
       CHECK (notepad_window_get_n_documents (window ()) == 3);
       CHECK (shown_text_starts_with ("00000000  7f 45 4c 46 00 01 02 20  "));
-      CHECK (!win_action_enabled ("save"));
-      CHECK (!win_action_enabled ("save-as"));
+      CHECK (win_action_enabled ("save"));
+      CHECK (win_action_enabled ("save-as"));
       CHECK (!win_action_enabled ("hex-view"));
       CHECK (window_says ("Binary"));
+      CHECK (window_says ("Hexadecimal"));
+      {
+        gchar *size = g_strdup_printf ("%u bytes", (guint) sizeof BINARY - 1);
+
+        CHECK (window_says (size));
+        g_free (size);
+      }
+      CHECK (title_starts_with ("program.bin"));
+      /* A byte written is a change to save: the file has it after, and
+       * every other byte as it was. */
+      select_in_shown (0, 10, 0, 10);
+      send_key (shown_view (), GDK_KEY_4, 0);
+      send_key (shown_view (), GDK_KEY_1, 0);
+      CHECK (shown_text_starts_with ("00000000  41 45 4c 46 00 01 02 20  "));
+      CHECK (title_starts_with ("*program.bin"));
+      CHECK (first_byte_of (binary_path) == 0x7f);
+      /* Closing asks, as for a text. */
+      click_later ("_Cancel");
+      win_action ("close-tab");
+      CHECK (question_was_about ("Save the changes"));
+      CHECK (notepad_window_get_n_documents (window ()) == 3);
+      win_action ("save");
+      CHECK (title_starts_with ("program.bin"));
+      CHECK (first_byte_of (binary_path) == 0x41);
+      {
+        gchar *contents = NULL;
+        gsize  length = 0;
+
+        CHECK (g_file_get_contents (binary_path, &contents, &length, NULL) &&
+               length == sizeof BINARY - 1 &&
+               memcmp (contents + 1, BINARY + 1, length - 1) == 0);
+        g_free (contents);
+      }
+      /* Undone, it differs from the file again; saved, the file is back. */
+      win_action ("undo");
+      CHECK (title_starts_with ("*program.bin"));
+      win_action ("save");
+      CHECK (title_starts_with ("program.bin"));
+      CHECK (first_byte_of (binary_path) == 0x7f);
       snapshot ("06-binary.png");
       break;
 

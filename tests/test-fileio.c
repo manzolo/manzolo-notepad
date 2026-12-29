@@ -206,6 +206,51 @@ test_save_and_load (void)
   g_free (dir);
 }
 
+/* Bytes that are not text are written as they are, zeros included, and
+ * with the same check on the version on disk. */
+static void
+test_save_bytes (void)
+{
+  static const gchar bytes[] = { 0x7f, 'E', 'L', 'F', 0, 1, 2, (gchar) 0xff };
+  GError *error = NULL;
+  gchar  *dir = g_dir_make_tmp ("manzolo-notepad-XXXXXX", &error);
+  gchar  *path, *raw = NULL, *etag = NULL;
+  gsize   length = 0;
+  struct utimbuf later;
+  GFile  *file;
+
+  g_assert_no_error (error);
+  path = g_build_filename (dir, "prova.bin", NULL);
+  file = g_file_new_for_path (path);
+
+  g_assert_true (fileio_save_bytes (file, bytes, sizeof bytes, NULL, &etag,
+                                    &error));
+  g_assert_no_error (error);
+  g_assert_nonnull (etag);
+  g_assert_true (g_file_get_contents (path, &raw, &length, NULL));
+  g_assert_cmpmem (raw, length, bytes, sizeof bytes);
+  g_free (raw);
+
+  /* Another program writes it, later: ours is refused and theirs stays. */
+  g_assert_true (g_file_set_contents (path, "altro", -1, NULL));
+  later.actime = later.modtime = time (NULL) + 10;
+  g_assert_cmpint (g_utime (path, &later), ==, 0);
+  g_assert_false (fileio_save_bytes (file, bytes, sizeof bytes, etag, NULL,
+                                     &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_WRONG_ETAG);
+  g_clear_error (&error);
+  g_assert_true (g_file_get_contents (path, &raw, &length, NULL));
+  g_assert_cmpmem (raw, length, "altro", 5);
+  g_free (raw);
+
+  g_remove (path);
+  g_rmdir (dir);
+  g_object_unref (file);
+  g_free (etag);
+  g_free (path);
+  g_free (dir);
+}
+
 /* The check that keeps a save from writing over somebody else's changes. */
 static void
 test_save_checks_the_disk (void)
@@ -554,6 +599,7 @@ main (int argc, char **argv)
   g_test_add_func ("/fileio/window-cut", test_window_cut);
   g_test_add_func ("/fileio/decode-as", test_decode_as);
   g_test_add_func ("/fileio/longest-line", test_longest_line);
+  g_test_add_func ("/fileio/save-bytes", test_save_bytes);
 
   return g_test_run ();
 }
