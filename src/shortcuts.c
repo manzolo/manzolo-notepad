@@ -26,7 +26,7 @@ static const struct {
   { "win.reload", { "F5" } },
   { "win.close-tab", { "<Primary>w", "<Primary>F4" } },
   { "win.close", { "<Primary><Shift>w" } },
-  { "win.hex-view", { "<Primary><Shift>x" } },
+  { "win.hex-view", { "<Primary><Shift>h" } },
   { "win.fullscreen", { "F11" } },
   { "win.show-changes", { "<Primary><Shift>d" } },
   { "win.format", { "<Primary><Shift>l" } },

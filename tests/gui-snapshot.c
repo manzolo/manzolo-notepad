@@ -3052,7 +3052,7 @@ next_step (gpointer user_data)
                    "win.replace") == 0);
       }
       CHECK (has_accel ("win.replace", "<Primary>h"));
-      CHECK (has_accel ("win.hex-view", "<Shift><Primary>x"));
+      CHECK (has_accel ("win.hex-view", "<Shift><Primary>h"));
       CHECK (!has_accel ("win.hex-view", "<Primary>h"));
       win_action ("replace");
       {

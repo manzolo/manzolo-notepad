@@ -242,7 +242,7 @@ with the hexadecimal view, full screen (F11) and zoom.
   Unix line feed, `CR` before it for the carriage return of Windows files. The status bar says which kind the file has (LF, CRLF, CR
   or mixed), and *Edit* converts them all to one kind, as an edit that
   can be undone
-- A hexadecimal view (Ctrl+Shift+X): the bytes the document would be
+- A hexadecimal view (Ctrl+Shift+H): the bytes the document would be
   saved as, sixteen a line with the text beside them. Selecting bytes on
   one side marks them on the other: the digits of the characters selected,
   the characters of the digits. A key writes over the byte under the
@@ -308,7 +308,7 @@ with the hexadecimal view, full screen (F11) and zoom.
 | F5 | Read the file again from disk |
 | Ctrl+W or Ctrl+F4 / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
-| Ctrl+Shift+X | Hexadecimal view |
+| Ctrl+Shift+H | Hexadecimal view |
 | F11 | Full screen, and back |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | Undo / redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, copy, paste, select all |
