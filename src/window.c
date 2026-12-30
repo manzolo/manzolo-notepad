@@ -15,6 +15,7 @@
 #include "settings.h"
 #include "shortcuts.h"
 #include "syntax.h"
+#include "terminal.h"
 
 #define WINDOW_DATA_KEY   "notepad-window"
 #define DOCUMENT_DATA_KEY "notepad-document"
@@ -56,6 +57,13 @@ typedef struct {
   GtkWidget *activity_button;
   GtkWidget *activity_message;
   GtkWidget *status_stack;
+  GtkWidget *status_rest;     /* its page when there is no message */
+  GtkWidget *open_button, *open_label;  /* what the cursor is on */
+  GtkWidget *run_button;                /* a command is selected */
+  GtkWidget *paned;           /* the tabs, over the terminal */
+#ifdef G_OS_UNIX
+  Terminal  *terminal;        /* NULL until asked for */
+#endif
   guint      activity_timer;
   GPtrArray *documents;       /* Document*, one for each tab */
   gboolean   column_mode;     /* for every tab: see editor_set_column_mode */
@@ -99,7 +107,7 @@ clear_activity_message (gpointer user_data)
   NotepadWindow *w = user_data;
 
   w->activity_timer = 0;
-  gtk_stack_set_visible_child (GTK_STACK (w->status_stack), w->summary_label);
+  gtk_stack_set_visible_child (GTK_STACK (w->status_stack), w->status_rest);
   return G_SOURCE_REMOVE;
 }
 
@@ -332,8 +340,7 @@ static gboolean can_save_all (NotepadWindow *w);
 static gboolean command_selected (Document *d);
 #endif
 
-/* The left of the status bar says how much text there is: where the file
- * is, the tab says already (and the tooltip here). */
+/* How much text there is: said by the position, under the pointer. */
 static guint
 count_words (const gchar *text)
 {
@@ -367,6 +374,44 @@ append_count (GString *text, gint n, const gchar *one, const gchar *many)
   g_string_append_printf (text, "%d %s", n, n == 1 ? one : many);
 }
 
+static void target_at_cursor (Document *d, LaunchTarget *target);
+
+/* Beyond this many characters on its line, or selected, what the cursor is
+ * on is not looked for. */
+#define TARGET_CHARS_LIMIT 10000
+
+/* The left of the status bar: what the cursor is on, if it can be opened. */
+static void
+update_open_button (NotepadWindow *w, Document *d)
+{
+  LaunchTarget target = { LAUNCH_NOTHING, NULL, 0, 0 };
+
+  if (!document_get_hex_view (d))
+    {
+      Editor        *editor = document_get_editor (d);
+      GtkTextBuffer *buffer = editor_get_buffer (editor);
+      GtkTextIter    at;
+      gint           chars, lines;
+
+      editor_get_selection_size (editor, &chars, &lines);
+      gtk_text_buffer_get_iter_at_mark (buffer, &at,
+                                        gtk_text_buffer_get_insert (buffer));
+      if (chars <= TARGET_CHARS_LIMIT &&
+          gtk_text_iter_get_chars_in_line (&at) <= TARGET_CHARS_LIMIT)
+        target_at_cursor (d, &target);
+    }
+  if (target.kind != LAUNCH_NOTHING)
+    {
+      gchar *label = g_strdup_printf ("Open %s", target.target);
+
+      set_label (w->open_label, label);
+      gtk_widget_set_tooltip_text (w->open_button, target.target);
+      g_free (label);
+    }
+  gtk_widget_set_visible (w->open_button, target.kind != LAUNCH_NOTHING);
+  launch_target_clear (&target);
+}
+
 /* Beyond this many characters the words are not counted: it would be felt
  * while typing. */
 #define SUMMARY_WORDS_LIMIT 5000000
@@ -374,36 +419,23 @@ append_count (GString *text, gint n, const gchar *one, const gchar *many)
 static void
 update_summary (NotepadWindow *w)
 {
-  Document        *d = current_document (w);
-  GtkStyleContext *context;
+  Document *d = current_document (w);
+  GString  *text;
 
   if (d == NULL)
     return;
-  context = gtk_widget_get_style_context (w->summary_label);
-  if (document_get_file (d) == NULL && document_is_pristine (d))
-    {
-      /* An empty page: what can be done with it, quietly. */
-      set_label (w->summary_label,
-                 "Start typing, or open a file with Ctrl+O");
-      gtk_style_context_add_class (context, "dim-label");
-      gtk_widget_set_tooltip_text (w->summary_label, NULL);
-      return;
-    }
-  gtk_style_context_remove_class (context, "dim-label");
+  text = g_string_new (NULL);
+  update_open_button (w, d);
+  /* An empty page: what can be done with it, quietly. */
+  gtk_widget_set_visible (w->summary_label, document_get_file (d) == NULL &&
+                                                document_is_pristine (d));
   if (document_is_binary (d) || document_is_windowed (d))
-    {
-      /* Not a text, or only a part of it is here: its size. */
-      gchar *size = g_strdup_printf ("%" G_GUINT64_FORMAT " bytes",
-                                     document_get_size (d));
-
-      set_label (w->summary_label, size);
-      gtk_widget_set_tooltip_text (w->summary_label, "The size of the file");
-      g_free (size);
-    }
+    /* Not a text, or only a part of it is here: its size. */
+    g_string_append_printf (text, "%" G_GUINT64_FORMAT " bytes",
+                            document_get_size (d));
   else
     {
       GtkTextBuffer *buffer = editor_get_buffer (document_get_editor (d));
-      GString       *text = g_string_new (NULL);
       gint           chars = gtk_text_buffer_get_char_count (buffer);
 
       append_count (text, gtk_text_buffer_get_line_count (buffer), "line",
@@ -419,11 +451,11 @@ update_summary (NotepadWindow *w)
           g_free (all);
         }
       append_count (text, chars, "character", "characters");
-      set_label (w->summary_label, text->str);
-      gtk_widget_set_tooltip_text (w->summary_label,
-                                   "How much text there is");
-      g_string_free (text, TRUE);
     }
+  if (!document_get_hex_view (d))
+    g_string_append (text, "\nClick to go to a line");
+  gtk_widget_set_tooltip_text (w->position_button, text->str);
+  g_string_free (text, TRUE);
 }
 
 static gboolean
@@ -606,7 +638,12 @@ update_position (NotepadWindow *w)
   schedule_summary (w);
   update_indicators (w);
 #ifdef G_OS_UNIX
-  set_action_enabled (w, "run-selected", command_selected (d));
+  {
+    gboolean can_run = command_selected (d);
+
+    set_action_enabled (w, "run-selected", can_run);
+    set_shown (w->run_button, can_run);
+  }
 #endif
 }
 
@@ -913,6 +950,7 @@ update_window (NotepadWindow *w)
   set_action_enabled (w, "open-selection", text_shown);
 #ifdef G_OS_UNIX
   set_action_enabled (w, "run-selection", text_shown);
+  set_action_enabled (w, "run-outside", text_shown);
 #endif
   set_action_enabled (w, "save-all", can_save_all (w));
   set_action_enabled (w, "encoding", text_shown &&
@@ -1733,6 +1771,11 @@ on_document_reload_requested (Document *d, gpointer user_data)
 
 /* Esc closes the search bar wherever the cursor is: in its boxes or in
  * the text. A column selection in the text takes its Esc first. */
+#ifdef G_OS_UNIX
+static gboolean terminal_key_press (NotepadWindow *w, GdkEventKey *event);
+static gboolean confirm_running (NotepadWindow *w);
+#endif
+
 static gboolean
 on_window_key_press (GtkWidget *widget, GdkEventKey *event,
                      gpointer user_data)
@@ -1740,6 +1783,10 @@ on_window_key_press (GtkWidget *widget, GdkEventKey *event,
   NotepadWindow *w = user_data;
   Document      *d = current_document (w);
 
+#ifdef G_OS_UNIX
+  if (terminal_key_press (w, event))
+    return TRUE;
+#endif
   /* GTK keeps F1 for the help of its widgets, before the shortcuts see
    * it: taken here, ahead of them. */
   if (event->keyval == GDK_KEY_F1 &&
@@ -2990,17 +3037,186 @@ find_terminal (const gchar *program)
   return g_find_program_in_path (program);
 }
 
-/* The selection, or the line of the cursor, in a terminal: always shown
- * first, for a text can come from anyone. */
+/* ---- the terminal at the bottom (F4) ------------------------------------- */
+
+static const gchar *
+user_shell (void)
+{
+  const gchar *shell = g_getenv ("SHELL");
+
+  return shell != NULL && g_path_is_absolute (shell) ? shell : "/bin/sh";
+}
+
+/* Where a command of the document runs: its folder, or the home one. */
+static gchar *
+folder_to_run_in (Document *d)
+{
+  gchar *folder = document_folder (d);
+
+  if (folder != NULL && g_file_test (folder, G_FILE_TEST_IS_DIR))
+    return folder;
+  g_free (folder);
+  return g_strdup (g_get_home_dir ());
+}
+
+static gboolean
+terminal_shown (NotepadWindow *w)
+{
+  return w->terminal != NULL &&
+         gtk_widget_get_visible (terminal_get_widget (w->terminal));
+}
+
+/* The state of the action says what is shown: the check in the menu. */
 static void
-on_run_selection (GSimpleAction *action, GVariant *parameter,
-                  gpointer user_data)
+set_terminal_shown (NotepadWindow *w, gboolean shown)
+{
+  GAction  *action = g_action_map_lookup_action (G_ACTION_MAP (w->window),
+                                                 "terminal");
+  Document *d = current_document (w);
+
+  gtk_widget_set_visible (terminal_get_widget (w->terminal), shown);
+  g_simple_action_set_state (G_SIMPLE_ACTION (action),
+                             g_variant_new_boolean (shown));
+  if (shown)
+    terminal_grab_focus (w->terminal);
+  else if (d != NULL)
+    document_grab_focus (d);
+}
+
+/* "exit", or a shell that did not start: the text has the window back. */
+static void
+on_terminal_ended (const GError *error, gpointer user_data)
 {
   NotepadWindow *w = user_data;
+
+  if (w->closing)
+    return;
+  if (terminal_shown (w))
+    set_terminal_shown (w, FALSE);
+  if (error != NULL)
+    show_notice (w, error->message);
+}
+
+/* Shows the terminal, with a shell in it. FALSE where there is no VTE. */
+static gboolean
+open_terminal (NotepadWindow *w)
+{
+  Settings *settings = settings_get ();
+  gchar    *folder;
+
+  if (w->terminal == NULL)
+    {
+      GtkWidget *widget;
+      gint       height = gtk_widget_get_allocated_height (w->paned);
+
+      w->terminal = terminal_new (on_terminal_ended, w);
+      if (w->terminal == NULL)
+        return FALSE;
+      terminal_set_font (w->terminal, settings->font_family,
+                         settings->font_size);
+      widget = terminal_get_widget (w->terminal);
+      gtk_paned_pack2 (GTK_PANED (w->paned), widget, FALSE, FALSE);
+      gtk_paned_set_position (GTK_PANED (w->paned),
+                              height - MIN (height * 2 / 5, 240));
+    }
+  folder = folder_to_run_in (current_document (w));
+  terminal_start (w->terminal, user_shell (), folder);
+  g_free (folder);
+  set_terminal_shown (w, TRUE);
+  return TRUE;
+}
+
+static void
+on_terminal_changed (GSimpleAction *action, GVariant *state,
+                     gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+
+  if (!g_variant_get_boolean (state))
+    set_terminal_shown (w, FALSE);
+  else if (!open_terminal (w))
+    {
+      GError *error = g_error_new_literal (
+          G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+          "It needs the VTE library: install libvte-2.91-0 (Debian, "
+          "Ubuntu), vte291 (Fedora) or vte3 (Arch), and start the program "
+          "again.");
+
+      show_error (w, "The terminal is not available", error);
+      g_error_free (error);
+    }
+}
+
+/* With the focus in the terminal every key is its own, Ctrl+C and Ctrl+W
+ * included, but for the few that act on it. */
+static gboolean
+terminal_key_press (NotepadWindow *w, GdkEventKey *event)
+{
+  static const gchar *const kept[] = { "terminal", "fullscreen" };
+  GtkApplication *app = gtk_window_get_application (GTK_WINDOW (w->window));
+  guint           state = event->state & gtk_accelerator_get_default_mod_mask ();
+  guint           key = gdk_keyval_to_lower (event->keyval);
+  gsize           i;
+
+  if (!terminal_shown (w) || !terminal_has_focus (w->terminal))
+    return FALSE;
+  for (i = 0; app != NULL && i < G_N_ELEMENTS (kept); i++)
+    {
+      gchar   *action = g_strconcat ("win.", kept[i], NULL);
+      gchar  **accels = gtk_application_get_accels_for_action (app, action);
+      gboolean its = FALSE;
+      gsize    j;
+
+      for (j = 0; accels[j] != NULL; j++)
+        {
+          guint           accel_key;
+          GdkModifierType accel_state;
+
+          gtk_accelerator_parse (accels[j], &accel_key, &accel_state);
+          its |= accel_key != 0 && accel_key == key && accel_state == state;
+        }
+      g_strfreev (accels);
+      g_free (action);
+      if (its)
+        {
+          g_action_group_activate_action (G_ACTION_GROUP (w->window), kept[i],
+                                          NULL);
+          return TRUE;
+        }
+    }
+  if (state == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && key == GDK_KEY_c)
+    terminal_copy (w->terminal);
+  else if (state == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && key == GDK_KEY_v)
+    terminal_paste (w->terminal);
+  else
+    gtk_window_propagate_key_event (GTK_WINDOW (w->window), event);
+  return TRUE;
+}
+
+/* A command still running would end with the window. */
+static gboolean
+confirm_running (NotepadWindow *w)
+{
+  if (w->terminal == NULL || !terminal_is_busy (w->terminal))
+    return TRUE;
+  if (!terminal_shown (w))
+    set_terminal_shown (w, TRUE);       /* to see which */
+  return ask (w, "A command is still running in the terminal",
+              "Closing the window stops it.", "_Cancel", GTK_RESPONSE_CANCEL,
+              "Close _Anyway", RESPONSE_CLOSE, NULL) == RESPONSE_CLOSE;
+}
+
+/* The selection, or the line of the cursor, as a command. `inside`: at the
+ * prompt of the terminal below, where Enter is left to the user. Otherwise,
+ * or where that cannot be, in a terminal of its own, shown and asked about
+ * first: a text can come from anyone. */
+static void
+run_selection (NotepadWindow *w, gboolean inside)
+{
   Document      *d = current_document (w);
-  const gchar   *shell = g_getenv ("SHELL");
+  const gchar   *shell = user_shell ();
   gchar         *text = selected_text (d);
-  gchar         *folder = document_folder (d);
+  gchar         *folder = folder_to_run_in (d);
   gchar         *command, *preview, *shell_name, *question;
   gchar        **argv = NULL;
   GError        *error = NULL;
@@ -3024,12 +3240,26 @@ on_run_selection (GSimpleAction *action, GVariant *parameter,
       g_free (folder);
       return;
     }
-  if (shell == NULL || !g_path_is_absolute (shell))
-    shell = "/bin/sh";
-  if (folder == NULL || !g_file_test (folder, G_FILE_TEST_IS_DIR))
+  if (inside && launch_fits_prompt (command, shell) && open_terminal (w))
     {
+      if (terminal_is_busy (w->terminal))
+        show_notice (w, "The terminal is busy with another command");
+      else
+        {
+          /* A document never saved has no folder: the shell stays. */
+          const gchar *its = document_get_file (d) != NULL ? folder : NULL;
+          gchar       *line = terminal_line_for (w->terminal, command, its);
+
+          if (launch_fits_prompt (line, shell))
+            terminal_type (w->terminal, line, its);
+          else
+            show_notice (w, "The name of the folder cannot be shown in the "
+                            "terminal: use the external one");
+          g_free (line);
+        }
+      g_free (command);
       g_free (folder);
-      folder = g_strdup (g_get_home_dir ());
+      return;
     }
 
   preview = launch_command_preview (command);
@@ -3057,6 +3287,20 @@ on_run_selection (GSimpleAction *action, GVariant *parameter,
   g_free (preview);
   g_free (command);
   g_free (folder);
+}
+
+static void
+on_run_selection (GSimpleAction *action, GVariant *parameter,
+                  gpointer user_data)
+{
+  run_selection (user_data, TRUE);
+}
+
+static void
+on_run_outside (GSimpleAction *action, GVariant *parameter,
+                gpointer user_data)
+{
+  run_selection (user_data, FALSE);
 }
 #endif
 
@@ -3322,6 +3566,8 @@ static const GActionEntry window_actions[] = {
   /* The button's: the same, but lit only with a command selected. The
    * keys and the menu take the line of the cursor too. */
   { "run-selected", on_run_selection },
+  { "run-outside", on_run_outside },
+  { "terminal", NULL, NULL, "false", on_terminal_changed },
 #endif
   { "open-recent", on_open_recent, "s" },
   { "reopen-closed", on_reopen_closed },
@@ -3738,7 +3984,10 @@ build_statusbar (NotepadWindow *w)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
 
-  w->summary_label = gtk_label_new ("");
+  w->summary_label = gtk_label_new ("Start typing, or open a file with Ctrl+O");
+  gtk_style_context_add_class (gtk_widget_get_style_context (w->summary_label),
+                               "dim-label");
+  gtk_widget_set_no_show_all (w->summary_label, TRUE);
   w->position_label = gtk_label_new ("");
   w->line_ending_label = gtk_label_new ("");
   w->encoding_label = gtk_label_new ("");
@@ -3759,7 +4008,31 @@ build_statusbar (NotepadWindow *w)
   gtk_widget_set_name (w->activity_message, "activity-message");
   gtk_label_set_xalign (GTK_LABEL (w->activity_message), 0.0);
   gtk_label_set_ellipsize (GTK_LABEL (w->activity_message), PANGO_ELLIPSIZE_END);
-  gtk_stack_add_named (GTK_STACK (w->status_stack), w->summary_label, "summary");
+  w->status_rest = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
+  w->open_label = gtk_label_new ("");
+  gtk_label_set_ellipsize (GTK_LABEL (w->open_label), PANGO_ELLIPSIZE_MIDDLE);
+  gtk_widget_show (w->open_label);
+  w->open_button = status_button (gtk_button_new (), w->open_label, NULL);
+  gtk_widget_set_name (w->open_button, "open-button");
+  gtk_widget_set_no_show_all (w->open_button, TRUE);
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (w->open_button),
+                                  "win.open-selection");
+  w->run_button = status_button (gtk_button_new (), gtk_label_new ("Run…"),
+                                 "Run the selection in a terminal");
+  gtk_widget_show (gtk_bin_get_child (GTK_BIN (w->run_button)));
+  gtk_widget_set_name (w->run_button, "run-button");
+  gtk_widget_set_no_show_all (w->run_button, TRUE);
+#ifdef G_OS_UNIX
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (w->run_button),
+                                  "win.run-selected");
+#endif
+  gtk_box_pack_start (GTK_BOX (w->status_rest), w->summary_label, FALSE,
+                      TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (w->status_rest), w->run_button, FALSE, FALSE,
+                      0);
+  gtk_box_pack_start (GTK_BOX (w->status_rest), w->open_button, FALSE, TRUE,
+                      0);
+  gtk_stack_add_named (GTK_STACK (w->status_stack), w->status_rest, "rest");
   gtk_stack_add_named (GTK_STACK (w->status_stack), w->activity_message,
                        "activity");
   w->position_button = status_button (gtk_button_new (), w->position_label,
@@ -3911,7 +4184,9 @@ notepad_window_new (GtkApplication *app)
   gtk_box_pack_start (GTK_BOX (box), w->toolbar, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), search_bar_get_widget (w->search),
                       FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), w->notebook, TRUE, TRUE, 0);
+  w->paned = gtk_paned_new (GTK_ORIENTATION_VERTICAL);
+  gtk_paned_pack1 (GTK_PANED (w->paned), w->notebook, TRUE, FALSE);
+  gtk_box_pack_start (GTK_BOX (box), w->paned, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), build_activity_strip (w), FALSE, FALSE, 0);
   {
     GtkWidget *line = gtk_separator_new (GTK_ORIENTATION_HORIZONTAL);
@@ -4020,6 +4295,10 @@ notepad_window_try_close (GtkWidget *window)
       destroy_window (w);
       return TRUE;
     }
+#ifdef G_OS_UNIX
+  if (!confirm_running (w))
+    return FALSE;
+#endif
   if (app != NULL && windows != NULL && windows->next == NULL)
     {
       /* The last window: its tabs wait for the next start, unsaved
@@ -4147,6 +4426,11 @@ notepad_window_apply_settings (GtkWidget *window)
   paint_tool_icons (w->toolbar);
   for (i = 0; i < w->documents->len; i++)
     document_apply_settings (g_ptr_array_index (w->documents, i));
+#ifdef G_OS_UNIX
+  if (w->terminal != NULL)
+    terminal_set_font (w->terminal, settings_get ()->font_family,
+                       settings_get ()->font_size);
+#endif
   update_position (w);
 }
 
@@ -4213,6 +4497,27 @@ notepad_window_compare_with (GtkWidget *window, GFile *file)
     }
   start_compare (w, d, other);
   return TRUE;
+}
+
+gboolean
+notepad_window_confirm_running (GtkApplication *app)
+{
+#ifdef G_OS_UNIX
+  GList   *windows = g_list_copy (gtk_application_get_windows (app)), *l;
+  gboolean go_on = TRUE;
+
+  for (l = windows; l != NULL && go_on; l = l->next)
+    {
+      NotepadWindow *w = get_data (l->data);
+
+      if (w != NULL && !w->closing)
+        go_on = confirm_running (w);
+    }
+  g_list_free (windows);
+  return go_on;
+#else
+  return TRUE;
+#endif
 }
 
 gboolean

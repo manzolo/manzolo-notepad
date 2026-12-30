@@ -27,7 +27,7 @@ license=(MIT)
 options=(!debug)
 depends=('gtk3' 'gtksourceview4' 'librsvg')
 makedepends=(meson)
-optdepends=('clang-format: format C' 'libxml2: format XML' 'tidy: format HTML' 'shfmt: format shell scripts')
+optdepends=('vte3: the terminal at the bottom of the window' 'clang-format: format C' 'libxml2: format XML' 'tidy: format HTML' 'shfmt: format shell scripts')
 
 build() {
   meson setup /tmp/build /work --prefix=/usr --buildtype=release

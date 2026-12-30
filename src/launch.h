@@ -50,6 +50,16 @@ gchar *launch_command_clean (const gchar *text, GError **error);
  * saying how much is missing. */
 gchar *launch_command_preview (const gchar *command);
 
+/* Does this shell know the marks around a pasted text, so that its line
+ * breaks do not run anything? */
+gboolean launch_shell_takes_pastes (const gchar *shell);
+
+/* Can `command` be written at the prompt of `shell` for the user to read
+ * and confirm with Enter? Not if part of it would not be seen there (see
+ * launch_command_preview()), nor if a line break or a tab in it would act
+ * as a key. */
+gboolean launch_fits_prompt (const gchar *command, const gchar *shell);
+
 /* The command line that opens a terminal, runs `command` there with `shell`
  * in `folder` (NULL: the home folder), and waits for Enter before closing.
  * `find` looks a program up, as g_find_program_in_path() does. NULL if no

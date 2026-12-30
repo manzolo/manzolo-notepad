@@ -1,5 +1,5 @@
 project('manzolo-notepad', 'c',
-  version: '0.24.3',
+  version: '0.25.0',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [
@@ -14,6 +14,8 @@ app_id = 'it.manzolo.Notepad'
 # GTK3 brings GLib, GIO, Pango and Cairo; GtkSourceView adds language colours.
 gtk = dependency('gtk+-3.0', version: '>= 3.22')
 sourceview = dependency('gtksourceview-4', version: '>= 4.0')
+# To look for VTE, the terminal, when it is asked for: not needed to build.
+gmodule = dependency('gmodule-no-export-2.0')
 
 icons_dir = get_option('prefix') / get_option('datadir') / 'manzolo-notepad' / 'icons'
 
@@ -52,14 +54,15 @@ core = static_library('notepad-core',
   'src/settings.c',
   'src/shortcuts.c',
   'src/syntax.c',
+  'src/terminal.c',
   'src/undo.c',
   'src/window.c',
-  dependencies: [gtk, sourceview],
+  dependencies: [gtk, sourceview, gmodule],
 )
 core_dep = declare_dependency(
   link_with: core,
   include_directories: include_directories('src'),
-  dependencies: [gtk, sourceview],
+  dependencies: [gtk, sourceview, gmodule],
 )
 
 # On Windows: the icon inside the .exe, and no console window behind it.

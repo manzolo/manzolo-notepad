@@ -32,6 +32,7 @@ Summary: Minimal, lightweight text editor
 License: MIT
 URL: https://github.com/manzolo/$name
 Requires: librsvg2, hicolor-icon-theme
+Recommends: vte291
 Suggests: clang-tools-extra, tidy, libxml2, shfmt
 
 %description

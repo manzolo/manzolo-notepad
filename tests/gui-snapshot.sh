@@ -42,6 +42,14 @@ cp "$root/data/it.manzolo.Notepad.desktop" "$config/data/applications/"
 mkdir -p "$config/bin"
 printf '#!/bin/sh\nexit 1\n' >"$config/bin/xdg-terminal-exec"
 chmod +x "$config/bin/xdg-terminal-exec"
+# The shell of the terminal at the bottom: none of the person's files, and
+# nothing left in their history.
+mkdir -p "$config/shell"
+cat >"$config/shell/bash" <<'SHELL'
+#!/bin/sh
+exec env HISTFILE= PS1='ready> ' /bin/bash --norc --noprofile -i "$@"
+SHELL
+chmod +x "$config/shell/bash"
 sleep 1
 
 # A GTK critical is a bug: it stops the run.
@@ -50,7 +58,7 @@ sleep 1
 # one installed on the computer.
 G_DEBUG=fatal-criticals GDK_BACKEND=broadway BROADWAY_DISPLAY=$display \
   XDG_CONFIG_HOME=$config XDG_DATA_HOME=$config/data \
-  PATH="$build:$config/bin:$PATH" \
+  PATH="$build:$config/bin:$PATH" SHELL="$config/shell/bash" \
   "$build/gui-snapshot" "$out"
 
 # The driver opens JSON and C with colours, then disables them through View.

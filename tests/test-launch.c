@@ -243,6 +243,22 @@ test_terminal (void)
 }
 
 #ifdef G_OS_UNIX
+static void
+test_prompt (void)
+{
+  g_assert_true (launch_fits_prompt ("ls -l", "/bin/sh"));
+  g_assert_true (launch_fits_prompt ("perché è così", "/usr/bin/zsh"));
+  /* A line break is a key for a shell that does not know pastes. */
+  g_assert_false (launch_fits_prompt ("ls\npwd", "/bin/sh"));
+  g_assert_false (launch_fits_prompt ("ls\t-l", "/bin/dash"));
+  g_assert_true (launch_fits_prompt ("ls\npwd", "/usr/bin/zsh"));
+  g_assert_true (launch_fits_prompt ("ls\t-l", "/bin/bash"));
+  /* What would not be seen, or would end the paste early. */
+  g_assert_false (launch_fits_prompt ("ls\033[201~\nrm x", "/bin/zsh"));
+  g_assert_false (launch_fits_prompt ("ls \342\200\256x", "/bin/zsh"));
+  g_assert_false (launch_fits_prompt ("ls\rpwd", "/bin/zsh"));
+}
+
 /* On a terminal of its own, as in the window: when the command ends, what
  * it said must stay there until Enter. */
 static void
@@ -334,6 +350,7 @@ main (int argc, char **argv)
   g_test_add_func ("/launch/word", test_word);
   g_test_add_func ("/launch/command", test_command);
   g_test_add_func ("/launch/terminal", test_terminal);
+  g_test_add_func ("/launch/prompt", test_prompt);
 #ifdef G_OS_UNIX
   g_test_add_func ("/launch/is-command", test_is_command);
   g_test_add_func ("/launch/waits", test_waits);

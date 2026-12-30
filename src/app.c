@@ -278,7 +278,8 @@ quit_keeping_session (GtkApplication *app, gboolean ask)
 
   /* Quit says so first, if the preferences ask for it; a shutdown never
    * waits for an answer. */
-  if (ask && !notepad_window_confirm_unsaved (app))
+  if (ask && (!notepad_window_confirm_running (app) ||
+              !notepad_window_confirm_unsaved (app)))
     return;
   if (!ask)
     notepad_session_save_now (app);
@@ -1319,6 +1320,8 @@ setup_menubar (GtkApplication *app)
     { "_Open Selection", "win.open-selection" },
 #ifdef G_OS_UNIX
     { "_Run Selection in Terminal…", "win.run-selection" },
+    { "Run Selection in _External Terminal…", "win.run-outside" },
+    { "_Terminal", "win.terminal" },
 #endif
     { NULL },
     { "Convert Line Endings to _LF (Unix)", "win.convert-lf" },

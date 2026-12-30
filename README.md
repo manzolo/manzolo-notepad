@@ -15,10 +15,11 @@ interface is in English.
 **Tabs, a light page, syntax colours.** Every file in its own tab, line
 numbers, the current line marked; the page is light even on a dark
 desktop, until the dark theme is chosen. Code is coloured by its language (here C, with the Kate scheme).
-The status bar counts the lines, the words and the characters of the text,
-and has the position, the line endings, the encoding and the language: a
-click on the position goes to a line, one on the line endings or the
-encoding changes them. The rest is there only when it has something to
+The status bar has the position, the line endings, the encoding and the
+language: a click on the position goes to a line, one on the line endings or
+the encoding changes them. On the left it offers to open the address or the
+file at the cursor, or to run the command selected. How many lines, words and
+characters there are is in the tooltip of the position. The rest is there only when it has something to
 say. The file's path is in the tooltip of its tab.
 
 ![The find and replace bar over the text](docs/screenshots/find-replace.png)
@@ -140,13 +141,24 @@ with the hexadecimal view, full screen (F11) and zoom.
   the document. With nothing selected it takes the word at the cursor. No
   program is ever started this way
 - *Tools › Run Selection in Terminal…* (Ctrl+Shift+R, not on Windows): the
-  command selected, or the line of the cursor, runs with your shell in a
-  terminal, in the folder of the document. It is always shown first, hidden
-  characters too, and runs only after *Run*. The `$ ` of a copied prompt is
-  left out; the terminal waits for Enter before closing. Its button, last in the
+  command selected, or the line of the cursor, is written at the prompt of the
+  terminal at the bottom of the window, and **runs only when you press Enter**
+  there. For a file of another folder than the last one a `cd` goes before it,
+  to be seen too; for the same file the shell stays where you took it. The
+  `$ ` of a copied prompt is left out. *Run Selection in External Terminal…*
+  runs it in a window of its own, after showing it and asking, in the folder
+  of the document. That is also what happens without the VTE library, with
+  hidden characters in the command, and with more than one line in a shell
+  other than bash, zsh and fish. Its button, last in the
   toolbar, lights up when a command is selected (not an address, a folder or a
   file that cannot be run). Both commands are also in
   the menu of the right button on the text
+- *Tools › Terminal* (F4, not on Windows) shows and hides the terminal at the
+  bottom: one shell, for as long as the window is open. While it has the focus
+  all the keys are its own, but F4, F11, Ctrl+Shift+C and Ctrl+Shift+V. Closing
+  the window with a command running asks first. It needs the VTE library
+  (`libvte-2.91-0` on Debian and Ubuntu, `vte291` on Fedora, `vte3` on Arch),
+  looked for only when the terminal is asked for
 - Files dragged onto the window open in tabs, wherever they are dropped
 - Undo and redo, a word at a time; undoing back to the saved text clears the `*`
 - Cut, copy, paste, select all
@@ -271,8 +283,10 @@ with the hexadecimal view, full screen (F11) and zoom.
   such a change without asking: overwrite, reload from disk, or cancel.
   The same for a file that did not exist when its document was started and
   that another program has created since
-- A status bar with how much text there is (lines, words, characters; the
-  path of the file is the tooltip of its tab), line and column, how many
+- A status bar with, on the left, what can be done at the cursor (*Open* an
+  address, a file or a folder; *Run…* the command selected), then line and
+  column (how many lines, words and characters there are is in its tooltip; the
+  path of the file is the tooltip of its tab), how many
   characters and lines are selected (in a column block too), the kind of
   line endings, the encoding and the detected language. Other things are
   there only while they have something to say: the character under the
@@ -312,7 +326,8 @@ with the hexadecimal view, full screen (F11) and zoom.
 | Ctrl+Shift+L | Indent the document (Format) |
 | Ctrl+Shift+Alt+L | Compact a JSON document |
 | Ctrl+Shift+O | Open the address, file or folder selected |
-| Ctrl+Shift+R | Run the selected command in a terminal |
+| Ctrl+Shift+R | Write the selected command in the terminal |
+| F4 | Show or hide the terminal |
 | F5 | Read the file again from disk |
 | Ctrl+W or Ctrl+F4 / Ctrl+Shift+W / Ctrl+Q | Close the tab / the window / quit |
 | Ctrl+PgDn or Ctrl+Tab / Ctrl+PgUp or Ctrl+Shift+Tab | Next / previous tab |
@@ -456,6 +471,7 @@ src/diff.c       what changed between two texts, line by line (Myers)
 src/editor.c     the text area: line numbers, current line, line endings,
                  the column selection on screen
 src/column.c     what the column selection does to the text
+src/terminal.c   the terminal at the bottom, with VTE if it is there
 src/undo.c       the undo history of a text buffer
 src/syntax.c     language detection, colours and bounded parsing guards
 src/search.c     find text, and the search bar

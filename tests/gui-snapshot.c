@@ -27,6 +27,7 @@
 #include "shortcuts.h"
 #include "window.h"
 #include "syntax.h"
+#include "terminal.h"
 
 static const gchar SAMPLE[] =
     "Manzolo Notepad\n"
@@ -441,6 +442,25 @@ static gboolean
 window_says_at_end (const gchar *text)
 {
   return find_widget (window (), is_label_ending, text) != NULL;
+}
+
+static gboolean
+has_tooltip (GtkWidget *widget, gconstpointer text)
+{
+  gchar   *tip = gtk_widget_get_tooltip_text (widget);
+  gboolean same = g_strcmp0 (tip, text) == 0;
+
+  g_free (tip);
+  return same;
+}
+
+/* Is the widget with this name seen? */
+static gboolean
+shown_named (const gchar *name)
+{
+  GtkWidget *widget = find_widget (window (), is_named, name);
+
+  return widget != NULL && gtk_widget_get_mapped (widget);
 }
 
 /* Is `text` written somewhere in the window (the status bar, mostly)? */
@@ -1449,12 +1469,21 @@ check_launch (void)
   item = first_popup_item ();
   CHECK (g_strcmp0 (item, "Open https://example.org/a") == 0);
   g_free (item);
-  win_action ("open-selection");
+  wait_ms (450);                        /* the status bar offers it too */
+  CHECK (shown_named ("open-button"));
+  CHECK (window_says ("Open https://example.org/a"));
+  CHECK (!shown_named ("run-button"));
+  take_snapshot ("60-open-button.png");
+  gtk_button_clicked (GTK_BUTTON (find_widget (window (), is_named,
+                                               "open-button")));
   CHECK (g_strcmp0 (opened_folder, "https://example.org/a") == 0);
 
   select_in_shown (3, 0, 3, 5);         /* words lead nowhere */
   item = first_popup_item ();
   CHECK (g_strcmp0 (item, "Run Selection in Terminal…") == 0);
+  wait_ms (450);
+  CHECK (!shown_named ("open-button"));
+  CHECK (shown_named ("run-button"));
   g_free (item);
   click_later ("_Close");
   win_action ("open-selection");
@@ -1474,11 +1503,11 @@ check_launch (void)
   CHECK (win_action_enabled ("run-selected"));
   take_snapshot ("57-run-button.png");
   click_later ("_Cancel");
-  win_action ("run-selection");
+  win_action ("run-outside");
   CHECK (question_was_about ("Run this with"));
   CHECK (ran == NULL);
   click_later ("_Run");
-  win_action ("run-selected");
+  win_action ("run-outside");
   /* The script puts a terminal on the PATH, for where there is none. */
   CHECK (ran != NULL &&
          g_strcmp0 (ran[g_strv_length (ran) - 1], "echo \"$HOME\"") == 0);
@@ -1501,6 +1530,183 @@ check_launch (void)
   notepad_window_set_command_runner (NULL);
   g_clear_pointer (&ran, g_strfreev);
 }
+
+#ifdef G_OS_UNIX
+/* The terminal at the bottom. Its shell is the one of gui-snapshot.sh: no
+ * start-up files, no history. */
+static gboolean
+wait_for_file (const gchar *path)
+{
+  gint i;
+
+  for (i = 0; i < 50 && !g_file_test (path, G_FILE_TEST_EXISTS); i++)
+    wait_ms (100);
+  return g_file_test (path, G_FILE_TEST_EXISTS);
+}
+
+static gboolean
+terminal_focused (void)
+{
+  GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window ()));
+
+  return focus != NULL && is_named (focus, "terminal");
+}
+
+/* Two presses of F4: the focus back in the terminal, the shell the same. */
+static void
+terminal_focus_again (void)
+{
+  win_action ("terminal");
+  win_action ("terminal");
+  CHECK (terminal_focused ());
+}
+
+static void
+check_terminal (void)
+{
+  gint   tabs = notepad_window_get_n_documents (window ());
+  gchar *dir = g_dir_make_tmp ("notepad-terminal-XXXXXX", NULL);
+  gchar *one = g_build_filename (dir, "one", NULL);
+  gchar *two = g_build_filename (dir, "two", NULL);
+  gchar *text = g_strdup_printf ("touch %s\ntouch %s\nsleep 60\n"
+                                 "ls \342\200\256x\n", one, two);
+
+  CHECK (has_accel ("win.terminal", "F4"));
+  if (!terminal_available ())
+    {
+      g_print ("no VTE here: the terminal is not tried\n");
+      click_later ("_Close");
+      win_action ("terminal");
+      CHECK (question_was_about ("terminal is not available"));
+      CHECK (!shown_named ("terminal"));
+      goto done;
+    }
+  notepad_window_set_command_runner (record_command);
+  win_action ("new");
+  gtk_text_buffer_set_text (buffer (), text, -1);
+
+  /* Two lines at the prompt of a shell just started: written, not run. */
+  select_in_shown (0, 0, 1, 6 + (gint) strlen (two));
+  win_action ("run-selected");
+  wait_ms (1500);
+  CHECK (shown_named ("terminal"));
+  CHECK (terminal_focused ());
+  CHECK (ran == NULL);
+  CHECK (!g_file_test (one, G_FILE_TEST_EXISTS));
+  CHECK (!g_file_test (two, G_FILE_TEST_EXISTS));
+  take_snapshot ("61-terminal.png");
+  send_key (window (), GDK_KEY_Return, 0);
+  CHECK (wait_for_file (one));
+  CHECK (wait_for_file (two));
+
+  /* Ctrl+W is the shell's, not the tab's. */
+  send_key (window (), GDK_KEY_w, GDK_CONTROL_MASK);
+  CHECK (notepad_window_get_n_documents (window ()) == tabs + 1);
+
+  /* What would not be seen at the prompt is asked about, outside. */
+  select_in_shown (3, 0, 3, 5);
+  click_later ("_Cancel");
+  win_action ("run-selection");
+  CHECK (question_was_about ("Run this with"));
+
+  /* F4 from the terminal gives the window back to the text, and again. */
+  win_action ("terminal");
+  CHECK (!shown_named ("terminal"));
+  CHECK (!terminal_focused ());
+  win_action ("terminal");
+  CHECK (terminal_focused ());
+  send_key (window (), GDK_KEY_F4, 0);
+  CHECK (!shown_named ("terminal"));
+
+  /* While a command runs nothing is written to it, and closing asks. */
+  select_in_shown (2, 0, 2, 8);
+  win_action ("run-selection");
+  wait_ms (300);
+  send_key (window (), GDK_KEY_Return, 0);
+  wait_ms (500);
+  win_action ("run-selection");
+  CHECK (window_says ("The terminal is busy with another command"));
+  g_clear_pointer (&dialog_question, g_free);
+  click_later ("_Cancel");
+  CHECK (!notepad_window_try_close (window ()));
+  CHECK (question_was_about ("still running"));
+  send_key (window (), GDK_KEY_c, GDK_CONTROL_MASK);
+  wait_ms (500);
+
+  /* A document of another folder brings the shell there, seen at the
+   * prompt; then the shell stays where the user takes it. */
+  {
+    gchar *other = g_build_filename (dir, "it's other", NULL);
+    gchar *file = g_build_filename (other, "run.txt", NULL);
+    gchar *here = g_build_filename (other, "here", NULL);
+    gchar *up = g_build_filename (dir, "up", NULL);
+    gint   i;
+
+    g_mkdir (other, 0700);
+    g_file_set_contents (file, "touch here\ncd ..\ntouch up\n", -1, NULL);
+    open_file (file);
+    /* Written and thrown away: the next one must say "cd" again. */
+    for (i = 0; i < 2; i++)
+      {
+        select_in_shown (0, 0, 0, 10);
+        win_action ("run-selection");
+        wait_ms (400);
+        CHECK (!g_file_test (here, G_FILE_TEST_EXISTS));
+        if (i == 0)
+          send_key (window (), GDK_KEY_c, GDK_CONTROL_MASK);
+        wait_ms (300);
+      }
+    take_snapshot ("62-terminal-folder.png");
+    send_key (window (), GDK_KEY_Return, 0);
+    CHECK (wait_for_file (here));
+    select_in_shown (1, 0, 1, 5);
+    win_action ("run-selection");
+    wait_ms (300);
+    send_key (window (), GDK_KEY_Return, 0);
+    wait_ms (300);
+    select_in_shown (2, 0, 2, 8);
+    win_action ("run-selection");
+    wait_ms (300);
+    send_key (window (), GDK_KEY_Return, 0);
+    CHECK (wait_for_file (up));
+    close_tab_of (file);
+    g_remove (up);
+    g_remove (here);
+    g_remove (file);
+    g_rmdir (other);
+    g_free (up);
+    g_free (here);
+    g_free (file);
+    g_free (other);
+  }
+  terminal_focus_again ();
+
+  /* The end of the shell closes it; the next one is new. */
+  send_key (window (), GDK_KEY_d, GDK_CONTROL_MASK);
+  wait_ms (700);
+  CHECK (!shown_named ("terminal"));
+  CHECK (!terminal_focused ());
+  win_action ("terminal");
+  wait_ms (700);
+  CHECK (shown_named ("terminal"));
+  win_action ("terminal");
+
+  gtk_text_buffer_set_text (buffer (), "", -1);
+  gtk_text_buffer_set_modified (buffer (), FALSE);
+  win_action ("close-tab");
+  notepad_window_set_command_runner (NULL);
+  g_clear_pointer (&ran, g_strfreev);
+
+done:
+  g_remove (one);
+  g_remove (two);
+  g_rmdir (dir);
+  g_free (text);
+  g_free (two);
+  g_free (one);
+  g_free (dir);
+}
+#endif
 
 /* Show Changes wears the colours of the page. */
 static void
@@ -2987,14 +3193,16 @@ next_step (gpointer user_data)
       CHECK (!gtk_notebook_get_show_tabs (notebook ()));
       CHECK (window_says ("LF"));
       CHECK (window_says ("UTF-8"));
-      /* The left of the status bar counts the text; the keys that change
-       * what typing does are there too. */
+      /* The position says how much text there is, under the pointer only. */
       {
         gchar *summary = g_strdup_printf (
-            "13 lines  ·  64 words  ·  %ld characters",
+            "13 lines  ·  64 words  ·  %ld characters\n"
+            "Click to go to a line",
             g_utf8_strlen (SAMPLE, -1));
 
-        CHECK (window_says (summary));
+        CHECK (find_widget (window (), has_tooltip, summary) != NULL);
+        CHECK (!window_says ("64 words"));
+        CHECK (!shown_named ("open-button"));
         g_free (summary);
       }
       /* The rest is there only when it has something to say: typing that
@@ -3784,7 +3992,7 @@ next_step (gpointer user_data)
       {
         gchar *size = g_strdup_printf ("%u bytes", (guint) sizeof BINARY - 1);
 
-        CHECK (window_says (size));
+        CHECK (find_widget (window (), has_tooltip, size) != NULL);
         g_free (size);
       }
       CHECK (title_starts_with ("program.bin"));
@@ -5609,6 +5817,9 @@ next_step (gpointer user_data)
       close_tab_of (json_path);
       close_tab_of (c_path);
       check_launch ();
+#ifdef G_OS_UNIX
+      check_terminal ();
+#endif
       open_file (windows_path);
       editor_set_cursor (editor (), 2, 5);
       break;

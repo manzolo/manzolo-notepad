@@ -33,6 +33,7 @@ static const struct {
   { "win.compact", { "<Primary><Shift><Alt>l" } },
   { "win.open-selection", { "<Primary><Shift>o" } },
   { "win.run-selection", { "<Primary><Shift>r" } },
+  { "win.terminal", { "F4" } },
   { "win.reopen-closed", { "<Primary><Shift>t" } },
   { "win.next-tab", { "<Primary>Page_Down", "<Primary>Tab" } },
   { "win.previous-tab", { "<Primary>Page_Up", "<Primary><Shift>Tab",

@@ -318,6 +318,28 @@ launch_command_preview (const gchar *command)
   return g_string_free (out, FALSE);
 }
 
+gboolean
+launch_shell_takes_pastes (const gchar *shell)
+{
+  gchar   *name = g_path_get_basename (shell);
+  gboolean yes = g_str_equal (name, "zsh") || g_str_equal (name, "bash") ||
+                 g_str_equal (name, "fish");
+
+  g_free (name);
+  return yes;
+}
+
+gboolean
+launch_fits_prompt (const gchar *command, const gchar *shell)
+{
+  gchar   *preview = launch_command_preview (command);
+  gboolean plain = g_str_equal (preview, command);
+
+  g_free (preview);
+  return plain && (strpbrk (command, "\n\t") == NULL ||
+                   launch_shell_takes_pastes (shell));
+}
+
 gchar **
 launch_terminal_argv (const gchar *command, const gchar *shell,
                       const gchar *folder,

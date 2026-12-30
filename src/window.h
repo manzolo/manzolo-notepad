@@ -64,6 +64,10 @@ gboolean notepad_window_compare_with (GtkWidget *window, GFile *file);
  * says they are kept for the next start, and asks. TRUE to go on. */
 gboolean notepad_window_confirm_unsaved (GtkApplication *app);
 
+/* Before quitting with a command running in the terminal of a window: asks.
+ * TRUE to go on. */
+gboolean notepad_window_confirm_running (GtkApplication *app);
+
 /* How many documents are open. */
 gint notepad_window_get_n_documents (GtkWidget *window);
 
