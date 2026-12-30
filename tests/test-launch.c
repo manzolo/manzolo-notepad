@@ -350,8 +350,8 @@ main (int argc, char **argv)
   g_test_add_func ("/launch/word", test_word);
   g_test_add_func ("/launch/command", test_command);
   g_test_add_func ("/launch/terminal", test_terminal);
-  g_test_add_func ("/launch/prompt", test_prompt);
 #ifdef G_OS_UNIX
+  g_test_add_func ("/launch/prompt", test_prompt);
   g_test_add_func ("/launch/is-command", test_is_command);
   g_test_add_func ("/launch/waits", test_waits);
 #endif

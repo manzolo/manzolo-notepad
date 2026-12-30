@@ -1787,29 +1787,32 @@ on_window_key_press (GtkWidget *widget, GdkEventKey *event,
   if (terminal_key_press (w, event))
     return TRUE;
 #endif
-  /* GTK keeps F1 for the help of its widgets, before the shortcuts see
-   * it: taken here, ahead of them. */
-  if (event->keyval == GDK_KEY_F1 &&
-      (event->state & gtk_accelerator_get_default_mod_mask ()) == 0)
+  /* The function keys are taken here, ahead of GTK: it keeps F1 for the
+   * help of its widgets, and some versions (3.24.49) can take Ctrl+F4 for
+   * F4, when both do something. */
+  if (event->keyval >= GDK_KEY_F1 && event->keyval <= GDK_KEY_F12)
     {
       GtkApplication *app = gtk_window_get_application (GTK_WINDOW (widget));
+      guint           state = event->state &
+                              gtk_accelerator_get_default_mod_mask ();
+      gchar          *accel = gtk_accelerator_name (event->keyval, state);
       gchar         **actions = app != NULL
                                     ? gtk_application_get_actions_for_accel (
-                                          app, "F1")
+                                          app, accel)
                                     : NULL;
+      gboolean        found = actions != NULL && actions[0] != NULL;
 
       /* What the shortcuts say it does, which may be nothing. */
-      if (actions != NULL && actions[0] != NULL)
-        {
-          if (g_str_has_prefix (actions[0], "app."))
-            g_action_group_activate_action (G_ACTION_GROUP (app),
-                                            actions[0] + 4, NULL);
-          else if (g_str_has_prefix (actions[0], "win."))
-            g_action_group_activate_action (G_ACTION_GROUP (widget),
-                                            actions[0] + 4, NULL);
-        }
+      if (found && g_str_has_prefix (actions[0], "app."))
+        g_action_group_activate_action (G_ACTION_GROUP (app), actions[0] + 4,
+                                        NULL);
+      else if (found && g_str_has_prefix (actions[0], "win."))
+        g_action_group_activate_action (G_ACTION_GROUP (widget),
+                                        actions[0] + 4, NULL);
       g_strfreev (actions);
-      return TRUE;
+      g_free (accel);
+      if (found || (event->keyval == GDK_KEY_F1 && state == 0))
+        return TRUE;
     }
   if (event->keyval != GDK_KEY_Escape || !search_bar_is_open (w->search))
     return FALSE;
