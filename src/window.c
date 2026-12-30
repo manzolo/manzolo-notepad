@@ -43,7 +43,7 @@ typedef struct {
   GtkWidget *summary_label;
   GtkWidget *position_label, *position_button;
   GtkWidget *char_label;      /* the character, or the byte, at the cursor */
-  GtkWidget *overwrite_label, *indent_label;
+  GtkWidget *overwrite_button;
   GtkWidget *caps_label, *num_label;
   guint      summary_timer;   /* the words are counted a moment later */
   GtkWidget *go_to, *go_to_entry, *go_to_hint;   /* NULL until asked for */
@@ -376,7 +376,6 @@ update_summary (NotepadWindow *w)
 {
   Document        *d = current_document (w);
   GtkStyleContext *context;
-  gchar           *path;
 
   if (d == NULL)
     return;
@@ -391,7 +390,6 @@ update_summary (NotepadWindow *w)
       return;
     }
   gtk_style_context_remove_class (context, "dim-label");
-  path = document_get_path (d);
   if (document_is_binary (d) || document_is_windowed (d))
     {
       /* Not a text, or only a part of it is here: its size. */
@@ -399,6 +397,7 @@ update_summary (NotepadWindow *w)
                                      document_get_size (d));
 
       set_label (w->summary_label, size);
+      gtk_widget_set_tooltip_text (w->summary_label, "The size of the file");
       g_free (size);
     }
   else
@@ -421,10 +420,10 @@ update_summary (NotepadWindow *w)
         }
       append_count (text, chars, "character", "characters");
       set_label (w->summary_label, text->str);
+      gtk_widget_set_tooltip_text (w->summary_label,
+                                   "How much text there is");
       g_string_free (text, TRUE);
     }
-  gtk_widget_set_tooltip_text (w->summary_label, path);
-  g_free (path);
 }
 
 static gboolean
@@ -450,41 +449,32 @@ schedule_summary (NotepadWindow *w)
 }
 
 static void
-set_lit (GtkWidget *label, gboolean lit)
+set_shown (GtkWidget *widget, gboolean shown)
 {
-  GtkStyleContext *context = gtk_widget_get_style_context (label);
-
-  if (lit)
-    gtk_style_context_add_class (context, "on");
-  else
-    gtk_style_context_remove_class (context, "on");
+  if (gtk_widget_get_visible (widget) != shown)
+    gtk_widget_set_visible (widget, shown);
 }
 
-/* The keys that change what typing does: Insert, Caps Lock, Num Lock; and
- * what the Tab key writes. */
+/* The keys that change what typing does: Insert, Caps Lock, Num Lock. Each
+ * is in the bar only while it is not as usual, so the bar is quiet until
+ * there is something to say: typing writes over (OVR), capitals are locked
+ * (CAPS), the number pad moves the cursor (NUM OFF). */
 static void
 update_indicators (NotepadWindow *w)
 {
   Document  *d = current_document (w);
-  Settings  *settings = settings_get ();
   GdkKeymap *keymap = gdk_keymap_get_for_display (
       gtk_widget_get_display (w->window));
-  gchar      indent[32];
 
   if (d == NULL || w->closing)
     return;
-  /* The hexadecimal view only writes over. */
-  set_label (
-      w->overwrite_label,
-      document_get_hex_view (d) ||
-              gtk_text_view_get_overwrite (
-                  editor_get_view (document_get_editor (d)))
-          ? "OVR" : "INS");
-  g_snprintf (indent, sizeof indent, "%s: %d",
-              settings->tab_spaces ? "Spaces" : "Tab", settings->tab_width);
-  set_label (w->indent_label, indent);
-  set_lit (w->caps_label, gdk_keymap_get_caps_lock_state (keymap));
-  set_lit (w->num_label, gdk_keymap_get_num_lock_state (keymap));
+  /* The hexadecimal view only writes over: nothing to say there. */
+  set_shown (w->overwrite_button,
+             !document_get_hex_view (d) &&
+                 gtk_text_view_get_overwrite (
+                     editor_get_view (document_get_editor (d))));
+  set_shown (w->caps_label, gdk_keymap_get_caps_lock_state (keymap));
+  set_shown (w->num_label, !gdk_keymap_get_num_lock_state (keymap));
 }
 
 static void
@@ -537,12 +527,15 @@ describe_character (Editor *editor, gchar *text, gsize size)
       text[0] = '\0';          /* the end of the text */
       return;
     }
+  /* Said only of what is not plain to see: a letter of the keyboard, a
+   * space, a tab or a line break need no code. */
+  if ((c >= 0x20 && c < 0x7f) || c == '\n' || c == '\r' || c == '\t')
+    {
+      text[0] = '\0';
+      return;
+    }
   switch (c)
     {
-    case '\n': name = "LF"; break;
-    case '\r': name = "CR"; break;
-    case '\t': name = "Tab"; break;
-    case ' ': name = "Space"; break;
     case 0xa0: name = "No-break space"; break;
     case 0xfeff: name = "BOM"; break;
     default:
@@ -609,6 +602,7 @@ update_position (NotepadWindow *w)
     }
   gtk_label_set_text (GTK_LABEL (w->position_label), text);
   set_label (w->char_label, at_cursor);
+  set_shown (w->char_label, at_cursor[0] != '\0');
   schedule_summary (w);
   update_indicators (w);
 #ifdef G_OS_UNIX
@@ -3734,27 +3728,18 @@ build_statusbar (NotepadWindow *w)
       "and its value in decimal");
   gtk_style_context_add_class (gtk_widget_get_style_context (w->char_label),
                                "notepad-status-field");
+  gtk_widget_set_no_show_all (w->char_label, TRUE);
   gtk_box_pack_start (GTK_BOX (box), w->char_label, FALSE, FALSE, 0);
-  {
-    GtkWidget *button;
-
-    w->overwrite_label = gtk_label_new ("INS");
-    button = status_button (gtk_button_new (), w->overwrite_label,
-                            "Typing inserts (INS) or writes over what is "
-                            "there (OVR): the Insert key");
-    gtk_widget_set_name (button, "overwrite-button");
-    g_signal_connect (button, "clicked", G_CALLBACK (on_overwrite_clicked),
-                      w);
-    gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
-
-    w->indent_label = gtk_label_new ("");
-    button = status_button (gtk_button_new (), w->indent_label,
-                            "What the Tab key writes, and how wide a tab "
-                            "is: in Preferences");
-    gtk_actionable_set_action_name (GTK_ACTIONABLE (button),
-                                    "app.preferences");
-    gtk_box_pack_start (GTK_BOX (box), button, FALSE, FALSE, 0);
-  }
+  w->overwrite_button = status_button (
+      gtk_button_new (), gtk_label_new ("OVR"),
+      "Typing writes over what is there: the Insert key, or a click "
+      "here, goes back to inserting");
+  gtk_widget_set_name (w->overwrite_button, "overwrite-button");
+  gtk_widget_show (gtk_bin_get_child (GTK_BIN (w->overwrite_button)));
+  gtk_widget_set_no_show_all (w->overwrite_button, TRUE);
+  g_signal_connect (w->overwrite_button, "clicked",
+                    G_CALLBACK (on_overwrite_clicked), w);
+  gtk_box_pack_start (GTK_BOX (box), w->overwrite_button, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box),
                       status_menu (w->line_ending_label,
                                    "How the lines of the file end",
@@ -3767,13 +3752,17 @@ build_statusbar (NotepadWindow *w)
   gtk_style_context_add_class (gtk_widget_get_style_context (w->language_label),
                                "notepad-status-field");
   gtk_box_pack_start (GTK_BOX (box), w->language_label, FALSE, FALSE, 0);
-  /* Lit when the key is on. */
+  /* There only when the key is not as usual. */
   w->caps_label = gtk_label_new ("CAPS");
   gtk_widget_set_name (w->caps_label, "caps-lock");
   gtk_widget_set_tooltip_text (w->caps_label, "Caps Lock");
-  w->num_label = gtk_label_new ("NUM");
+  w->num_label = gtk_label_new ("NUM OFF");
   gtk_widget_set_name (w->num_label, "num-lock");
-  gtk_widget_set_tooltip_text (w->num_label, "Num Lock");
+  gtk_widget_set_tooltip_text (w->num_label,
+                               "Num Lock is off: the number pad moves the "
+                               "cursor");
+  gtk_widget_set_no_show_all (w->caps_label, TRUE);
+  gtk_widget_set_no_show_all (w->num_label, TRUE);
   gtk_style_context_add_class (gtk_widget_get_style_context (w->caps_label),
                                "notepad-lock");
   gtk_style_context_add_class (gtk_widget_get_style_context (w->num_label),

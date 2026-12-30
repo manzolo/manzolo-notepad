@@ -2941,11 +2941,37 @@ next_step (gpointer user_data)
         CHECK (window_says (summary));
         g_free (summary);
       }
-      CHECK (window_says ("INS"));
-      /* The character under the cursor, and its code point. */
-      CHECK (window_says ("M  U+004D"));
-      CHECK (window_says ("Tab: 8"));
-      CHECK (window_says ("CAPS") && window_says ("NUM"));
+      /* The rest is there only when it has something to say: typing that
+       * writes over, and a character that is not plain to see. */
+      {
+        GtkWidget   *over = find_widget (window (), is_named,
+                                         "overwrite-button");
+        GtkWidget   *at = find_widget (window (), is_named, "at-cursor");
+        GtkTextView *view = GTK_TEXT_VIEW (
+            find_descendant (page (), GTK_TYPE_TEXT_VIEW));
+        GtkTextIter  iter;
+
+        CHECK (over != NULL && !gtk_widget_get_visible (over));
+        CHECK (at != NULL && !gtk_widget_get_visible (at));
+        CHECK (find_widget (window (), is_named, "caps-lock") != NULL);
+        CHECK (find_widget (window (), is_named, "num-lock") != NULL);
+        /* On "è": the character and its code point. */
+        gtk_text_buffer_get_iter_at_offset (
+            buffer (), &iter,
+            (gint) g_utf8_pointer_to_offset (SAMPLE, strstr (SAMPLE, "è")));
+        gtk_text_buffer_place_cursor (buffer (), &iter);
+        CHECK (gtk_widget_get_visible (at));
+        CHECK (window_says ("è  U+00E8"));
+        /* Writing over: said, and a click goes back to inserting. */
+        gtk_text_view_set_overwrite (view, TRUE);
+        gtk_text_buffer_get_start_iter (buffer (), &iter);
+        gtk_text_buffer_place_cursor (buffer (), &iter);
+        CHECK (!gtk_widget_get_visible (at));
+        CHECK (gtk_widget_get_visible (over));
+        gtk_button_clicked (GTK_BUTTON (over));
+        CHECK (!gtk_text_view_get_overwrite (view));
+        CHECK (!gtk_widget_get_visible (over));
+      }
       snapshot ("01-opened.png");
       break;
 
@@ -3403,7 +3429,6 @@ next_step (gpointer user_data)
       CHECK (!win_action_enabled ("find"));
       CHECK (win_action_enabled ("copy"));
       CHECK (window_says ("Hexadecimal"));
-      CHECK (window_says ("OVR"));
       /* Two digits on a byte write it: "p" (70) becomes "P" (50), in the
        * dump and in the text, and the cursor is on the next byte. The
        * first digit alone writes nothing. */

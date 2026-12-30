@@ -16,10 +16,10 @@ interface is in English.
 numbers, the current line marked; the page is light even on a dark
 desktop, until the dark theme is chosen. Code is coloured by its language (here C, with the Kate scheme).
 The status bar counts the lines, the words and the characters of the text,
-and has the position, the character under the cursor, insert or overwrite, what the Tab key writes, the
-line endings, the encoding, the language, Caps Lock and Num Lock: a click
-on the position goes to a line, one on the line endings or the encoding
-changes them. The file's path is in the tooltip of its tab.
+and has the position, the line endings, the encoding and the language: a
+click on the position goes to a line, one on the line endings or the
+encoding changes them. The rest is there only when it has something to
+say. The file's path is in the tooltip of its tab.
 
 ![The find and replace bar over the text](docs/screenshots/find-replace.png)
 
@@ -264,13 +264,15 @@ with the hexadecimal view, full screen (F11) and zoom.
   The same for a file that did not exist when its document was started and
   that another program has created since
 - A status bar with how much text there is (lines, words, characters; the
-  path of the file is its tooltip, and the tab's), line and column, how
-  many characters and lines are selected (in a column block too), the
-  character under the cursor with its Unicode code point (`è  U+00E8`; in
-  the hexadecimal view the byte: where it is, in hexadecimal and in
-  decimal), insert or overwrite (INS, OVR: the Insert key, or a click), what the Tab key
-  writes (a click opens Preferences), the kind of line endings, the
-  encoding, the detected language, and Caps Lock and Num Lock, lit when on
+  path of the file is the tooltip of its tab), line and column, how many
+  characters and lines are selected (in a column block too), the kind of
+  line endings, the encoding and the detected language. Other things are
+  there only while they have something to say: the character under the
+  cursor with its Unicode code point when it is not a plain one (`è
+  U+00E8`, a no-break space; in the hexadecimal view the byte: where it
+  is, in hexadecimal and in decimal), **OVR** while typing writes over (the
+  Insert key; a click goes back to inserting), **CAPS** while Caps Lock is
+  on, **NUM OFF** while Num Lock is off
 - *View › Activity Log* enables an optional activity history (off by
   default). The small **Activity** button in the status bar slides the
   strip open and closed; new messages appear briefly on the left of the bar.

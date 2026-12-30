@@ -1304,7 +1304,7 @@ setup_menubar (GtkApplication *app)
     { "Syntax _highlighting", "app.syntax-highlighting" },
     { "Show _Invisible Characters", "app.line-endings" },
     { NULL },
-    { "He_xadecimal View (Read-Only)", "win.hex-view" },
+    { "He_xadecimal View", "win.hex-view" },
     { "Co_mpare With…", "win.compare" },
     { NULL },
     { "Ne_xt Tab", "win.next-tab" },
@@ -1428,7 +1428,7 @@ load_chrome_style (void)
       "notebook.notepad-tabs > header > tabs > tab {"
       "  min-height: 0; min-width: 0; padding: 5px 6px 5px 12px;"
       "  margin: 0 1px; border: none; outline-offset: -4px;"
-      "  border-radius: 9px 9px 0 0;"
+      "  border-radius: 3px 3px 0 0;"
       "  background: none;"
       "  color: alpha(@theme_fg_color, 0.66);"
       "  box-shadow: none;"
@@ -1486,13 +1486,10 @@ load_chrome_style (void)
       ".notepad-status-button:hover, .notepad-status-button:checked {"
       "  background: alpha(@theme_fg_color, 0.10); color: @theme_fg_color;"
       "}"
-      /* Caps Lock and Num Lock: faint, lit when the key is on. */
-      ".notepad-lock {"
-      "  padding: 1px 6px; margin: 0 1px; border-radius: 5px;"
-      "  font-size: 0.85em; font-weight: bold; opacity: 0.30;"
-      "}"
-      ".notepad-lock.on {"
-      "  opacity: 1; color: @theme_fg_color;"
+      /* Caps Lock on, Num Lock off: there only then, and to be seen. */
+      ".notepad-lock, #overwrite-button {"
+      "  padding: 1px 7px; margin: 0 1px; border-radius: 5px;"
+      "  font-size: 0.85em; font-weight: bold; color: @theme_fg_color;"
       "  background: alpha(@theme_selected_bg_color, 0.30);"
       "}"
       /* The keys of the shortcuts, drawn as keys. */
