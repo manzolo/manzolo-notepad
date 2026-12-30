@@ -317,7 +317,7 @@ Terminal *
 terminal_new (TerminalEnded ended, gpointer user_data)
 {
   static const GdkRGBA text = { 0.87, 0.87, 0.87, 1 };
-  static const GdkRGBA page = { 0.11, 0.11, 0.12, 1 };
+  static const GdkRGBA page = { 0x1c / 255.0, 0x1c / 255.0, 0x1f / 255.0, 1 };
   /* VTE's own blue is too dark to read on, or under, a prompt. */
   static const gchar *const colours[16] = {
     "#171421", "#d0393f", "#2fa66f", "#b5874f", "#4a86cf", "#b05cc6",
@@ -325,6 +325,7 @@ terminal_new (TerminalEnded ended, gpointer user_data)
     "#6ba5ec", "#c98ad8", "#33c7de", "#ffffff"
   };
   GdkRGBA   palette[16];
+  GtkWidget *well, *side, *close;
   gsize     i;
   Terminal *t;
 
@@ -341,14 +342,32 @@ terminal_new (TerminalEnded ended, gpointer user_data)
     gdk_rgba_parse (&palette[i], colours[i]);
   vte.set_colors (t->view, &text, &page, palette, G_N_ELEMENTS (palette));
   vte.set_scrollback_lines (t->view, SCROLLBACK);
+  /* Set into the window: a dark well with room around it, which holds the
+   * button and the scrollbar too. Its look is in load_chrome_style(); the
+   * ground there is `page`. */
   t->box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_box_pack_start (GTK_BOX (t->box), t->view, TRUE, TRUE, 0);
+  well = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+  gtk_widget_set_name (well, "terminal-well");
+  gtk_box_pack_start (GTK_BOX (t->box), well, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (well), t->view, TRUE, TRUE, 0);
+  /* The close button over the scrollbar: no line of text is lost to it. It
+   * does what F4 does, and the shell goes on. */
+  side = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  close = gtk_button_new_from_icon_name ("window-close-symbolic",
+                                         GTK_ICON_SIZE_MENU);
+  gtk_widget_set_name (close, "terminal-close");
+  gtk_button_set_relief (GTK_BUTTON (close), GTK_RELIEF_NONE);
+  gtk_widget_set_focus_on_click (close, FALSE);
+  gtk_widget_set_tooltip_text (close, "Hide the terminal: its shell goes on");
+  gtk_actionable_set_action_name (GTK_ACTIONABLE (close), "win.terminal");
+  gtk_box_pack_start (GTK_BOX (side), close, FALSE, FALSE, 0);
   gtk_box_pack_start (
-      GTK_BOX (t->box),
+      GTK_BOX (side),
       gtk_scrollbar_new (GTK_ORIENTATION_VERTICAL,
                          gtk_scrollable_get_vadjustment (
                              GTK_SCROLLABLE (t->view))),
-      FALSE, FALSE, 0);
+      TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (well), side, FALSE, FALSE, 0);
   gtk_widget_show_all (t->box);
   /* The memory goes with the view, after VTE's own callbacks. */
   g_object_set_data_full (G_OBJECT (t->view), "notepad-terminal", t,

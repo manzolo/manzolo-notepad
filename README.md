@@ -154,7 +154,7 @@ with the hexadecimal view, full screen (F11) and zoom.
   file that cannot be run). Both commands are also in
   the menu of the right button on the text
 - *Tools › Terminal* (F4, not on Windows) shows and hides the terminal at the
-  bottom: one shell, for as long as the window is open. While it has the focus
+  bottom, and the × in its corner hides it: one shell, for as long as the window is open. While it has the focus
   all the keys are its own, but F4, F11, Ctrl+Shift+C and Ctrl+Shift+V. Closing
   the window with a command running asks first. It needs the VTE library
   (`libvte-2.91-0` on Debian and Ubuntu, `vte291` on Fedora, `vte3` on Arch),

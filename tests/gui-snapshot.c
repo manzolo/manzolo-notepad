@@ -1617,6 +1617,13 @@ check_terminal (void)
   CHECK (terminal_focused ());
   send_key (window (), GDK_KEY_F4, 0);
   CHECK (!shown_named ("terminal"));
+  /* The button in its corner does the same. */
+  win_action ("terminal");
+  CHECK (shown_named ("terminal-close"));
+  gtk_button_clicked (GTK_BUTTON (find_widget (window (), is_named,
+                                               "terminal-close")));
+  CHECK (!shown_named ("terminal"));
+  CHECK (!terminal_focused ());
 
   /* While a command runs nothing is written to it, and closing asks. */
   select_in_shown (2, 0, 2, 8);
