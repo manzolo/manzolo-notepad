@@ -46,6 +46,13 @@ the toolbar: a rectangle across lines, to type, delete, copy or paste on
 all of them at once. The status bar counts what is selected and on how many
 lines.
 
+![The bytes of a file in hexadecimal, with their text beside them](docs/screenshots/hex-view.png)
+
+**Hexadecimal view (Ctrl+Shift+H).** The bytes of the file, sixteen a line,
+with their text beside them; the status bar has the offset and the value of
+the one under the cursor. A key writes over it, on either side. Binary files
+open like this.
+
 ![The activity log open under the text, in the dark theme](docs/screenshots/dark-activity-log.png)
 
 **Activity Log (View › Activity Log).** Off by default. On, the Activity
