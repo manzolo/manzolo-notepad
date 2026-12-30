@@ -754,6 +754,62 @@ send_tab_button (GtkWidget *label, guint button)
   gdk_event_free (event);
 }
 
+/* The window of the strip of the tabs: the notebook's own, over them. */
+static GdkWindow *
+strip_window (void)
+{
+  GdkWindow *strip = NULL;
+  GList     *windows, *l;
+
+  windows = gdk_window_get_children (
+      gtk_widget_get_window (GTK_WIDGET (notebook ())));
+  for (l = windows; l != NULL; l = l->next)
+    {
+      gpointer owner = NULL;
+
+      gdk_window_get_user_data (l->data, &owner);
+      if (owner == (gpointer) notebook ())
+        strip = l->data;
+    }
+  g_list_free (windows);
+  return strip;
+}
+
+/* A click on the strip as the mouse sends it: pressed and released, and
+ * for a double one pressed again, told to be the second, and released.
+ * Given to the notebook itself: a menu just closed may still hold the
+ * events of the window. */
+static void
+click_strip (GdkWindow *strip, gint x, gint y, gboolean twice)
+{
+  static const GdkEventType once[] = { GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE };
+  static const GdkEventType two[] = { GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE,
+                                      GDK_BUTTON_PRESS, GDK_2BUTTON_PRESS,
+                                      GDK_BUTTON_RELEASE };
+  const GdkEventType *types = twice ? two : once;
+  GdkSeat            *seat = gdk_display_get_default_seat (
+      gdk_window_get_display (strip));
+  guint               i, n = twice ? G_N_ELEMENTS (two) : G_N_ELEMENTS (once);
+
+  for (i = 0; i < n; i++)
+    {
+      GdkEvent *event = gdk_event_new (types[i]);
+
+      event->button.window = g_object_ref (strip);
+      event->button.send_event = TRUE;
+      event->button.time = (guint32) (g_get_monotonic_time () / 1000);
+      event->button.x = x;
+      event->button.y = y;
+      event->button.button = GDK_BUTTON_PRIMARY;
+      event->button.state = types[i] == GDK_BUTTON_RELEASE
+                                ? GDK_BUTTON1_MASK : 0;
+      gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+      gtk_widget_event (GTK_WIDGET (notebook ()), event);
+      gdk_event_free (event);
+    }
+  wait_ms (100);
+}
+
 static void
 send_tab_click (GtkWidget *label, gboolean close_menu)
 {
@@ -3064,6 +3120,47 @@ next_step (gpointer user_data)
 
         CHECK (replace_all != NULL && gtk_widget_get_mapped (replace_all));
         CHECK (replace != NULL);
+        /* The two rows line up: the boxes one above the other and as wide
+         * as each other, and so the two things beside each of them. */
+        {
+          GtkWidget    *with = find_widget (window (),
+                                            is_entry_with_placeholder,
+                                            "Replace with");
+          GtkWidget    *options = gtk_widget_get_parent (
+              find_widget (window (), is_named, "match-case"));
+          GtkAllocation find_at, with_at, options_at, replace_at, all_at;
+          GtkAllocation arrows_at = { 0, 0, 0, 0 };
+          GList        *cells, *l;
+
+          wait_ms (200);
+          CHECK (with != NULL && gtk_widget_get_mapped (with));
+          gtk_widget_get_allocation (entry, &find_at);
+          gtk_widget_get_allocation (with, &with_at);
+          gtk_widget_get_allocation (options, &options_at);
+          gtk_widget_get_allocation (replace, &replace_at);
+          gtk_widget_get_allocation (replace_all, &all_at);
+          /* The arrows: what is on the row of the find box, right after
+           * the options. */
+          cells = gtk_container_get_children (
+              GTK_CONTAINER (gtk_widget_get_parent (entry)));
+          for (l = cells; l != NULL; l = l->next)
+            {
+              GtkAllocation at;
+
+              gtk_widget_get_allocation (l->data, &at);
+              if (at.y == options_at.y && at.x > options_at.x &&
+                  (arrows_at.width == 0 || at.x < arrows_at.x))
+                arrows_at = at;
+            }
+          g_list_free (cells);
+          CHECK (find_at.x == with_at.x && find_at.width == with_at.width);
+          CHECK (with_at.y > find_at.y);
+          CHECK (options_at.x == replace_at.x &&
+                 options_at.width == replace_at.width);
+          CHECK (arrows_at.x == all_at.x && arrows_at.width == all_at.width);
+          CHECK (replace_at.x > with_at.x + with_at.width);
+          CHECK (all_at.x > replace_at.x + replace_at.width);
+        }
         gtk_entry_set_text (GTK_ENTRY (entry), "testo");
         gtk_entry_set_text (GTK_ENTRY (gtk_window_get_focus (
                                 GTK_WINDOW (window ()))), "TESTO");
@@ -3089,6 +3186,11 @@ next_step (gpointer user_data)
       win_action ("find");
       CHECK (!gtk_widget_get_mapped (find_widget (window (), is_button_labelled,
                                                   "Replace _All")));
+      CHECK (!gtk_widget_get_mapped (find_widget (window (), is_button_labelled,
+                                                  "_Replace")));
+      CHECK (!gtk_widget_get_mapped (find_widget (window (),
+                                                  is_entry_with_placeholder,
+                                                  "Replace with")));
       gtk_search_bar_set_search_mode (
           GTK_SEARCH_BAR (find_descendant (window (), GTK_TYPE_SEARCH_BAR)),
           FALSE);
@@ -3878,6 +3980,19 @@ next_step (gpointer user_data)
             shortcuts_init (app, kept);
             CHECK (has_accel ("win.open", "<Primary>o"));
             CHECK (has_accel ("win.find", "F7"));
+            /* A key chosen by hand for one command, which a later version
+             * gives to another from birth: it stays where it was put. */
+            CHECK (g_file_set_contents (
+                kept, "[shortcuts]\nwin.compare=<Primary><Shift>h;\n", -1,
+                NULL));
+            shortcuts_init (app, kept);
+            CHECK (has_accel ("win.compare", "<Shift><Primary>h"));
+            CHECK (!has_accel ("win.hex-view", "<Shift><Primary>h"));
+            CHECK (has_accel ("win.replace", "<Primary>h"));
+            CHECK (g_file_set_contents (kept, "[shortcuts]\nwin.find=F7;\n",
+                                        -1, NULL));
+            shortcuts_init (app, kept);
+            CHECK (has_accel ("win.hex-view", "<Shift><Primary>h"));
             /* Save back to its keys takes them from who has them now. */
             shortcuts_set ("win.new", "<Primary>s");
             shortcuts_reset ("win.save");
@@ -3954,6 +4069,64 @@ next_step (gpointer user_data)
         CHECK (gtk_notebook_get_current_page (notebook ()) == 0);
         CHECK (win_action_enabled ("copy-path"));
         CHECK (win_action_enabled ("close-right"));
+
+        /* A double click on the strip, past the last tab, starts a new
+         * one; a single click there, and a double one on a tab, do not.
+         * Past the last is to the left where the writing goes that way. */
+        {
+          gint          pages = gtk_notebook_get_n_pages (notebook ());
+          gint          front = gtk_notebook_get_current_page (notebook ());
+          GtkWidget    *last = gtk_notebook_get_tab_label (
+              notebook (), gtk_notebook_get_nth_page (notebook (), pages - 1));
+          GdkWindow    *strip = strip_window ();
+          GtkAllocation at;
+          gint          sx, sy, lx, ly, x, y;
+
+          CHECK (strip != NULL);
+          if (strip != NULL)
+            {
+              wait_ms (300);            /* the new tabs have their place */
+              gtk_widget_get_allocation (last, &at);
+              CHECK (at.width > 1);
+              gdk_window_get_origin (strip, &sx, &sy);
+              gdk_window_get_origin (gtk_widget_get_window (last), &lx, &ly);
+              x = lx + at.x + at.width - sx;
+              y = ly + at.y + at.height / 2 - sy;
+              /* There is room past the last tab, and the click is in it. */
+              CHECK (x + 60 < gdk_window_get_width (strip));
+              CHECK (y >= 0 && y < gdk_window_get_height (strip));
+              click_strip (strip, x + 60, y, FALSE);
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages);
+              click_strip (strip, x - at.width / 2, y, TRUE);
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages);
+              click_strip (strip, x + 60, y, TRUE);
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages + 1);
+              CHECK (gtk_notebook_get_current_page (notebook ()) == pages);
+              win_action ("close-tab");
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages);
+
+              /* From right to left: the tabs start from the right, the
+               * room is to their left, and the same place as before is
+               * now among them. */
+              gtk_widget_set_direction (GTK_WIDGET (notebook ()),
+                                        GTK_TEXT_DIR_RTL);
+              wait_ms (200);
+              gtk_widget_get_allocation (last, &at);
+              gdk_window_get_origin (gtk_widget_get_window (last), &lx, &ly);
+              x = lx + at.x - sx;
+              CHECK (x - 60 > 0);
+              click_strip (strip, gdk_window_get_width (strip) - 30, y, TRUE);
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages);
+              click_strip (strip, x - 60, y, TRUE);
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages + 1);
+              win_action ("close-tab");
+              gtk_widget_set_direction (GTK_WIDGET (notebook ()),
+                                        GTK_TEXT_DIR_LTR);
+              wait_ms (200);
+              CHECK (gtk_notebook_get_n_pages (notebook ()) == pages);
+              gtk_notebook_set_current_page (notebook (), front);
+            }
+        }
 
         /* The middle button on a tab closes that one, not the one in
          * front; a new tab with no text goes without asking. */

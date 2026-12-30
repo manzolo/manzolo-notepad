@@ -1,5 +1,5 @@
 project('manzolo-notepad', 'c',
-  version: '0.24.2',
+  version: '0.24.3',
   license: 'MIT',
   meson_version: '>= 0.56',
   default_options: [

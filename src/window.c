@@ -3344,6 +3344,55 @@ confirm_discard_all (NotepadWindow *w)
   return TRUE;
 }
 
+/* A double click on the strip of the tabs, where there is none, starts a
+ * new one: past the last tab, which is to the left of them where the
+ * writing goes from right to left. Not while the tabs do not all fit:
+ * there the strip ends with the arrow that scrolls them. */
+static gboolean
+on_tab_strip_button_press (GtkWidget *notebook, GdkEventButton *event,
+                           gpointer user_data)
+{
+  NotepadWindow *w = user_data;
+  gint           n = gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook));
+  gint           i, x, y;
+  gint           left = G_MAXINT, right = G_MININT, bottom = G_MININT;
+
+  if (event->type != GDK_2BUTTON_PRESS ||
+      event->button != GDK_BUTTON_PRIMARY || event->window == NULL ||
+      !gtk_notebook_get_show_tabs (GTK_NOTEBOOK (notebook)))
+    return FALSE;
+  /* Where the click is on the screen, and where the tabs are. */
+  gdk_window_get_origin (event->window, &x, &y);
+  x += (gint) event->x;
+  y += (gint) event->y;
+  for (i = 0; i < n; i++)
+    {
+      GtkWidget    *label = gtk_notebook_get_tab_label (
+          GTK_NOTEBOOK (notebook),
+          gtk_notebook_get_nth_page (GTK_NOTEBOOK (notebook), i));
+      GtkAllocation at;
+      gint          ox, oy;
+
+      if (label == NULL || !gtk_widget_get_mapped (label) ||
+          !gtk_widget_get_child_visible (label))
+        return FALSE;
+      gtk_widget_get_allocation (label, &at);
+      gdk_window_get_origin (gtk_widget_get_window (label), &ox, &oy);
+      left = MIN (left, ox + at.x);
+      right = MAX (right, ox + at.x + at.width);
+      bottom = MAX (bottom, oy + at.y + at.height);
+    }
+  /* Past the last tab and what is around its name, and no lower than the
+   * tabs: a click that comes up from the page is not one on the strip. */
+  if (n == 0 || y > bottom + 8)
+    return FALSE;
+  if (gtk_widget_get_direction (notebook) == GTK_TEXT_DIR_RTL
+          ? x >= left - 12 : x <= right + 12)
+    return FALSE;
+  g_action_group_activate_action (G_ACTION_GROUP (w->window), "new", NULL);
+  return TRUE;
+}
+
 /* The window manager's close button. */
 static gboolean
 on_delete_event (GtkWidget *widget, GdkEvent *event, gpointer user_data)
@@ -3882,6 +3931,8 @@ notepad_window_new (GtkApplication *app)
 
   g_signal_connect_after (w->notebook, "switch-page",
                           G_CALLBACK (on_page_switched), w);
+  g_signal_connect (w->notebook, "button-press-event",
+                    G_CALLBACK (on_tab_strip_button_press), w);
   g_signal_connect (w->notebook, "page-added", G_CALLBACK (on_pages_changed),
                     w);
   g_signal_connect (w->notebook, "page-removed",

@@ -191,7 +191,8 @@ with the hexadecimal view, full screen (F11) and zoom.
   variant with a dark interface: offered when that theme is installed
 - A menu on the right button of a tab: copy the path or the name of its
   file, open the folder that holds it, close it, the others, or those to
-  its right. The middle button on a tab closes it, as its ×
+  its right. The middle button on a tab closes it, as its ×; a double click
+  on the strip, past the last tab, starts a new one
 - Ctrl+mouse wheel zooms the text, as Ctrl+plus and Ctrl+minus
 - English throughout, GTK's own words too (the About window, the file
   chooser), whatever the language of the system; *Help › Keyboard

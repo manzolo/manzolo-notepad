@@ -15,7 +15,7 @@ struct _SearchBar {
   GtkWidget *entry;
   GtkWidget *status;
   GtkWidget *match_case, *whole_word;
-  GtkWidget *replace_row;
+  GtkWidget *replace_parts[3];  /* the box and its two buttons: Ctrl+H */
   GtkWidget *replace_entry;
   GtkWidget *replace_button;
   GtkWidget *replace_all_button;
@@ -767,7 +767,8 @@ SearchBar *
 search_bar_new (Editor *editor)
 {
   SearchBar *sb = g_new0 (SearchBar, 1);
-  GtkWidget *box, *rows, *options, *previous, *next, *replace, *replace_all;
+  GtkWidget *rows, *options, *arrows, *previous, *next, *replace, *replace_all;
+  gint       i;
 
   ensure_history ();
   sb->editor = editor;
@@ -787,29 +788,23 @@ search_bar_new (Editor *editor)
   gtk_label_set_ellipsize (GTK_LABEL (sb->status), PANGO_ELLIPSIZE_END);
   gtk_label_set_xalign (GTK_LABEL (sb->status), 0.0);
 
-  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start (GTK_BOX (box), sb->entry, TRUE, TRUE, 0);
   sb->match_case = option_button (sb, "Aa", "match-case",
                                   "Match case: Rome is not rome");
   sb->whole_word = option_button (sb, "“ab”", "whole-word",
                                   "Whole words only: art is not in part");
   options = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_box_set_homogeneous (GTK_BOX (options), TRUE);
   gtk_style_context_add_class (gtk_widget_get_style_context (options),
                                GTK_STYLE_CLASS_LINKED);
-  gtk_box_pack_start (GTK_BOX (options), sb->match_case, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (options), sb->whole_word, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (box), options, FALSE, FALSE, 0);
-  {
-    /* Previous and next, joined in one control. */
-    GtkWidget *arrows = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-
-    gtk_style_context_add_class (gtk_widget_get_style_context (arrows),
-                                 GTK_STYLE_CLASS_LINKED);
-    gtk_box_pack_start (GTK_BOX (arrows), previous, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (arrows), next, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (box), arrows, FALSE, FALSE, 0);
-  }
-  gtk_box_pack_start (GTK_BOX (box), sb->status, FALSE, FALSE, 4);
+  gtk_box_pack_start (GTK_BOX (options), sb->match_case, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (options), sb->whole_word, TRUE, TRUE, 0);
+  /* Previous and next, joined in one control. */
+  arrows = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_box_set_homogeneous (GTK_BOX (arrows), TRUE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (arrows),
+                               GTK_STYLE_CLASS_LINKED);
+  gtk_box_pack_start (GTK_BOX (arrows), previous, TRUE, TRUE, 0);
+  gtk_box_pack_start (GTK_BOX (arrows), next, TRUE, TRUE, 0);
 
   /* The row to replace, under the one to find: shown by Ctrl+H only. */
   sb->replace_entry = gtk_entry_new ();
@@ -823,25 +818,25 @@ search_bar_new (Editor *editor)
   sb->replace_all_button = replace_all;
   gtk_widget_set_tooltip_text (replace,
                                "Replace this match and find the next (Enter)");
-  sb->replace_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  gtk_box_pack_start (GTK_BOX (sb->replace_row), sb->replace_entry,
-                      FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (sb->replace_row), replace, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (sb->replace_row), replace_all, FALSE, FALSE,
-                      0);
+  sb->replace_parts[0] = sb->replace_entry;
+  sb->replace_parts[1] = replace;
+  sb->replace_parts[2] = replace_all;
 
-  rows = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  /* A grid: the two boxes one above the other and as wide as each other,
+   * and what is beside them in the same two columns, edge to edge. */
+  rows = gtk_grid_new ();
+  gtk_grid_set_row_spacing (GTK_GRID (rows), 6);
+  gtk_grid_set_column_spacing (GTK_GRID (rows), 8);
   gtk_widget_set_hexpand (rows, TRUE);
-  {
-    /* The two boxes as wide as each other, one above the other. */
-    GtkSizeGroup *same = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
-
-    gtk_size_group_add_widget (same, sb->entry);
-    gtk_size_group_add_widget (same, sb->replace_entry);
-    g_object_unref (same);
-  }
-  gtk_box_pack_start (GTK_BOX (rows), box, FALSE, FALSE, 0);
-  gtk_box_pack_start (GTK_BOX (rows), sb->replace_row, FALSE, FALSE, 0);
+  gtk_widget_set_hexpand (sb->entry, TRUE);
+  gtk_widget_set_hexpand (sb->replace_entry, TRUE);
+  gtk_grid_attach (GTK_GRID (rows), sb->entry, 0, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (rows), options, 1, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (rows), arrows, 2, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (rows), sb->status, 3, 0, 1, 1);
+  gtk_grid_attach (GTK_GRID (rows), sb->replace_entry, 0, 1, 1, 1);
+  gtk_grid_attach (GTK_GRID (rows), replace, 1, 1, 1, 1);
+  gtk_grid_attach (GTK_GRID (rows), replace_all, 2, 1, 1, 1);
   gtk_container_add (GTK_CONTAINER (sb->bar), rows);
 
   gtk_search_bar_connect_entry (GTK_SEARCH_BAR (sb->bar),
@@ -881,8 +876,11 @@ search_bar_new (Editor *editor)
   g_signal_connect (replace_all, "clicked", G_CALLBACK (on_replace_all), sb);
 
   gtk_widget_show_all (rows);
-  gtk_widget_set_no_show_all (sb->replace_row, TRUE);
-  gtk_widget_hide (sb->replace_row);
+  for (i = 0; i < 3; i++)
+    {
+      gtk_widget_set_no_show_all (sb->replace_parts[i], TRUE);
+      gtk_widget_hide (sb->replace_parts[i]);
+    }
   return sb;
 }
 
@@ -945,7 +943,12 @@ search_bar_open (SearchBar *sb, gboolean replace)
       g_free (selected);
     }
 
-  gtk_widget_set_visible (sb->replace_row, replace);
+  {
+    gint i;
+
+    for (i = 0; i < 3; i++)
+      gtk_widget_set_visible (sb->replace_parts[i], replace);
+  }
   gtk_search_bar_set_search_mode (GTK_SEARCH_BAR (sb->bar), TRUE);
   /* With something to find already, replacing starts from its own box. */
   if (replace && *gtk_entry_get_text (GTK_ENTRY (sb->entry)) != '\0')

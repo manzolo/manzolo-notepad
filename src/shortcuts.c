@@ -226,6 +226,26 @@ owner_of (guint key, GdkModifierType mods)
   return NULL;
 }
 
+/* The command goes without this key, if it had it. */
+static void
+give_up (Shortcut *s, const gchar *accel)
+{
+  guint           key;
+  GdkModifierType mods;
+  GPtrArray      *left = g_ptr_array_new ();
+  gchar         **a;
+
+  gtk_accelerator_parse (accel, &key, &mods);
+  for (a = s->accels; *a != NULL; a++)
+    if (same_key (*a, key, mods))
+      g_free (*a);
+    else
+      g_ptr_array_add (left, *a);
+  g_ptr_array_add (left, NULL);
+  g_free (s->accels);
+  s->accels = (gchar **) g_ptr_array_free (left, FALSE);
+}
+
 /* A key belongs to one command: whoever has one of these gives it up. */
 static void
 take_from_others (Shortcut *mine)
@@ -235,24 +255,11 @@ take_from_others (Shortcut *mine)
   for (j = 0; mine->accels[j] != NULL; j++)
     for (i = 0; i < the_shortcuts->len; i++)
       {
-        Shortcut       *s = g_ptr_array_index (the_shortcuts, i);
-        guint           key;
-        GdkModifierType mods;
-        GPtrArray      *left;
-        gchar         **a;
+        Shortcut *s = g_ptr_array_index (the_shortcuts, i);
 
         if (s == mine)
           continue;
-        gtk_accelerator_parse (mine->accels[j], &key, &mods);
-        left = g_ptr_array_new ();
-        for (a = s->accels; *a != NULL; a++)
-          if (same_key (*a, key, mods))
-            g_free (*a);
-          else
-            g_ptr_array_add (left, *a);
-        g_ptr_array_add (left, NULL);
-        g_free (s->accels);
-        s->accels = (gchar **) g_ptr_array_free (left, FALSE);
+        give_up (s, mine->accels[j]);
         apply (s);
       }
 }
@@ -288,8 +295,9 @@ save (void)
 static void
 load (void)
 {
-  GKeyFile *kf = g_key_file_new ();
-  guint     i;
+  GKeyFile  *kf = g_key_file_new ();
+  GPtrArray *chosen = g_ptr_array_new ();       /* the ones in the file */
+  guint      i, j, k;
 
   if (the_path != NULL &&
       g_key_file_load_from_file (kf, the_path, G_KEY_FILE_NONE, NULL))
@@ -299,7 +307,6 @@ load (void)
         gchar    **kept = g_key_file_get_string_list (kf, GROUP, s->action,
                                                       NULL, NULL);
         GPtrArray *good;
-        guint      j;
 
         if (kept == NULL)
           continue;
@@ -320,11 +327,29 @@ load (void)
             g_ptr_array_add (good, NULL);
             g_strfreev (s->accels);
             s->accels = (gchar **) g_ptr_array_free (good, FALSE);
+            g_ptr_array_add (chosen, s);
           }
         else
           g_ptr_array_free (good, TRUE);
         g_strfreev (kept);
       }
+  /* A key chosen by hand stays with its command: a command that has it
+   * only because it was born with it (in a later version, say) gives it
+   * up, or the key would have two. */
+  for (i = 0; i < chosen->len; i++)
+    {
+      Shortcut *mine = g_ptr_array_index (chosen, i);
+
+      for (j = 0; mine->accels[j] != NULL; j++)
+        for (k = 0; k < the_shortcuts->len; k++)
+          {
+            Shortcut *s = g_ptr_array_index (the_shortcuts, k);
+
+            if (!g_ptr_array_find (chosen, s, NULL))
+              give_up (s, mine->accels[j]);
+          }
+    }
+  g_ptr_array_free (chosen, TRUE);
   g_key_file_free (kf);
 }
 
